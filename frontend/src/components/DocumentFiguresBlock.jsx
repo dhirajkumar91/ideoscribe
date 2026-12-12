@@ -8,7 +8,7 @@ import {
   Quote,
   X,
 } from 'lucide-react'
-import { figureImageUrl } from '../services/figureService'
+import { loadFigureImage } from '../services/figureService'
 
 const TYPE_LABELS = {
   bar_chart: 'Bar chart',
@@ -44,17 +44,38 @@ function captionBody(figure) {
   return caption.replace(/^\s*(fig(ure)?s?\.?|chart|diagram)\s*([0-9]+|[ivxlc]+)[a-z]?\s*[.:|\-–—]?\s*/i, '') || caption
 }
 
-function FigureImage({ figure, onOpen }) {
-  const [failed, setFailed] = useState(false)
-  const src = figureImageUrl(figure)
+// Object URL for a figure's image: { src, failed }; src is null while loading.
+function useFigureImage(figure) {
+  const [state, setState] = useState({ key: null, src: null, failed: false })
+  const key = figure?.image_url || null
 
-  if (!src || failed) {
+  useEffect(() => {
+    if (!key) return undefined
+    let cancelled = false
+    loadFigureImage(figure)
+      .then((src) => { if (!cancelled) setState({ key, src, failed: false }) })
+      .catch(() => { if (!cancelled) setState({ key, src: null, failed: true }) })
+    return () => { cancelled = true }
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps -- the URL identifies the image
+
+  if (!key) return { src: null, failed: true }
+  return state.key === key ? state : { src: null, failed: false }
+}
+
+function FigureImage({ figure, onOpen }) {
+  const { src, failed } = useFigureImage(figure)
+
+  if (failed) {
     return (
       <div className="flex h-44 flex-col items-center justify-center gap-1.5 bg-slate-50 text-slate-400">
         <ImageOff size={20} />
         <span className="text-xs">Image unavailable</span>
       </div>
     )
+  }
+
+  if (!src) {
+    return <div className="h-52 w-full animate-pulse bg-slate-50" aria-label="Loading figure" />
   }
 
   return (
@@ -67,8 +88,6 @@ function FigureImage({ figure, onOpen }) {
       <img
         src={src}
         alt={figure.caption || figureLabel(figure)}
-        loading="lazy"
-        onError={() => setFailed(true)}
         className="mx-auto h-52 w-full object-contain p-2"
       />
       <span className="absolute right-2 top-2 rounded-md bg-black/55 p-1 text-white opacity-0 transition group-hover/img:opacity-100">
@@ -76,6 +95,13 @@ function FigureImage({ figure, onOpen }) {
       </span>
     </button>
   )
+}
+
+function FullSizeFigure({ figure }) {
+  const { src, failed } = useFigureImage(figure)
+  if (failed) return <p className="py-10 text-center text-sm text-slate-400">Image unavailable</p>
+  if (!src) return <div className="mx-auto h-64 w-full animate-pulse rounded bg-slate-50" />
+  return <img src={src} alt={figure.caption || figureLabel(figure)} className="mx-auto max-h-[70vh] w-auto max-w-full object-contain" />
 }
 
 // Numbers read off a chart are shown as approximations ("≈ 0.91"); labels
@@ -248,7 +274,7 @@ function FigureLightbox({ figure, onClose }) {
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto bg-white p-4">
-          <img src={figureImageUrl(figure)} alt={figure.caption || figureLabel(figure)} className="mx-auto max-h-[70vh] w-auto max-w-full object-contain" />
+          <FullSizeFigure figure={figure} />
         </div>
         {figure.caption && (
           <p className="border-t border-slate-100 px-4 py-3 text-sm leading-relaxed text-slate-600">{figure.caption}</p>

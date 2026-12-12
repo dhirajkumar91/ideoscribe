@@ -1,11 +1,12 @@
 import API_BASE_URL from "./api"
+import { authFetch } from './http'
 
 export async function getTableDetails(tableId) {
   if (!tableId) {
     throw new Error('A valid table ID is required.')
   }
 
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/api/tables/${encodeURIComponent(tableId)}`
   )
 

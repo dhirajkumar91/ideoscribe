@@ -1,11 +1,12 @@
 import API_BASE_URL from './api'
+import { authFetch } from './http'
 
 let statusPromise = null
 
 /** Whether the server can transcribe voice (checked once per page load). */
 export function getSpeechStatus() {
   if (!statusPromise) {
-    statusPromise = fetch(`${API_BASE_URL}/api/speech/status`)
+    statusPromise = authFetch(`${API_BASE_URL}/api/speech/status`)
       .then((response) => (response.ok ? response.json() : { transcription: false }))
       .catch(() => ({ transcription: false }))
   }
@@ -19,7 +20,7 @@ export async function transcribeAudio(blob, { signal } = {}) {
   const form = new FormData()
   form.append('audio', new File([blob], `voice.${extension}`, { type }))
 
-  const response = await fetch(`${API_BASE_URL}/api/speech/transcribe`, {
+  const response = await authFetch(`${API_BASE_URL}/api/speech/transcribe`, {
     method: 'POST',
     body: form,
     signal,

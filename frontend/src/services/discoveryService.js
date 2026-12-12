@@ -1,8 +1,9 @@
 
 import API_BASE_URL from "./api"
+import { authFetch } from './http'
 
 export async function discoverResearch(query, maxResultsPerSource = 10) {
-  const response = await fetch(`${API_BASE_URL}/api/discovery/`, {
+  const response = await authFetch(`${API_BASE_URL}/api/discovery/`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -21,7 +22,7 @@ export async function discoverResearch(query, maxResultsPerSource = 10) {
 }
 
 export async function downloadSelectedPapers(papers) {
-  const response = await fetch(`${API_BASE_URL}/api/downloads/`, {
+  const response = await authFetch(`${API_BASE_URL}/api/downloads/`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -42,7 +43,7 @@ export async function uploadManualPdf(file, paper) {
   formData.append('file', file)
   formData.append('metadata', JSON.stringify(paper))
 
-  const response = await fetch(`${API_BASE_URL}/api/downloads/manual`, {
+  const response = await authFetch(`${API_BASE_URL}/api/downloads/manual`, {
     method: 'POST',
     body: formData,
   })

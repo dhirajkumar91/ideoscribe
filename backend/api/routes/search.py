@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api.client_identity import optional_client_id
+from auth.guest_quota import guest_search_quota
 from api.routes.figures import serialize_figure
 from api.schemas.search import (
     DocumentSummaryRequest,
@@ -329,7 +330,12 @@ SESSION_FULL_DETAIL = (
 )
 
 
-@router.post("/", response_model=SearchResponse, response_model_exclude_none=True)
+@router.post(
+    "/",
+    response_model=SearchResponse,
+    response_model_exclude_none=True,
+    dependencies=[Depends(guest_search_quota)],
+)
 def search_endpoint(
     request: SearchRequest,
     background_tasks: BackgroundTasks,

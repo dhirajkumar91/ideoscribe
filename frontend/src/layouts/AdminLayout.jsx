@@ -4,13 +4,13 @@ import {
   BookOpen,
   Search,
   Files,
-  Settings,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Users as UsersIcon,
 } from 'lucide-react'
+import SidebarAccount from '../components/SidebarAccount'
 import BrandMark, { BrandLockup, BRAND_INK } from '../components/BrandMark'
-import ThemeToggle from '../components/ThemeToggle'
 import useDocumentTitle from '../hooks/useDocumentTitle'
 import useResizableSidebar, { useIsDesktop } from '../hooks/useResizableSidebar'
 
@@ -19,6 +19,7 @@ const LAST_EXPANDED_WIDTH_KEY = 'topicdoc-admin-sidebar-last-expanded-width'
 const navigationItems = [
   { to: '/admin/documents', label: 'Documents', icon: Files },
   { to: '/admin/discovery', label: 'Research Discovery', icon: Search },
+  { to: '/admin/users', label: 'Users', icon: UsersIcon },
 ]
 
 export default function AdminLayout() {
@@ -170,14 +171,8 @@ export default function AdminLayout() {
             {!isCompact && <span className="truncate">User Search</span>}
           </NavLink>
 
-          <div className={`mt-3 border-t border-slate-200 pt-3 ${isCompact ? 'flex justify-center' : ''}`}>
-            <div
-              className={`flex min-h-10 items-center text-slate-500 ${isCompact ? 'justify-center' : 'gap-3 px-3'}`}
-              title={isCompact ? 'Admin Workspace' : undefined}
-            >
-              <Settings size={19} className="shrink-0 text-slate-400" />
-              {!isCompact && <span className="truncate text-sm">Admin Workspace</span>}
-            </div>
+          <div className="mt-2 border-t border-slate-200 pt-2.5">
+            <SidebarAccount workspace="admin" compact={isCompact} onNavigate={() => setIsMobileOpen(false)} />
           </div>
         </div>
 
@@ -204,13 +199,6 @@ export default function AdminLayout() {
             >
               <Menu size={21} />
             </button>
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-700">A</div>
-              <span className="hidden text-sm text-slate-600 sm:inline">Administrator</span>
-            </div>
-            <ThemeToggle />
           </div>
         </header>
 

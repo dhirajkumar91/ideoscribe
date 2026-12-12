@@ -23,6 +23,15 @@ export function saveTheme(theme) {
   }
 }
 
+// "System": forget the saved choice and follow the operating system again.
+export function clearSavedTheme() {
+  try {
+    window.localStorage.removeItem(THEME_STORAGE_KEY)
+  } catch {
+    // nothing stored
+  }
+}
+
 export function getSystemTheme() {
   return systemQuery().matches ? 'dark' : 'light'
 }

@@ -42,3 +42,32 @@ class ActivityUpdate(BaseModel):
         if not value:
             raise ValueError("Title cannot be empty.")
         return value
+
+
+class ShareLink(BaseModel):
+    """The owner's view of a chat's public link."""
+
+    token: str
+    title: str
+    created_at: str | None = None
+    updated_at: str | None = None
+    question_count: int
+
+
+class ShareStatus(BaseModel):
+    shared: bool
+    link: ShareLink | None = None
+
+
+class SharedEntry(BaseModel):
+    query: str
+    result_snapshot: dict
+    created_at: str | None = None
+
+
+class SharedChatOut(BaseModel):
+    """What anyone with the link sees: the chat as it was when shared."""
+
+    title: str
+    shared_at: str
+    entries: list[SharedEntry]

@@ -3,13 +3,21 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from api.client_identity import required_client_id
-from api.schemas.activity import ActivityDetail, ActivityItem, ActivityList, ActivityUpdate
+from api.schemas.activity import (
+    ActivityDetail,
+    ActivityItem,
+    ActivityList,
+    ActivityUpdate,
+    ShareStatus,
+)
 from database.research_session_repository import (
     delete_session,
+    find_session,
     get_session,
     list_sessions,
     update_session,
 )
+from database.shared_chat_repository import get_share, share_session, unshare_session
 from search.research_brief import tidy_legacy_text
 
 router = APIRouter()
@@ -77,4 +85,29 @@ def update_activity(
 def delete_activity(session_id: str, client_id: str = Depends(required_client_id)):
     if not delete_session(client_id, session_id):
         raise HTTPException(status_code=404, detail="Session not found.")
+    return Response(status_code=204)
+
+
+# ---- Sharing: a public, read-only link to a snapshot of the chat ------------
+
+@router.get("/{session_id}/share", response_model=ShareStatus)
+def get_share_status(session_id: str, client_id: str = Depends(required_client_id)):
+    if not find_session(client_id, session_id):
+        raise HTTPException(status_code=404, detail="Session not found.")
+    link = get_share(client_id, session_id)
+    return {"shared": link is not None, "link": link}
+
+
+@router.post("/{session_id}/share", response_model=ShareStatus)
+def create_or_update_share(session_id: str, client_id: str = Depends(required_client_id)):
+    """Creates the link, or updates its snapshot to include newer questions."""
+    link = share_session(client_id, session_id)
+    if link is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    return {"shared": True, "link": link}
+
+
+@router.delete("/{session_id}/share", status_code=204)
+def delete_share(session_id: str, client_id: str = Depends(required_client_id)):
+    unshare_session(client_id, session_id)
     return Response(status_code=204)

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { deleteActivity, listActivity, updateActivity } from '../services/activityService'
-import ThemeToggle from '../components/ThemeToggle'
+import SidebarAccount from '../components/SidebarAccount'
+import ShareDialog from '../components/ShareDialog'
+import { GuestHeaderActions, GuestSidebarPrompt } from '../components/GuestPrompts'
+import { useAuth } from '../auth/authContext'
 import useDocumentTitle from '../hooks/useDocumentTitle'
 import BrandMark, { BrandLockup, BRAND_INK } from '../components/BrandMark'
 import ConfirmDialog from '../components/ConfirmDialog'
 import useResizableSidebar, { useIsDesktop } from '../hooks/useResizableSidebar'
 import {
-  Bot,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,13 +25,16 @@ import {
   Plus,
   MoreHorizontal,
   Pencil,
+  Share2,
   Trash2,
   X as CloseIcon,
 } from 'lucide-react'
 
 const SIDEBAR_WIDTH_KEY = 'topicdoc-user-sidebar-width'
 const LAST_EXPANDED_WIDTH_KEY = 'topicdoc-user-sidebar-last-expanded-width'
-const PROJECTS_KEY = 'topicdoc-workspace-projects'
+// Projects live in this browser, kept separately for each account.
+const LEGACY_PROJECTS_KEY = 'topicdoc-workspace-projects'
+const projectsKey = (userId) => `ideoscribe-projects:${userId}`
 const RECENTS_PAGE_SIZE = 30
 
 const TOOL_PAGES = [
@@ -38,9 +43,20 @@ const TOOL_PAGES = [
   { to: '/cross-paper-analysis', label: 'Cross Paper Analysis', Icon: GitCompareArrows },
 ]
 
-function readProjects() {
+function readProjects(userId) {
+  if (!userId) return [] // guests have no projects
   try {
-    const value = JSON.parse(window.localStorage.getItem(PROJECTS_KEY) || '[]')
+    let stored = window.localStorage.getItem(projectsKey(userId))
+    if (stored === null) {
+      // Projects saved before accounts existed go to the first account that
+      // signs in here, and are removed from the shared key.
+      stored = window.localStorage.getItem(LEGACY_PROJECTS_KEY)
+      if (stored !== null) {
+        window.localStorage.setItem(projectsKey(userId), stored)
+        window.localStorage.removeItem(LEGACY_PROJECTS_KEY)
+      }
+    }
+    const value = JSON.parse(stored || '[]')
     return Array.isArray(value) ? value.filter((project) => project?.id && project?.name) : []
   } catch {
     return []
@@ -55,7 +71,10 @@ export default function UserLayout() {
   const sidebar = useResizableSidebar(SIDEBAR_WIDTH_KEY, LAST_EXPANDED_WIDTH_KEY)
   const isDesktop = useIsDesktop()
   const [isMobileOpen, setIsMobileOpen] = useState(false)
-  const [projects, setProjects] = useState(readProjects)
+  // Guests (signed out) can search, but nothing is saved: no Projects or Recents.
+  const { user } = useAuth()
+  const isGuest = !user
+  const [projects, setProjects] = useState(() => readProjects(user?.id))
   const [projectsOpen, setProjectsOpen] = useState(true)
   const [projectDialog, setProjectDialog] = useState(undefined)
   const [projectName, setProjectName] = useState('')
@@ -73,14 +92,16 @@ export default function UserLayout() {
   const [recents, setRecents] = useState([])
   const [recentsOpen, setRecentsOpen] = useState(true)
   const [recentsHasMore, setRecentsHasMore] = useState(false)
-  const [recentsLoading, setRecentsLoading] = useState(true)
+  const [recentsLoading, setRecentsLoading] = useState(Boolean(user))
   const [recentsError, setRecentsError] = useState(false)
   const [recentMenu, setRecentMenu] = useState(null)
+  const [shareTarget, setShareTarget] = useState(null) // { id, title } of the chat being shared
   const [renamingId, setRenamingId] = useState(null)
   const [renameValue, setRenameValue] = useState('')
   // Reloads the first page, or appends the page starting at `offset`.
   // Passed to pages so a new search shows up straight away.
   const loadRecents = useCallback(async ({ offset = 0 } = {}) => {
+    if (isGuest) return
     const append = offset > 0
     setRecentsLoading(true)
     setRecentsError(false)
@@ -97,11 +118,12 @@ export default function UserLayout() {
     } finally {
       setRecentsLoading(false)
     }
-  }, [])
+  }, [isGuest])
 
   // Initial load. State starts as "loading", so it only changes once the
   // request settles.
   useEffect(() => {
+    if (isGuest) return undefined
     let cancelled = false
     listActivity({ limit: RECENTS_PAGE_SIZE })
       .then((page) => {
@@ -118,7 +140,7 @@ export default function UserLayout() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [isGuest])
 
   // Browser tab title: the open chat, project or tool, like other AI apps.
   // A chat outside the loaded Recents page reports its own title (openChatTitle).
@@ -145,6 +167,8 @@ export default function UserLayout() {
     document.addEventListener('pointerdown', handlePointerDown)
     return () => document.removeEventListener('pointerdown', handlePointerDown)
   }, [recentMenu])
+
+  const closeShareDialog = useCallback(() => setShareTarget(null), [])
 
   async function togglePinRecent(item) {
     setRecentMenu(null)
@@ -223,12 +247,13 @@ export default function UserLayout() {
   }
 
   useEffect(() => {
+    if (!user) return
     try {
-      window.localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects))
+      window.localStorage.setItem(projectsKey(user.id), JSON.stringify(projects))
     } catch {
       // Project navigation remains available for the current session.
     }
-  }, [projects])
+  }, [projects, user])
 
   const [prevPathname, setPrevPathname] = useState(location.pathname)
   if (location.pathname !== prevPathname) {
@@ -392,6 +417,7 @@ export default function UserLayout() {
             </NavLink>
           ))}
 
+          {!isGuest && (<>
           <div className="mt-6 border-t border-slate-100 pt-4">
             {isCompact ? (
               <RailButton label="Projects" Icon={Folder} onClick={() => openSection(setProjectsOpen)} />
@@ -492,6 +518,9 @@ export default function UserLayout() {
                                 <button type="button" onClick={() => togglePinRecent(item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
                                   {item.pinned ? <><PinOff size={14} /> Unpin</> : <><Pin size={14} /> Pin</>}
                                 </button>
+                                <button type="button" onClick={() => { setRecentMenu(null); setShareTarget({ id: item.id, title: item.title }) }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
+                                  <Share2 size={14} /> Share
+                                </button>
                                 <button type="button" onClick={() => startRename(item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
                                   <Pencil size={14} /> Rename
                                 </button>
@@ -533,27 +562,15 @@ export default function UserLayout() {
               )}
             </div>
           )}
+          </>)}
         </nav>
 
-        {/* Pinned bottom section: footer actions */}
-        <div className={`shrink-0 border-t border-slate-200 py-3 ${isCompact ? 'px-2' : 'px-3'}`}>
-          <div
-            className={`flex items-center ${isCompact ? 'justify-center' : 'gap-3 rounded-xl px-2 py-1.5'}`}
-            title={isCompact ? 'Research Agent · Ready' : undefined}
-          >
-            <div className="relative shrink-0">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
-                <Bot size={18} />
-              </div>
-              <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
-            </div>
-            {!isCompact && (
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-slate-800">Research Agent</p>
-                <p className="truncate text-xs text-slate-500">Ready · Indexed library</p>
-              </div>
-            )}
-          </div>
+        {/* Pinned bottom section: the signed-in user (settings, appearance, sign out),
+            or for guests an invitation to sign in so their research is saved */}
+        <div className={`shrink-0 border-t border-slate-200 py-2.5 ${isCompact ? 'px-2' : 'px-3'}`}>
+          {isGuest
+            ? <GuestSidebarPrompt compact={isCompact} />
+            : <SidebarAccount workspace="user" compact={isCompact} onNavigate={() => setIsMobileOpen(false)} />}
         </div>
 
         <div
@@ -580,11 +597,17 @@ export default function UserLayout() {
             </button>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {!isProjectPage && <div className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="hidden sm:inline">Research Agent</span>
-            </div>}
-            <ThemeToggle />
+            {/* An open saved chat can be shared as a read-only link */}
+            {!isGuest && chatId && (
+              <button
+                type="button"
+                onClick={() => setShareTarget({ id: chatId, title: pageTitle })}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+              >
+                <Share2 size={15} /> Share
+              </button>
+            )}
+            {isGuest && <GuestHeaderActions />}
           </div>
         </header>
 
@@ -593,6 +616,7 @@ export default function UserLayout() {
           <Outlet context={{ projects, setProjects, refreshRecents: loadRecents, setOpenChatTitle }} />
         </main>
       </div>
+      {shareTarget && <ShareDialog sessionId={shareTarget.id} title={shareTarget.title} onClose={closeShareDialog} />}
       {projectDialog !== undefined && <ProjectDialog project={projectDialog} name={projectName} description={projectDescription} setName={setProjectName} setDescription={setProjectDescription} onClose={() => setProjectDialog(undefined)} onSubmit={saveProject} />}
       {pendingDelete && (
         <ConfirmDialog

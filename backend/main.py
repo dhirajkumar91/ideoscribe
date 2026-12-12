@@ -2,7 +2,7 @@
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.routes.search import router as search_router
@@ -16,6 +16,21 @@ from api.routes.research_gap import router as research_gap_router
 from api.routes.quick_tools import router as quick_tools_router
 from api.routes.activity import router as activity_router
 from api.routes.speech import router as speech_router
+from api.routes.auth import router as auth_router
+from api.routes.users import router as users_router
+from api.routes.shared import router as shared_router
+from auth.dependencies import get_current_user, require_admin
+
+# Authorization by router:
+# * open to guests: search (not saved to Recents; guests have an hourly quota),
+#   tables, figures and voice input, so the search page works without an account;
+# * signed in: Recents (activity) and the file-upload analysis tools;
+# * admin: library management (discovery, downloads, documents, processing,
+#   research-gap settings) and users.
+# /, /health, /api/auth/* (sign-up, sign-in, codes, reset) and /api/shared/{token}
+# are public.
+SIGNED_IN = [Depends(get_current_user)]
+ADMIN_ONLY = [Depends(require_admin)]
 
 
 def _warm_up_search_stack():
@@ -42,6 +57,13 @@ def _warm_up_search_stack():
 
 @asynccontextmanager
 async def lifespan(app):
+    from auth.email_sender import smtp_configured
+
+    if not smtp_configured():
+        print(
+            "[EMAIL] Not configured: verification codes will be printed here instead of emailed. "
+            "Set SMTP_HOST, SMTP_USER and SMTP_PASSWORD in backend/.env to send real email."
+        )
     threading.Thread(
         target=_warm_up_search_stack,
         name="search-stack-warm-up",
@@ -71,6 +93,29 @@ app.add_middleware(
 )
 
 
+# Authentication (public: register, login; signed in: me, logout)
+app.include_router(
+    auth_router,
+    prefix="/api/auth",
+    tags=["Authentication"],
+)
+
+# Shared chats: public, read-only links (no sign-in)
+app.include_router(
+    shared_router,
+    prefix="/api/shared",
+    tags=["Shared Chats"],
+)
+
+# User management (admin)
+app.include_router(
+    users_router,
+    prefix="/api/users",
+    tags=["User Management"],
+    dependencies=ADMIN_ONLY,
+)
+
+
 # Semantic Search API
 app.include_router(
     search_router,
@@ -84,6 +129,7 @@ app.include_router(
     discovery_router,
     prefix="/api/discovery",
     tags=["Research Paper Discovery"],
+    dependencies=ADMIN_ONLY,
 )
 
 
@@ -92,6 +138,7 @@ app.include_router(
     documents_router,
     prefix="/api/documents",
     tags=["Document Management"],
+    dependencies=ADMIN_ONLY,
 )
 
 
@@ -100,6 +147,7 @@ app.include_router(
     downloads_router,
     prefix="/api/downloads",
     tags=["PDF Downloads"],
+    dependencies=ADMIN_ONLY,
 )
 
 
@@ -108,6 +156,7 @@ app.include_router(
     processing_router,
     prefix="/api/processing",
     tags=["Document Processing"],
+    dependencies=ADMIN_ONLY,
 )
 
 app.include_router(
@@ -128,6 +177,7 @@ app.include_router(
     activity_router,
     prefix="/api/activity",
     tags=["Recent Activity"],
+    dependencies=SIGNED_IN,
 )
 
 
@@ -154,12 +204,14 @@ app.include_router(
     research_gap_router,
     prefix="/api/research-gap",
     tags=["Research Gap Analysis"],
+    dependencies=ADMIN_ONLY,
 )
 
 app.include_router(
     quick_tools_router,
     prefix="/api/v1/quick-tools",
     tags=["Quick Tools"],
+    dependencies=SIGNED_IN,
 )
 
 app.include_router(

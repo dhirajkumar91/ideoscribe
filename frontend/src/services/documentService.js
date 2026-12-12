@@ -1,5 +1,6 @@
 
 import API_BASE_URL from "./api"
+import { authFetch } from './http'
 
 // Fetch one page of registered documents (newest first).
 // `search` matches across the whole library on the server; `status` filters
@@ -10,7 +11,7 @@ export async function getDocuments({ limit = 25, offset = 0, search = '', status
   if (search && search.trim()) params.set('search', search.trim())
   if (status && status !== 'all') params.set('status', status)
 
-  const response = await fetch(`${API_BASE_URL}/api/documents/?${params}`)
+  const response = await authFetch(`${API_BASE_URL}/api/documents/?${params}`)
 
   if (!response.ok) {
     throw new Error(`Failed to fetch documents: ${response.status}`)
@@ -21,7 +22,7 @@ export async function getDocuments({ limit = 25, offset = 0, search = '', status
 
 // Start processing or retry a single document.
 export async function startSingleProcessing(documentId) {
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/api/processing/${documentId}`,
     {
       method: 'POST',
@@ -42,7 +43,7 @@ export async function startSingleProcessing(documentId) {
 
 // Start batch processing of pending documents.
 export async function startBatchProcessing(limit = 3) {
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/api/processing/batch`,
     {
       method: 'POST',
@@ -64,7 +65,7 @@ export async function startBatchProcessing(limit = 3) {
 
 // Get current processing job status.
 export async function getProcessingStatus() {
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/api/processing/status`
   )
 

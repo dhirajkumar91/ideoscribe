@@ -52,3 +52,8 @@ typing_extensions==4.16.0
 tzdata==2026.6
 urllib3==2.8.0
 websockets==17.3
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+groq==1.7.0
+sentence-transformers==6.3.0
+pytest==9.2.0

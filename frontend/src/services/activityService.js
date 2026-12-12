@@ -1,10 +1,10 @@
 import API_BASE_URL from './api'
-import { clientHeaders } from './clientId'
+import { authFetch } from './http'
 
 async function request(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}/api/activity${path}`, {
+  const response = await authFetch(`${API_BASE_URL}/api/activity${path}`, {
     ...options,
-    headers: clientHeaders(options.body ? { 'Content-Type': 'application/json' } : {}),
+    headers: options.body ? { 'Content-Type': 'application/json' } : {},
   })
 
   if (!response.ok) {
@@ -35,4 +35,24 @@ export function updateActivity(sessionId, changes) {
 
 export function deleteActivity(sessionId) {
   return request(`/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+}
+
+// ---- Sharing: a public, read-only link to a snapshot of a chat ----
+
+/** { shared, link: { token, title, created_at, updated_at, question_count } | null } */
+export function getShareStatus(sessionId) {
+  return request(`/${encodeURIComponent(sessionId)}/share`)
+}
+
+/** Creates the link, or updates it to include newer questions. */
+export function shareChat(sessionId) {
+  return request(`/${encodeURIComponent(sessionId)}/share`, { method: 'POST' })
+}
+
+export function unshareChat(sessionId) {
+  return request(`/${encodeURIComponent(sessionId)}/share`, { method: 'DELETE' })
+}
+
+export function shareUrl(token) {
+  return `${window.location.origin}/share/${token}`
 }

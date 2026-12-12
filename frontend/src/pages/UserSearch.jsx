@@ -15,9 +15,11 @@ import {
   Check,
 } from 'lucide-react'
 import { getQueryTerms } from '../utils/highlight'
-import { useLocation, useNavigate, useOutletContext } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
+import { useAuth } from '../auth/authContext'
 import { getDocumentSummary, searchKnowledgeBase } from '../services/searchService'
 import { getActivity } from '../services/activityService'
+import { getSharedChat } from '../services/sharedService'
 import DocumentResultCard from '../components/DocumentResultCard'
 import ErrorBoundary from '../components/ErrorBoundary'
 import { MicButton, VoiceRecordingStrip } from '../components/VoiceInput'
@@ -523,7 +525,9 @@ function isCurrentSummary(summary) {
   return summary.status !== 'generated'
 }
 
-export default function UserSearch({ sessionId = null, instanceKey = null }) {
+// sharedToken: show a shared chat read-only (public link, no composer);
+// onSharedLoaded({ title, shared_at }) reports what was opened.
+export default function UserSearch({ sessionId = null, instanceKey = null, sharedToken = null, onSharedLoaded }) {
   const [query, setQuery] = useState('')
 
   // The chat thread: one turn per question, oldest first.
@@ -560,7 +564,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   // activeSessionRef is the chat that follow-up questions are added to.
   const navigate = useNavigate()
   const { refreshRecents, setOpenChatTitle } = useOutletContext() || {}
-  const [openingSession, setOpeningSession] = useState(Boolean(sessionId))
+  const { user } = useAuth()
+  const [openingSession, setOpeningSession] = useState(Boolean(sessionId || sharedToken))
   const [openError, setOpenError] = useState('')
   const activeSessionRef = useRef(null)
 
@@ -625,6 +630,41 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
       Array.from({ length: Math.min(3, pendingDocs.length) }, worker)
     )
   }
+
+  // Open a shared chat (public link): shown as it was shared. Summaries that
+  // never finished are fetched for display only; nothing is saved.
+  useEffect(() => {
+    if (!sharedToken) return undefined
+    let cancelled = false
+    getSharedChat(sharedToken)
+      .then(async (chat) => {
+        if (cancelled) return
+        const loaded = (chat.entries || []).map((entry) => {
+          const snapshot = entry.result_snapshot || {}
+          return makeTurn({
+            query: entry.query,
+            results: Array.isArray(snapshot.results) ? snapshot.results : [],
+            relevantTables: snapshot.relevant_tables || [],
+          })
+        })
+        onSharedLoaded?.({ title: chat.title, shared_at: chat.shared_at })
+        setTurns(loaded)
+        if (loaded.length) setScrollTarget({ key: loaded[0].key, smooth: false })
+        setOpeningSession(false)
+        for (const turn of loaded) {
+          if (cancelled || !aliveRef.current) return
+          await fetchSummariesProgressively(turn)
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setOpenError(err.message || 'Could not open this shared chat.')
+        setOpeningSession(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sharedToken]) // eslint-disable-line react-hooks/exhaustive-deps -- loads once per link
 
   // Open a saved session (mount with a session id in the URL). Every
   // question is shown exactly as saved; summaries that never finished are
@@ -933,6 +973,16 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
         {voice.error && (
           <p role="alert" className="mt-2 text-center text-xs text-red-600">{voice.error}</p>
         )}
+        {!user && (
+          // Guests can search, but nothing is saved (like a logged-out ChatGPT).
+          <p className="mt-2 text-center text-xs text-slate-500">
+            You&apos;re not signed in, so this chat won&apos;t be saved.{' '}
+            <Link to="/login" state={{ from: location }} className="font-semibold text-indigo-700 hover:underline">Log in</Link>
+            {' '}or{' '}
+            <Link to="/register" className="font-semibold text-indigo-700 hover:underline">sign up</Link>
+            {' '}to keep your research in Recents.
+          </p>
+        )}
         {isCompact && (
           <p className="mt-2 text-center text-[11px] text-slate-400">
             Follow-up questions stay in this chat
@@ -989,8 +1039,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
         <div className="space-y-12">
           {openingSession && (
             <ResultsSkeleton
-              label="Opening saved research"
-              steps={[{ label: 'Opening saved research', state: 'active' }]}
+              label={sharedToken ? 'Opening shared chat' : 'Opening saved research'}
+              steps={[{ label: sharedToken ? 'Opening shared chat' : 'Opening saved research', state: 'active' }]}
             />
           )}
 
@@ -1050,8 +1100,25 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
       )}
       </div>
 
+      {/* Shared chat: read-only, so an invitation instead of the composer */}
+      {sharedToken && (
+        <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
+            <p className="text-sm text-slate-600">
+              This is a read-only copy of a shared Ideoscribe chat. Ask your own questions in a new chat.
+            </p>
+            <Link
+              to="/"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+            >
+              <Plus size={16} /> Start your own research
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Docked composer: sits below the scroll area, so results never show beneath it */}
-      {isCompact && (
+      {isCompact && !sharedToken && (
         <div className="shrink-0 bg-slate-50 px-4 pt-2 pb-3 sm:px-6 sm:pb-4 lg:px-8">
           <div className="mx-auto max-w-5xl">{composer}</div>
         </div>
