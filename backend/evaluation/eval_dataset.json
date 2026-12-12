@@ -1,5 +1,5 @@
 {
-  "description": "Manually labeled TopicDoc Finder search relevance evaluation dataset grounded in the indexed 17-paper corpus.",
+  "description": "Manually labeled Ideoscribe search relevance evaluation dataset grounded in the indexed 17-paper corpus.",
   "queries": [
     {
       "id": "q1_teenage_exercise_habits",

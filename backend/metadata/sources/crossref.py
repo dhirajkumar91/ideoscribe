@@ -129,7 +129,7 @@ def search_crossref(topic, max_results=10):
 
     headers = {
         "User-Agent": (
-            "TopicDocFinder/1.0 "
+            "Ideoscribe/1.0 "
             "(academic research discovery application)"
         ),
     }

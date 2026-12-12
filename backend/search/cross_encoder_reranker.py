@@ -1,4 +1,4 @@
-"""Local CPU cross-encoder reranking for TopicDoc Finder candidates.
+"""Local CPU cross-encoder reranking for Ideoscribe candidates.
 
 The model is loaded lazily once per process. Passage and table candidates are
 copied before ranking so the original retrieval results are not mutated.

@@ -9,7 +9,9 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react'
+import BrandMark, { BrandLockup, BRAND_INK } from '../components/BrandMark'
 import ThemeToggle from '../components/ThemeToggle'
+import useDocumentTitle from '../hooks/useDocumentTitle'
 import useResizableSidebar, { useIsDesktop } from '../hooks/useResizableSidebar'
 
 const SIDEBAR_WIDTH_KEY = 'topicdoc-admin-sidebar-width'
@@ -24,6 +26,7 @@ export default function AdminLayout() {
   const isDesktop = useIsDesktop()
   const [isMobileOpen, setIsMobileOpen] = useState(false)
   const location = useLocation()
+  useDocumentTitle(navigationItems.find((item) => location.pathname.startsWith(item.to))?.label || 'Admin')
 
   // Icons only on the desktop rail; the mobile drawer is always expanded.
   const isCompact = sidebar.isRail && isDesktop
@@ -67,7 +70,7 @@ export default function AdminLayout() {
         id="admin-sidebar"
         aria-label="Admin navigation"
         style={{ '--sidebar-width': `${sidebar.width}px` }}
-        className={`fixed inset-y-0 left-0 z-50 flex h-screen h-dvh shrink-0 w-72 flex-col overflow-hidden border-r border-slate-200 bg-white shadow-xl transition-[width,transform] duration-200 ease-out md:relative md:z-auto md:w-[var(--sidebar-width)] md:translate-x-0 md:shadow-none ${
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen h-dvh shrink-0 w-72 flex-col overflow-hidden border-r border-slate-200 bg-slate-50 shadow-xl transition-[width,transform] duration-200 ease-out md:relative md:z-auto md:w-[var(--sidebar-width)] md:translate-x-0 md:shadow-none ${
           isMobileOpen ? 'translate-x-0' : '-translate-x-full'
         } ${sidebar.isResizing ? 'md:select-none md:transition-none' : ''}`}
       >
@@ -86,8 +89,8 @@ export default function AdminLayout() {
               aria-controls="admin-sidebar"
               className="group relative flex h-9 w-9 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
-                <BookOpen size={20} />
+              <span className="flex h-9 w-9 items-center justify-center transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
+                <BrandMark size={26} className={BRAND_INK} />
               </span>
               <span className="absolute inset-0 flex items-center justify-center rounded-xl text-slate-600 opacity-0 transition-opacity hover:bg-slate-100 group-hover:opacity-100 group-focus-visible:opacity-100">
                 <PanelLeftOpen size={20} />
@@ -96,12 +99,7 @@ export default function AdminLayout() {
           ) : (
             <>
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
-                  <BookOpen size={20} />
-                </div>
-                <span className="min-w-0 truncate text-lg font-bold tracking-tight">
-                  TopicDoc <span className="text-indigo-600">Finder</span>
-                </span>
+                <BrandLockup className="px-1" />
               </div>
               <button
                 type="button"

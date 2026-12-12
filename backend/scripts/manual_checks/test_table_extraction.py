@@ -20,7 +20,7 @@ def main():
         raise FileNotFoundError(f"PDF not found: {PDF_PATH.resolve()}")
 
     print("=" * 75)
-    print("TOPICDOC FINDER - PDF TABLE EXTRACTION TEST")
+    print("IDEOSCRIBE - PDF TABLE EXTRACTION TEST")
     print("=" * 75)
 
     result = process_pdf(PDF_PATH)

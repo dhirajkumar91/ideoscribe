@@ -51,7 +51,7 @@ async def lifespan(app):
 
 
 app = FastAPI(
-    title="TopicDoc Finder API",
+    title="Ideoscribe API",
     description="Research paper discovery and semantic retrieval API.",
     version="1.0.0",
     lifespan=lifespan,
@@ -135,7 +135,7 @@ app.include_router(
 @app.get("/")
 def home():
     return {
-        "message": "Welcome to TopicDoc Finder API",
+        "message": "Welcome to Ideoscribe API",
         "status": "running",
         "docs": "/docs",
     }

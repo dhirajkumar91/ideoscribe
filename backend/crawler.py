@@ -74,7 +74,7 @@ def fetch_page(url):
             url,
             timeout=15,
             headers={
-                "User-Agent": "TopicDocFinder/1.0"
+                "User-Agent": "Ideoscribe/1.0"
             }
         )
 
@@ -269,7 +269,7 @@ def download_document(
             timeout=30,
             allow_redirects=True,
             headers={
-                "User-Agent": "TopicDocFinder/1.0"
+                "User-Agent": "Ideoscribe/1.0"
             }
         ) as response:
 
@@ -613,7 +613,7 @@ def search_arxiv(topic, max_results=10):
             params=params,
             timeout=30,
             headers={
-                "User-Agent": "TopicDocFinder/1.0"
+                "User-Agent": "Ideoscribe/1.0"
             }
         )
 

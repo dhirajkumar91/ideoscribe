@@ -559,7 +559,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   // Saved sessions (Recents). A session id in the URL means "open it";
   // activeSessionRef is the chat that follow-up questions are added to.
   const navigate = useNavigate()
-  const { refreshRecents } = useOutletContext() || {}
+  const { refreshRecents, setOpenChatTitle } = useOutletContext() || {}
   const [openingSession, setOpeningSession] = useState(Boolean(sessionId))
   const [openError, setOpenError] = useState('')
   const activeSessionRef = useRef(null)
@@ -646,6 +646,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
           })
         })
         activeSessionRef.current = session.id
+        if (session.title) setOpenChatTitle?.({ id: session.id, title: session.title })
         setTurns(loaded)
         setChatFull(loaded.length >= MAX_QUESTIONS_PER_CHAT)
         if (loaded.length) setScrollTarget({ key: loaded[loaded.length - 1].key, smooth: false })

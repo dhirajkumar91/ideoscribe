@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { deleteActivity, listActivity, updateActivity } from '../services/activityService'
 import ThemeToggle from '../components/ThemeToggle'
+import useDocumentTitle from '../hooks/useDocumentTitle'
+import BrandMark, { BrandLockup, BRAND_INK } from '../components/BrandMark'
 import ConfirmDialog from '../components/ConfirmDialog'
 import useResizableSidebar, { useIsDesktop } from '../hooks/useResizableSidebar'
 import {
-  BookOpen,
   Bot,
   Menu,
   PanelLeftClose,
@@ -30,6 +31,12 @@ const SIDEBAR_WIDTH_KEY = 'topicdoc-user-sidebar-width'
 const LAST_EXPANDED_WIDTH_KEY = 'topicdoc-user-sidebar-last-expanded-width'
 const PROJECTS_KEY = 'topicdoc-workspace-projects'
 const RECENTS_PAGE_SIZE = 30
+
+const TOOL_PAGES = [
+  { to: '/paper-analysis', label: 'Paper Analysis', Icon: FileSearch },
+  { to: '/paper-gap-analyzer', label: 'Paper Gap Analyzer', Icon: WandSparkles },
+  { to: '/cross-paper-analysis', label: 'Cross Paper Analysis', Icon: GitCompareArrows },
+]
 
 function readProjects() {
   try {
@@ -112,6 +119,22 @@ export default function UserLayout() {
       cancelled = true
     }
   }, [])
+
+  // Browser tab title: the open chat, project or tool, like other AI apps.
+  // A chat outside the loaded Recents page reports its own title (openChatTitle).
+  const [openChatTitle, setOpenChatTitle] = useState(null)
+  const chatId = location.pathname.match(/^\/research\/([^/]+)/)?.[1]
+  const projectId = location.pathname.match(/^\/projects\/([^/]+)/)?.[1]
+  let pageTitle = TOOL_PAGES.find((page) => location.pathname.startsWith(page.to))?.label
+  if (chatId) {
+    pageTitle = recents.find((item) => item.id === chatId)?.title
+      || (openChatTitle?.id === chatId ? openChatTitle.title : null)
+  } else if (projectId) {
+    pageTitle = projects.find((project) => project.id === projectId)?.name
+  } else if (location.pathname === '/') {
+    pageTitle = 'New chat'
+  }
+  useDocumentTitle(pageTitle)
 
   // Close the options menu on any click outside it.
   useEffect(() => {
@@ -268,7 +291,7 @@ export default function UserLayout() {
         id="user-sidebar"
         aria-label="User navigation"
         style={{ '--sidebar-width': `${sidebar.width}px` }}
-        className={`fixed inset-y-0 left-0 z-50 flex h-screen h-dvh shrink-0 w-72 flex-col overflow-hidden border-r border-slate-200 bg-white shadow-xl transition-[width,transform] duration-200 ease-out md:relative md:z-auto md:w-[var(--sidebar-width)] md:translate-x-0 md:shadow-none ${
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen h-dvh shrink-0 w-72 flex-col overflow-hidden border-r border-slate-200 bg-slate-50 shadow-xl transition-[width,transform] duration-200 ease-out md:relative md:z-auto md:w-[var(--sidebar-width)] md:translate-x-0 md:shadow-none ${
           isMobileOpen ? 'translate-x-0' : '-translate-x-full'
         } ${sidebar.isResizing ? 'md:select-none md:transition-none' : ''}`}
       >
@@ -287,8 +310,8 @@ export default function UserLayout() {
               aria-controls="user-sidebar"
               className="group relative flex h-9 w-9 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-indigo-500"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
-                <BookOpen size={20} />
+              <span className="flex h-9 w-9 items-center justify-center transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
+                <BrandMark size={26} className={BRAND_INK} />
               </span>
               <span className="absolute inset-0 flex items-center justify-center rounded-xl text-slate-600 opacity-0 transition-opacity hover:bg-slate-100 group-hover:opacity-100 group-focus-visible:opacity-100">
                 <PanelLeftOpen size={20} />
@@ -296,9 +319,8 @@ export default function UserLayout() {
             </button>
           ) : (
             <>
-              <NavLink to="/" aria-label="TopicDoc Finder home" onClick={() => setIsMobileOpen(false)} className="flex min-w-0 items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-indigo-500">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white"><BookOpen size={20} /></div>
-                <span className="min-w-0 truncate text-lg font-bold tracking-tight">TopicDoc <span className="text-indigo-600">Finder</span></span>
+              <NavLink to="/" aria-label="Ideoscribe home" onClick={() => setIsMobileOpen(false)} className="flex min-w-0 items-center rounded-lg px-1 focus-visible:outline-2 focus-visible:outline-indigo-500">
+                <BrandLockup />
               </NavLink>
               <button
                 type="button"
@@ -352,11 +374,7 @@ export default function UserLayout() {
               Workspace
             </p>
           )}
-          {[
-            { to: '/paper-analysis', label: 'Paper Analysis', Icon: FileSearch },
-            { to: '/paper-gap-analyzer', label: 'Paper Gap Analyzer', Icon: WandSparkles },
-            { to: '/cross-paper-analysis', label: 'Cross Paper Analysis', Icon: GitCompareArrows },
-          ].map(({ to, label, Icon }) => (
+          {TOOL_PAGES.map(({ to, label, Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -392,7 +410,7 @@ export default function UserLayout() {
                   <Folder size={16} className="shrink-0 text-slate-400 group-hover:text-indigo-500" />
                   <span className="min-w-0 flex-1 truncate pr-14">{project.name}</span>
                 </NavLink>
-                <div className={`absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-white pl-1 shadow-sm transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 ${projectMenu === project.id ? 'opacity-100' : 'opacity-0'}`}>
+                <div className={`absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-slate-100 pl-1 transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 ${projectMenu === project.id ? 'opacity-100' : 'opacity-0'}`}>
                   <button type="button" title="Create project" aria-label={`Create project from ${project.name}`} onClick={() => openProjectDialog()} className="rounded p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-700"><Plus size={14} /></button>
                   <button type="button" title="Project options" aria-label={`Options for ${project.name}`} aria-expanded={projectMenu === project.id} onClick={() => setProjectMenu((current) => current === project.id ? null : project.id)} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><MoreHorizontal size={15} /></button>
                   {projectMenu === project.id && <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
@@ -465,7 +483,7 @@ export default function UserLayout() {
                               aria-label={`Options for ${item.title}`}
                               aria-expanded={menuOpen}
                               onClick={() => setRecentMenu(menuOpen ? null : item.id)}
-                              className={`rounded-md p-1 text-slate-400 transition hover:bg-white hover:text-slate-700 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${menuOpen ? 'opacity-100' : 'opacity-0'}`}
+                              className={`rounded-md p-1 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${menuOpen ? 'opacity-100' : 'opacity-0'}`}
                             >
                               <MoreHorizontal size={15} />
                             </button>
@@ -572,7 +590,7 @@ export default function UserLayout() {
 
         {/* The search workspace manages its own scroll area and docked composer. */}
         <main className={`relative min-h-0 min-w-0 flex-1 ${isSearchPage ? 'overflow-hidden' : 'overflow-y-auto overscroll-contain'} ${isProjectPage || isSearchPage ? 'p-0' : 'p-4 sm:p-6 lg:p-8'}`}>
-          <Outlet context={{ projects, setProjects, refreshRecents: loadRecents }} />
+          <Outlet context={{ projects, setProjects, refreshRecents: loadRecents, setOpenChatTitle }} />
         </main>
       </div>
       {projectDialog !== undefined && <ProjectDialog project={projectDialog} name={projectName} description={projectDescription} setName={setProjectName} setDescription={setProjectDescription} onClose={() => setProjectDialog(undefined)} onSubmit={saveProject} />}

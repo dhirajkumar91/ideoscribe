@@ -1,8 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <!-- TopicDoc Finder logo: the sidebar's indigo tile with lucide's "book-open" icon. -->
-  <rect width="64" height="64" rx="16" fill="#4f46e5"/>
-  <g transform="translate(14.2 14.2) scale(1.48)" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M12 5v16"/>
-    <path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="196 190 640 640">
+  <!-- Ideoscribe logo: slanted pen nib with two sparks (same shapes as src/components/BrandMark.jsx). -->
+  <rect x="196" y="190" width="640" height="640" rx="150" fill="#FAF8F3"/>
+  <g fill="#2E2A6B">
+    <path d="M659 216L784 322L726 377L617 283Z"/>
+    <path d="M584 282L734 407L630 532C584 586 520 622 370 699L358 690C398 566 424 470 474 414ZM501.4 522.5L359 689.8L369 698.2L511.3 531A28 28 0 1 0 501.4 522.5Z" fill-rule="evenodd"/>
   </g>
+  <path d="M331 657C334 712 344 728 390 735C344 742 334 758 331 812C328 758 318 742 273 735C318 728 328 712 331 657Z" fill="#F5A623"/>
+  <path d="M266 625C267 644 271 648 284 650C271 652 267 656 266 675C265 656 261 652 248 650C261 648 265 644 266 625Z" fill="#F5A623"/>
 </svg>

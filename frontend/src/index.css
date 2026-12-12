@@ -486,3 +486,13 @@ html:has(> body.dark) {
     break-inside: avoid-page;
   }
 }
+
+/* Ideoscribe wordmark: a quiet serif, like the Claude and ChatGPT sidebars. */
+.brand-wordmark {
+  font-family: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+  font-size: 1.375rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  font-optical-sizing: auto;
+}

@@ -392,7 +392,7 @@ def print_report(report: dict[str, Any]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run TopicDoc Finder search evaluation."
+        description="Run Ideoscribe search evaluation."
     )
     parser.add_argument(
         "--output",

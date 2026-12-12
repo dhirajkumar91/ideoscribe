@@ -116,7 +116,7 @@ def find_alternative_pdf_urls(paper):
     title = paper.get("title")
 
     headers = {
-        "User-Agent": "TopicDocFinder/1.0",
+        "User-Agent": "Ideoscribe/1.0",
     }
 
     try:
