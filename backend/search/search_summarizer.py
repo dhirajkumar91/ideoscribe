@@ -37,6 +37,7 @@ from dotenv import load_dotenv
 from google import genai
 
 from key_pool import KeyPool, collect_keys, env_keys, MASK
+from search import research_brief
 
 from database.search_repository import (
     get_document_chunks,
@@ -278,7 +279,7 @@ def _run_with_timeout(client, model, contents):
         return future.result(timeout=GENERATION_TIMEOUT_SECONDS)
 
 
-def _generate_with_groq(prompt):
+def _generate_with_groq(prompt, max_tokens=4096, reasoning_effort=None):
     import httpx
 
     if not GROQ_KEY_POOL:
@@ -309,8 +310,12 @@ def _generate_with_groq(prompt):
                     ],
                     "response_format": {"type": "json_object"},
                     "temperature": 0.2,
-                    "max_tokens": 4096,
+                    "max_tokens": max_tokens,
                 }
+                if reasoning_effort and model.startswith("openai/gpt-oss"):
+                    # gpt-oss spends output tokens on reasoning; keep that
+                    # short so a long JSON answer is not cut off.
+                    payload["reasoning_effort"] = reasoning_effort
                 with httpx.Client(timeout=GROQ_TIMEOUT_SECONDS) as client:
                     response = client.post(url, headers=headers, json=payload)
                     response.raise_for_status()
@@ -550,7 +555,7 @@ def _extract_study_profile(document, chunks, tables):
             region = r.title()
             break
     timeframe = None
-    years = re.findall(r"(19|20)\d{2}", doc_text)
+    years = re.findall(r"\b(?:19|20)\d{2}\b", doc_text)
     if years:
         timeframe = f"{min(years)}-{max(years)}"
 
@@ -806,8 +811,107 @@ def load_full_document_evidence(document_ids, query):
             "chunks": selected_chunks,
             "tables": selected_tables,
             "total_chars": total_chars,
+            # For the per-paper research brief: text from every section
+            # (not just the opening ones), the outline, and figure captions.
+            "brief_chunks": _select_brief_chunks(chunks, query_terms),
+            "outline": _paper_outline(chunks),
+            "figures": _figure_captions(doc_id_str) if len(document_ids) == 1 else [],
         }
     return evidence
+
+
+BRIEF_MAX_CHARS = 12500
+BRIEF_FIRST_PASS_CHARS = 900
+MAX_OUTLINE_SECTIONS = 24
+MAX_BRIEF_FIGURES = 8
+
+
+def _paper_outline(chunks):
+    """Section titles in reading order, without references/appendix noise."""
+    outline, seen = [], set()
+    for chunk in sorted(chunks, key=lambda c: c.get("chunk_index") or 0):
+        title = re.sub(r"\s+", " ", chunk.get("section_title") or "").strip()
+        key = title.lower()
+        if not title or key in seen or _is_skip_section(title) or len(title) > 90:
+            continue
+        seen.add(key)
+        outline.append(title)
+        if len(outline) >= MAX_OUTLINE_SECTIONS:
+            break
+    return outline
+
+
+def _select_brief_chunks(chunks, query_terms, max_chars=BRIEF_MAX_CHARS):
+    """Evidence that covers the whole paper: the opening of every section
+    first (shortened), then the rest of the budget goes to whole chunks,
+    query-relevant ones first. Returned in reading order."""
+    usable = [
+        c for c in chunks
+        if (c.get("content") or "").strip() and not _is_skip_section(c.get("section_title") or "")
+    ]
+    usable.sort(key=lambda c: c.get("chunk_index") or 0)
+
+    openings, seen_sections = [], set()
+    for chunk in usable:
+        section = (chunk.get("section_title") or "").strip().lower()
+        if section not in seen_sections:
+            seen_sections.add(section)
+            openings.append(chunk)
+    # Every section gets a share, so long papers still reach the conclusion.
+    share = max(300, min(BRIEF_FIRST_PASS_CHARS, int(max_chars * 0.65 / max(1, len(openings)))))
+
+    chosen, used = {}, 0
+    for chunk in openings:
+        text = _trim_to_word_boundary(chunk["content"].strip(), share)
+        if used + len(text) > max_chars:
+            continue
+        chosen[id(chunk)] = (chunk, text)
+        used += len(text)
+
+    ranked = sorted(
+        usable,
+        key=lambda c: (-_score_chunk_relevance(c, query_terms), c.get("chunk_index") or 0),
+    )
+    for chunk in ranked:
+        full = chunk["content"].strip()
+        previous = chosen.get(id(chunk))
+        extra = len(full) - (len(previous[1]) if previous else 0)
+        if extra <= 0 or used + extra > max_chars:
+            continue
+        chosen[id(chunk)] = (chunk, full)
+        used += extra
+
+    ordered = sorted(chosen.values(), key=lambda pair: pair[0].get("chunk_index") or 0)
+    return [{**chunk, "content": text} for chunk, text in ordered]
+
+
+def _figure_captions(document_id):
+    try:
+        from uuid import UUID
+
+        UUID(str(document_id))
+    except ValueError:
+        return []
+    try:
+        from database.figure_repository import list_document_figures
+
+        figures = list_document_figures(document_id)
+    except Exception as error:  # noqa: BLE001 - figures are optional context
+        print(f"[EVIDENCE LOAD FAILED] figures: {type(error).__name__}")
+        return []
+    out = []
+    for figure in figures:
+        caption = re.sub(r"\s+", " ", figure.get("caption") or "").strip()
+        if not caption:
+            continue
+        out.append({
+            "number": figure.get("figure_number"),
+            "page": figure.get("page_number"),
+            "caption": caption[:300],
+        })
+        if len(out) >= MAX_BRIEF_FIGURES:
+            break
+    return out
 
 
 def extract_per_document_evidence(document, chunk_table_evidence, query=""):
@@ -920,6 +1024,28 @@ def extract_per_document_evidence(document, chunk_table_evidence, query=""):
     query_alignment = _assess_query_alignment(query, document, chunks, tables)
     study_profile = _extract_study_profile(document, chunks, tables)
 
+    # Paper text in reading order with section and page, for the research
+    # brief (search/research_brief.py), plus the pages it may cite.
+    passages = []
+    pages = set()
+    brief_chunks = chunk_table_evidence.get("brief_chunks") or chunks
+    for chunk in sorted(brief_chunks, key=lambda c: c.get("chunk_index") or 0):
+        text = _clean_noise(chunk.get("content") or "")
+        if not text.strip():
+            continue
+        start, end = chunk.get("page_start"), chunk.get("page_end")
+        if isinstance(start, int):
+            pages.update(range(start, (end if isinstance(end, int) and end >= start else start) + 1))
+        passages.append({
+            "section": chunk.get("section_title"),
+            "page": start if isinstance(start, int) else None,
+            "text": text.strip(),
+        })
+    for table in tables:
+        for key in ("page_start", "page_end"):
+            if isinstance(table.get(key), int):
+                pages.add(table[key])
+
     return {
         "document_id": doc_id,
         "title": title,
@@ -938,6 +1064,10 @@ def extract_per_document_evidence(document, chunk_table_evidence, query=""):
         "table_count": len(tables),
         "query_alignment": query_alignment,
         "study_profile": study_profile,
+        "passages": passages,
+        "pages": sorted(pages),
+        "outline": chunk_table_evidence.get("outline") or [],
+        "figures": chunk_table_evidence.get("figures") or [],
     }
 
 
@@ -1275,34 +1405,16 @@ def _clean_model_output(data, sources):
                 "not supported by the retrieved evidence.",
                 "not supported by the retrieved evidence",
             ):
-                # Populate grounded analytical observations instead of placeholder
-                if key == "research_gaps_limitations":
-                    year_span = ""
-                    if isinstance(sources, dict):
-                        docs = sources.get("documents", {})
-                        years = []
-                        for d in docs.values():
-                            pd = d.get("published_date") if isinstance(d, dict) else None
-                            if pd:
-                                m = re.search(r"(19|20)\d{2}", str(pd))
-                                if m:
-                                    years.append(int(m.group(0)))
-                        if years:
-                            year_span = f" (corpus years {min(years)}-{max(years)})"
-                    val = (
-                        "Grounded limitations: temporal coverage limited to the retrieved "
-                        "documents" + year_span + "; possible single-site or survey scope, "
-                        "missing longitudinal/causal modeling, and incomplete demographic "
-                        "or regional breakdowns may limit generalizability."
-                    )
-                elif key == "actionable_research_directions":
-                    val = (
-                        "Grounded directions: extend with longitudinal designs, "
-                        "comparative cross-regional analyses, and richer demographic "
-                        "stratification building on the documented findings."
-                    )
+                # Leave gaps/directions empty (the UI hides them) rather than
+                # padding with stock text that is the same for every paper.
+                if key in ("research_gaps_limitations", "actionable_research_directions"):
+                    val = ""
                 else:
                     val = "Not supported by the retrieved evidence."
+            elif key == "executive_synthesis":
+                val = research_brief.tidy_legacy_text(val)
+            else:
+                val = research_brief.tidy_legacy_text(val, as_points=True)
             cleaned[key] = val
     return cleaned
 
@@ -1311,18 +1423,38 @@ def _generate_summary(query, per_document_evidence, sources):
     """LLM generation stage. Returns (data, status) or (None, STATUS_UNAVAILABLE).
 
     Provider chain: Groq (primary) -> Gemini (secondary) -> None (extractive).
+
+    A single document gets the structured research-brief prompt
+    (search/research_brief.py); several documents keep the synthesis prompt.
     """
-    prompt = _build_prompt(query, per_document_evidence)
-    # Bound prompt size to avoid 413 Payload Too Large.
-    MAX_PROMPT_CHARS = 12000
-    if len(prompt) > MAX_PROMPT_CHARS:
-        prompt = prompt[:MAX_PROMPT_CHARS] + "\n...[truncated]..."
+    single = per_document_evidence[0] if len(per_document_evidence) == 1 else None
+    if single is not None:
+        # Instructions come first in this prompt and the evidence is already
+        # bounded, so no blind truncation is needed.
+        prompt = research_brief.build_brief_prompt(query, single)
+    else:
+        prompt = _build_prompt(query, per_document_evidence)
+        # Bound prompt size to avoid 413 Payload Too Large.
+        MAX_PROMPT_CHARS = 12000
+        if len(prompt) > MAX_PROMPT_CHARS:
+            prompt = prompt[:MAX_PROMPT_CHARS] + "\n...[truncated]..."
+
+    def _clean(data):
+        if single is not None and research_brief.looks_like_brief(data):
+            brief = research_brief.clean_brief(data, single)
+            if brief is None:
+                return None
+            return {**research_brief.brief_to_legacy(brief, single.get("document_id")), "brief": brief}
+        return _clean_model_output(data, sources)
 
     # 1. Try Groq first (primary provider).
     if GROQ_API_KEY and GROQ_KEY_POOL:
         try:
-            parsed, model_used = _generate_with_groq(prompt)
-            cleaned = _clean_model_output(parsed, sources)
+            if single is not None:
+                parsed, model_used = _generate_with_groq(prompt, max_tokens=3500, reasoning_effort="low")
+            else:
+                parsed, model_used = _generate_with_groq(prompt)
+            cleaned = _clean(parsed)
             if cleaned is not None:
                 return cleaned, STATUS_GENERATED, model_used
         except Exception as error:
@@ -1341,7 +1473,7 @@ def _generate_summary(query, per_document_evidence, sources):
                     description="Query-aligned full-document search-result summarization",
                 )
                 data = parse_json_response(response.text)
-                cleaned = _clean_model_output(data, sources)
+                cleaned = _clean(data)
                 if cleaned is not None:
                     return cleaned, STATUS_GENERATED, used_model
             except Exception as error:
@@ -1812,6 +1944,19 @@ def build_summary(query, results, tables, total_results=0, document_evidence=Non
     )
     extractive["status"] = STATUS_EXTRACTIVE
     extractive["model_used"] = None
+    for key in SUMMARY_KEYS:
+        if key != "citations" and isinstance(extractive.get(key), str):
+            extractive[key] = research_brief.tidy_legacy_text(
+                extractive[key], as_points=key != "executive_synthesis"
+            )
+    if len(per_document_evidence) == 1:
+        try:
+            brief = research_brief.extractive_brief(per_document_evidence[0])
+        except Exception as error:  # noqa: BLE001 - the legacy fields still stand
+            print(f"[SUMMARY] Extractive brief failed: {type(error).__name__}: {error}")
+            brief = None
+        if brief is not None:
+            extractive["brief"] = brief
     return extractive
 
 

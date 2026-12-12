@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ChevronDown,
   ChevronUp,
@@ -22,13 +23,13 @@ const TYPE_LABELS = {
 }
 
 const TYPE_STYLES = {
-  bar_chart: 'border-sky-200 bg-sky-50 text-sky-700',
-  line_chart: 'border-indigo-200 bg-indigo-50 text-indigo-700',
-  pie_chart: 'border-amber-200 bg-amber-50 text-amber-700',
-  scatter_plot: 'border-violet-200 bg-violet-50 text-violet-700',
-  diagram_flowchart: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  architecture: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  equation: 'border-rose-200 bg-rose-50 text-rose-700',
+  bar_chart: 'border-slate-200 bg-slate-50 text-slate-600',
+  line_chart: 'border-slate-200 bg-slate-50 text-slate-600',
+  pie_chart: 'border-slate-200 bg-slate-50 text-slate-600',
+  scatter_plot: 'border-slate-200 bg-slate-50 text-slate-600',
+  diagram_flowchart: 'border-slate-200 bg-slate-50 text-slate-600',
+  architecture: 'border-slate-200 bg-slate-50 text-slate-600',
+  equation: 'border-slate-200 bg-slate-50 text-slate-600',
   photo_or_medical_image: 'border-slate-200 bg-slate-50 text-slate-600',
   other: 'border-slate-200 bg-slate-50 text-slate-600',
 }
@@ -70,7 +71,7 @@ function FigureImage({ figure, onOpen }) {
         onError={() => setFailed(true)}
         className="mx-auto h-52 w-full object-contain p-2"
       />
-      <span className="absolute right-2 top-2 rounded-md bg-slate-900/60 p-1 text-white opacity-0 transition group-hover/img:opacity-100">
+      <span className="absolute right-2 top-2 rounded-md bg-black/55 p-1 text-white opacity-0 transition group-hover/img:opacity-100">
         <Maximize2 size={13} />
       </span>
     </button>
@@ -91,8 +92,8 @@ function FigureDataTable({ data }) {
   if (!rows.length) return null
 
   return (
-    <div className="mt-2 overflow-hidden rounded-lg border border-amber-200">
-      <p className="border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800">
+    <div className="mt-2 overflow-hidden rounded-lg border border-slate-200">
+      <p className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-medium text-slate-600">
         Values estimated from chart, not reported results
       </p>
       <div className="max-h-60 overflow-auto">
@@ -191,7 +192,7 @@ function FigureCard({ figure, onOpen }) {
           <button
             type="button"
             onClick={() => setShowDetails((previous) => !previous)}
-            className="mt-auto inline-flex items-center gap-1 self-start text-xs font-medium text-indigo-600 hover:text-indigo-800"
+            className="mt-auto inline-flex items-center gap-1 self-start text-xs font-medium text-slate-500 hover:text-slate-900"
           >
             {showDetails
               ? <><ChevronUp size={13} /> Less</>
@@ -209,10 +210,18 @@ function FigureLightbox({ figure, onClose }) {
       if (event.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    // Keep the page behind still while the viewer is open.
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previousOverflow
+    }
   }, [onClose])
 
-  return (
+  // Rendered on <body>: inside the result card, the card's hover transform
+  // and overflow-hidden trapped this "fixed" overlay inside the card.
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -239,13 +248,14 @@ function FigureLightbox({ figure, onClose }) {
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto bg-white p-4">
-          <img src={figureImageUrl(figure)} alt={figure.caption || figureLabel(figure)} className="mx-auto max-h-[70vh] object-contain" />
+          <img src={figureImageUrl(figure)} alt={figure.caption || figureLabel(figure)} className="mx-auto max-h-[70vh] w-auto max-w-full object-contain" />
         </div>
         {figure.caption && (
           <p className="border-t border-slate-100 px-4 py-3 text-sm leading-relaxed text-slate-600">{figure.caption}</p>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

@@ -2,6 +2,8 @@ const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'into', 'about', 'what', 'which', 'how',
   'are', 'was', 'were', 'does', 'did', 'has', 'have', 'that', 'this', 'these',
   'those', 'their', 'its', 'can', 'not', 'but', 'any', 'all', 'via', 'using',
+  // Two-letter words: as prefixes they would mark "In" inside "India".
+  'in', 'of', 'on', 'to', 'at', 'by', 'is', 'an', 'as', 'or', 'be', 'it', 'we', 'vs',
 ])
 
 function escapeRegExp(value) {
@@ -24,7 +26,8 @@ export function highlightText(text, terms) {
   if (!value || !terms?.length) return value
 
   const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}])(${terms.map(escapeRegExp).join('|')})`,
+    // Longest terms first, so "covid-19" wins over "covid".
+    `(?<![\\p{L}\\p{N}])(${[...terms].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|')})`,
     'giu',
   )
   const parts = value.split(pattern)
@@ -34,7 +37,7 @@ export function highlightText(text, terms) {
     index % 2 === 1 ? (
       <mark
         key={index}
-        className="rounded-[3px] bg-indigo-100/80 px-0.5 text-inherit [box-decoration-break:clone]"
+        className="rounded-[3px] bg-slate-200 text-inherit [box-decoration-break:clone]"
       >
         {part}
       </mark>

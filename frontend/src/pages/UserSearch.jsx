@@ -15,11 +15,13 @@ import {
   Check,
 } from 'lucide-react'
 import { getQueryTerms } from '../utils/highlight'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { getDocumentSummary, searchKnowledgeBase } from '../services/searchService'
 import { getActivity } from '../services/activityService'
 import DocumentResultCard from '../components/DocumentResultCard'
 import ErrorBoundary from '../components/ErrorBoundary'
+import { MicButton, VoiceRecordingStrip } from '../components/VoiceInput'
+import useVoiceInput from '../hooks/useVoiceInput'
 
 const EXAMPLE_PROMPTS = [
   'Machine learning in healthcare',
@@ -36,11 +38,9 @@ function AgentProgress({ steps }) {
           {index > 0 && <span aria-hidden="true" className="h-px w-5 bg-slate-300" />}
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium ${
-              step.state === 'done'
-                ? 'bg-emerald-50 text-emerald-700'
-                : step.state === 'active'
-                  ? 'bg-indigo-50 text-indigo-700'
-                  : 'bg-slate-100 text-slate-400'
+              step.state === 'pending'
+                ? 'bg-slate-100 text-slate-400'
+                : 'bg-slate-100 text-slate-600'
             }`}
           >
             {step.state === 'done' && <Check size={12} />}
@@ -183,7 +183,7 @@ function FormattedPassage({ content }) {
             >
               <span
                 aria-hidden="true"
-                className="mt-[11px] h-2 w-2 shrink-0 rounded-full bg-indigo-500"
+                className="mt-[11px] h-1.5 w-1.5 shrink-0 rounded-full bg-slate-900"
               />
               <p className="min-w-0 flex-1">
                 {renderInlineEmphasis(block.text)}
@@ -213,7 +213,7 @@ function renderPassageBlock(block, index) {
       return (
         <h5
           key={`structured-heading-${index}`}
-          className="mt-5 first:mt-0 border-l-4 border-indigo-500 pl-3 text-base font-bold leading-7 text-slate-900"
+          className="mt-5 first:mt-0 border-l-2 border-slate-300 pl-3 text-base font-bold leading-7 text-slate-900"
         >
           {renderInlineEmphasis(text)}
         </h5>
@@ -229,7 +229,7 @@ function renderPassageBlock(block, index) {
         >
           <span
             aria-hidden="true"
-            className="mt-3 h-2 w-2 shrink-0 rounded-full bg-indigo-500"
+            className="mt-3 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-900"
           />
           <p className="min-w-0 flex-1">{renderInlineEmphasis(itemText)}</p>
         </div>
@@ -285,7 +285,7 @@ function PassageDisplay({ passage, expanded, onToggle }) {
         <button
           type="button"
           onClick={onToggle}
-          className="mt-3 inline-flex items-center gap-2 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100"
+          className="mt-3 inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
         >
           {expanded ? (
             <>
@@ -392,14 +392,12 @@ function SearchTurn({ turn }) {
     })
   }, [rankedResults, sourceFilter, sortBy])
 
-  const pendingSummaryCount = Object.keys(summaryPending).length
-  const summarizedCount = results.length - pendingSummaryCount
   const hasResults = results.length > 0
 
   return (
     <article data-turn={turn.key} className="scroll-mt-6 space-y-6">
       <div className="flex justify-end">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-indigo-600 px-4 py-2.5 text-[15px] leading-6 text-white shadow-sm">
+        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-slate-100 px-4 py-2.5 text-[15px] leading-6 text-slate-900">
           {query}
         </div>
       </div>
@@ -430,15 +428,6 @@ function SearchTurn({ turn }) {
       {status === 'done' && hasResults && (
         <ErrorBoundary>
           <section className="space-y-4">
-            <AgentProgress
-              steps={[
-                { label: `Found ${results.length} document${results.length !== 1 ? 's' : ''}`, state: 'done' },
-                pendingSummaryCount > 0
-                  ? { label: `Summarizing ${summarizedCount}/${results.length}`, state: 'active' }
-                  : { label: 'Summaries complete', state: 'done' },
-              ]}
-            />
-
             <div className="border-b border-slate-200 pb-3">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div className="min-w-0">
@@ -453,7 +442,7 @@ function SearchTurn({ turn }) {
                   <select
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-white py-1.5 pl-2 pr-7 text-xs font-medium text-slate-700 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+                    className="rounded-lg border border-slate-200 bg-white py-1.5 pl-2 pr-7 text-xs font-medium text-slate-700 outline-none transition focus:border-slate-400"
                   >
                     <option value="relevance">Most relevant</option>
                     <option value="newest">Newest first</option>
@@ -474,12 +463,12 @@ function SearchTurn({ turn }) {
                         onClick={() => setSourceFilter(source)}
                         className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                           active
-                            ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
-                            : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:text-indigo-700'
+                            ? 'border-slate-900 bg-slate-900 text-slate-50'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
                         }`}
                       >
                         {source === 'all' ? 'All sources' : source}
-                        <span className={`ml-1.5 tabular-nums ${active ? 'text-indigo-200' : 'text-slate-400'}`}>{count}</span>
+                        <span className={`ml-1.5 tabular-nums ${active ? 'text-slate-400' : 'text-slate-400'}`}>{count}</span>
                       </button>
                     )
                   })}
@@ -522,6 +511,18 @@ function SearchTurn({ turn }) {
   )
 }
 
+// Version of the per-paper research brief (backend search/research_brief.py
+// BRIEF_VERSION). Saved chats holding an older AI summary are regenerated
+// once when opened; the new one is saved back into the chat.
+const SUMMARY_BRIEF_VERSION = 2
+
+function isCurrentSummary(summary) {
+  if (!summary) return false
+  if (summary.brief) return (summary.brief.version || 1) >= SUMMARY_BRIEF_VERSION
+  // Old free-text AI summaries are upgraded; fallbacks are not retried.
+  return summary.status !== 'generated'
+}
+
 export default function UserSearch({ sessionId = null, instanceKey = null }) {
   const [query, setQuery] = useState('')
 
@@ -536,6 +537,20 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   const aliveRef = useRef(true)
   const formRef = useRef(null)
   const inputRef = useRef(null)
+
+  // Voice prompts: the transcript is added to whatever is already typed and
+  // left in the box to review; it is never searched automatically.
+  const voice = useVoiceInput({
+    onText: (text) => {
+      setQuery((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text))
+      requestAnimationFrame(() => {
+        const input = inputRef.current
+        if (!input) return
+        input.focus()
+        input.setSelectionRange(input.value.length, input.value.length)
+      })
+    },
+  })
   const scrollRef = useRef(null)
   const contentRef = useRef(null)
   // Shows the jump-to-bottom button when the reader is far from the end.
@@ -564,7 +579,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   // one in the saved entry as well (entryId). Keeps going while later
   // questions run; stops only when the page is left.
   const fetchSummariesProgressively = async (turn) => {
-    const pendingDocs = turn.results.filter((doc) => doc?.document_id && !doc.summary)
+    const pendingDocs = turn.results.filter((doc) => doc?.document_id && !isCurrentSummary(doc.summary))
     if (pendingDocs.length === 0) return
 
     updateTurn(turn.key, (current) => ({
@@ -662,7 +677,12 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
     e.preventDefault()
 
     const searchQueryText = query.trim()
-    if (!searchQueryText || loading || atLimit) return
+    if (!searchQueryText || loading) return
+    if (atLimit) {
+      // This chat is full: ask the question in a new chat instead.
+      navigate('/', { state: { autoQuery: searchQueryText } })
+      return
+    }
 
     const runId = searchRunRef.current + 1
     searchRunRef.current = runId
@@ -734,9 +754,26 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
     formRef.current?.requestSubmit()
   }
 
+  // A question asked in a full chat arrives here (new chat) to run first.
+  // The history state is cleared so a reload does not ask it again; keeping
+  // searchInstanceKey stops SearchWorkspace from remounting this page.
+  const location = useLocation()
+  const autoQueryRanRef = useRef(false)
+  useEffect(() => {
+    const autoQuery = location.state?.autoQuery
+    if (!autoQuery || sessionId || autoQueryRanRef.current) return
+    autoQueryRanRef.current = true
+    navigate(location.pathname, { replace: true, state: { searchInstanceKey: instanceKey } })
+    runExamplePrompt(autoQuery)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Stop an in-flight search. Bumping the run id makes handleSearch ignore
   // the response when it arrives; the question goes back into the input.
-  const stopSearch = () => {
+  const stopSearch = (event) => {
+    // Without this the click's default action could submit the form again:
+    // the Stop button is replaced by the submit button during the click.
+    event?.preventDefault()
     searchRunRef.current += 1
     setLoading(false)
     const pending = turns.find((turn) => turn.status === 'loading')
@@ -807,36 +844,50 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
 
   // Search composer: rendered in the scroll area on the landing view and
   // docked below the scroll area (outside it) once a search has run.
-  const composer = atLimit && isCompact ? (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
-      <p className="text-sm text-amber-800">
-        This chat has reached its limit of {MAX_QUESTIONS_PER_CHAT} questions. Start a new chat to keep researching.
-      </p>
+  // ChatGPT-style notice above the search bar once the chat is full; the bar
+  // stays usable and sends its question to a new chat.
+  const limitNotice = atLimit && isCompact && (
+    <div role="status" className="mb-3 flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-[15px] font-semibold text-slate-900">Chat limit reached</p>
+        <p className="mt-1 text-sm leading-6 text-slate-600">
+          This chat has used all {MAX_QUESTIONS_PER_CHAT} questions. Start a new chat to keep researching, or ask
+          below and your question opens in a new chat. This conversation stays saved in Recents.
+        </p>
+      </div>
       <button
         type="button"
         onClick={() => navigate('/')}
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+        className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 sm:self-auto"
       >
         <Plus size={16} />
         New chat
       </button>
     </div>
-  ) : (
+  )
+
+  const composer = (
+    <>
+      {limitNotice}
       <form
         ref={formRef}
         onSubmit={handleSearch}
         className={isCompact ? '' : 'mx-auto w-full max-w-3xl'}
       >
-        <div className="flex w-full min-w-0 items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] transition focus-within:border-indigo-400 focus-within:shadow-[0_0_0_4px_rgba(99,102,241,0.12),0_12px_32px_-12px_rgba(79,70,229,0.25)]">
-          <Sparkles className="ml-3 shrink-0 text-indigo-500" size={20} aria-hidden="true" />
+        <div className="flex w-full min-w-0 items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] transition-colors focus-within:border-slate-300">
+          <Sparkles className="ml-3 shrink-0 text-slate-400" size={20} aria-hidden="true" />
 
+          {voice.active ? (
+            <VoiceRecordingStrip voice={voice} />
+          ) : (
+          <>
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.blur() }}
-            placeholder={isCompact ? 'Ask a follow-up research question...' : 'Ask a research question, topic or concept...'}
+            placeholder={atLimit && isCompact ? 'Ask in a new chat...' : isCompact ? 'Ask a follow-up research question...' : 'Ask a research question, topic or concept...'}
             aria-label="Research query"
             className="min-w-0 flex-1 bg-transparent py-3 text-[15px] text-slate-800 outline-none placeholder:text-slate-400"
           />
@@ -847,32 +898,40 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
             </kbd>
           )}
 
+          <MicButton voice={voice} disabled={loading} />
+
           {loading ? (
             <button
+              key="stop"
               type="button"
               onClick={stopSearch}
               aria-label="Stop searching"
               title="Stop searching"
-              className="flex shrink-0 items-center gap-2.5 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-700 transition hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
             >
               <span className="relative flex h-[18px] w-[18px] items-center justify-center" aria-hidden="true">
-                <span className="absolute inset-0 animate-spin rounded-full border-2 border-white/25 border-t-white" />
-                <span className="h-[7px] w-[7px] rounded-[2px] bg-white" />
+                <span className="absolute inset-0 animate-spin rounded-full border-2 border-slate-300 border-t-slate-500" />
+                <span className="h-[7px] w-[7px] rounded-[2px] bg-slate-700" />
               </span>
-              <span className="hidden sm:inline">Stop</span>
             </button>
           ) : (
             <button
+              key="submit"
               type="submit"
               disabled={!query.trim()}
               aria-label="Run research query"
-              className="flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
+              title="Research"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-900 transition hover:bg-slate-200 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
             >
-              <ArrowUp size={17} />
-              <span className="hidden sm:inline">Research</span>
+              <ArrowUp size={18} strokeWidth={2.25} />
             </button>
           )}
+          </>
+          )}
         </div>
+        {voice.error && (
+          <p role="alert" className="mt-2 text-center text-xs text-red-600">{voice.error}</p>
+        )}
         {isCompact && (
           <p className="mt-2 text-center text-[11px] text-slate-400">
             Follow-up questions stay in this chat
@@ -894,7 +953,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
                   type="button"
                   disabled={loading}
                   onClick={() => runExamplePrompt(prompt)}
-                  className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 transition hover:-translate-y-px hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {prompt}
                 </button>
@@ -903,6 +962,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
           </div>
         )}
       </form>
+    </>
   )
 
   return (
@@ -958,7 +1018,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
             { Icon: Layers, title: 'Synthesize', text: 'Summarize findings per paper to build your literature review.' },
           ].map(({ Icon, title, text }) => (
             <div key={title} className="rounded-2xl border border-slate-200 bg-white/70 p-4">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
                 <Icon size={16} />
               </div>
               <p className="mt-3 text-sm font-semibold text-slate-800">{title}</p>
@@ -980,7 +1040,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
           title="Scroll to bottom"
           tabIndex={showJumpToBottom ? 0 : -1}
           aria-hidden={!showJumpToBottom}
-          className={`absolute bottom-4 left-1/2 z-10 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.25)] transition duration-200 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${
+          className={`absolute bottom-4 left-1/2 z-10 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.25)] transition duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500 ${
             showJumpToBottom ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
           }`}
         >

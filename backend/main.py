@@ -15,6 +15,7 @@ from api.routes.figures import router as figures_router
 from api.routes.research_gap import router as research_gap_router
 from api.routes.quick_tools import router as quick_tools_router
 from api.routes.activity import router as activity_router
+from api.routes.speech import router as speech_router
 
 
 def _warm_up_search_stack():
@@ -159,4 +160,10 @@ app.include_router(
     quick_tools_router,
     prefix="/api/v1/quick-tools",
     tags=["Quick Tools"],
+)
+
+app.include_router(
+    speech_router,
+    prefix="/api/speech",
+    tags=["Voice Input"],
 )

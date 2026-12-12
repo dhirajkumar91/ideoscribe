@@ -154,7 +154,7 @@ function TableCard({ table, compactByDefault }) {
         <button
           type="button"
           onClick={() => setExpanded((previous) => !previous)}
-          className="flex w-full items-center justify-center gap-1 border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 hover:text-indigo-800"
+          className="flex w-full items-center justify-center gap-1 border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
         >
           {expanded
             ? <><ChevronUp size={14} /> Show fewer rows</>

@@ -337,7 +337,7 @@ def test_summary_uses_full_document_content(monkeypatch, model_response, full_do
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
@@ -390,7 +390,7 @@ def test_summary_strips_uncitable_hallucinations(monkeypatch, model_response, fu
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
@@ -431,7 +431,7 @@ def test_citations_deduplicated_and_word_boundary(monkeypatch, full_doc_evidence
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
@@ -481,7 +481,7 @@ def test_summary_model_failure_falls_back_to_smart_extractive(
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
@@ -600,7 +600,7 @@ def test_groq_primary_path_when_key_set(monkeypatch, full_doc_evidence, groq_res
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: groq_response,
+        lambda prompt, **_: groq_response,
     )
     # Gemini should NOT be called.
     monkeypatch.setattr(
@@ -634,7 +634,7 @@ def test_groq_to_gemini_fallback_on_429(monkeypatch, full_doc_evidence, model_re
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("429 rate limited")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("429 rate limited")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
@@ -666,7 +666,7 @@ def test_both_providers_fail_falls_to_extractive(
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("groq down")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq down")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
@@ -773,7 +773,7 @@ def test_no_unavailable_when_llm_fails_and_results_exist(
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
@@ -823,7 +823,7 @@ def test_two_stage_extractive_produces_all_sections(
     )
     monkeypatch.setattr(
         "search.search_summarizer._generate_with_groq",
-        lambda prompt: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
+        lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",

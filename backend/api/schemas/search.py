@@ -207,6 +207,40 @@ class StudyProfile(BaseModel):
     region_and_timeframe: str | None = None
 
 
+class BriefFact(BaseModel):
+    label: str
+    value: str
+
+
+class BriefFinding(BaseModel):
+    text: str
+    page: int | None = None
+
+
+class BriefSection(BaseModel):
+    section: str
+    summary: str
+
+
+class SummaryBrief(BaseModel):
+    """Structured per-paper brief (search/research_brief.py)."""
+
+    version: int = 1
+    overview: str | None = None
+    tldr: str | None = None  # version 1 briefs
+    relevance: str | None = None
+    objective: str | None = None
+    facts: list[BriefFact] = Field(default_factory=list)
+    contents: list[BriefSection] = Field(default_factory=list)
+    key_findings: list[BriefFinding] = Field(default_factory=list)
+    methods: list[str] = Field(default_factory=list)
+    data_highlights: list[BriefFinding] = Field(default_factory=list)
+    conclusion: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+    future_work: list[str] = Field(default_factory=list)
+    topics: list[str] = Field(default_factory=list)
+
+
 class SearchSummary(BaseModel):
     """Query-aligned, evidence-grounded summary of search results."""
 
@@ -221,6 +255,7 @@ class SearchSummary(BaseModel):
     research_gaps_limitations: str | None = None
     actionable_research_directions: str | None = None
     citations: list[SearchSummaryCitation] = Field(default_factory=list)
+    brief: SummaryBrief | None = None
     message: str | None = None
 
 

@@ -10,8 +10,35 @@ from database.research_session_repository import (
     list_sessions,
     update_session,
 )
+from search.research_brief import tidy_legacy_text
 
 router = APIRouter()
+
+_SUMMARY_TEXT_FIELDS = (
+    "key_findings_methods_quantitative_highlights",
+    "research_gaps_limitations",
+    "actionable_research_directions",
+)
+
+
+def _tidy_saved_summaries(session):
+    """Chats saved before summaries were cleaned can hold database ids and
+    packed "1. a 2. b" lists; clean them on the way out (stored data is
+    left as it is)."""
+    for entry in session.get("entries") or []:
+        snapshot = entry.get("result_snapshot")
+        if not isinstance(snapshot, dict):
+            continue
+        for paper in snapshot.get("results") or []:
+            summary = paper.get("summary") if isinstance(paper, dict) else None
+            if not isinstance(summary, dict) or summary.get("brief"):
+                continue
+            if isinstance(summary.get("executive_synthesis"), str):
+                summary["executive_synthesis"] = tidy_legacy_text(summary["executive_synthesis"])
+            for key in _SUMMARY_TEXT_FIELDS:
+                if isinstance(summary.get(key), str):
+                    summary[key] = tidy_legacy_text(summary[key], as_points=True)
+    return session
 
 
 @router.get("/", response_model=ActivityList)
@@ -29,7 +56,7 @@ def get_activity(session_id: str, client_id: str = Depends(required_client_id)):
     session = get_session(client_id, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found.")
-    return session
+    return _tidy_saved_summaries(session)
 
 
 @router.patch("/{session_id}", response_model=ActivityItem)

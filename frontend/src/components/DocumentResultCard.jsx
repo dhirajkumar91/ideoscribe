@@ -8,7 +8,6 @@ import {
   Table2,
   Image as ImageIcon,
   Loader2,
-  CheckCircle2,
 } from 'lucide-react'
 import DocumentSummaryBlock from './DocumentSummaryBlock'
 import DocumentTablesBlock from './DocumentTablesBlock'
@@ -22,14 +21,6 @@ function formatPublished(value) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return { year: String(value), full: String(value) }
   return { year: String(date.getFullYear()), full: date.toLocaleDateString() }
-}
-
-function sourceBadgeClass(source) {
-  const name = String(source).toLowerCase()
-  if (name.includes('arxiv')) return 'border-rose-200 bg-rose-50 text-rose-700'
-  if (name.includes('openalex')) return 'border-sky-200 bg-sky-50 text-sky-700'
-  if (name.includes('semantic')) return 'border-violet-200 bg-violet-50 text-violet-700'
-  return 'border-emerald-200 bg-emerald-50 text-emerald-700'
 }
 
 function getPassagePages(passages) {
@@ -67,16 +58,15 @@ export default function DocumentResultCard({
   const shownAuthors = authors.slice(0, MAX_AUTHORS)
   const hiddenAuthorCount = authors.length - shownAuthors.length
   const passagePages = getPassagePages(passages)
-  const hasSummary = Boolean(paper.summary)
   const relevancePercent = Number.isFinite(relevance)
     ? Math.max(6, Math.round(Math.min(1, Math.max(0, relevance)) * 100))
     : null
 
   return (
-    <article className={`group overflow-hidden rounded-2xl border bg-white transition duration-200 hover:shadow-[0_12px_32px_-16px_rgba(15,23,42,0.25)] ${expanded ? 'border-indigo-200 shadow-md' : 'border-slate-200 shadow-sm hover:-translate-y-0.5 hover:border-slate-300'}`}>
+    <article className={`group overflow-hidden rounded-2xl border bg-white transition duration-200 hover:shadow-[0_12px_32px_-16px_rgba(15,23,42,0.25)] ${expanded ? 'border-slate-300 shadow-md' : 'border-slate-200 shadow-sm hover:-translate-y-0.5 hover:border-slate-300'}`}>
       <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:p-6">
         <div className="hidden shrink-0 flex-col items-center gap-2 sm:flex">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 transition group-hover:bg-indigo-100">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-500 transition group-hover:bg-slate-200">
             <FileText size={18} />
           </div>
           {rank && <span className="text-[11px] font-semibold tabular-nums text-slate-400">#{rank}</span>}
@@ -84,12 +74,12 @@ export default function DocumentResultCard({
         <div className="min-w-0 flex-1">
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {rank === 1 && (
-              <span className="rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+              <span className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-slate-50">
                 Top match
               </span>
             )}
             {paper.source_name && (
-              <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${sourceBadgeClass(paper.source_name)}`}>
+              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                 {paper.source_name}
               </span>
             )}
@@ -98,11 +88,11 @@ export default function DocumentResultCard({
                 {dateInfo.year}
               </span>
             )}
-            {(summaryLoading || hasSummary) && (
-              <span className={`ml-auto inline-flex items-center gap-1 text-[11px] font-medium ${summaryLoading ? 'text-slate-400' : 'text-emerald-600'}`}>
-                {summaryLoading
-                  ? <><Loader2 size={12} className="animate-spin" /> Summarizing</>
-                  : <><CheckCircle2 size={12} /> Summary ready</>}
+            {/* Only in-progress work is worth a status; a finished summary
+                is simply there when the card is expanded. */}
+            {summaryLoading && (
+              <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                <Loader2 size={12} className="animate-spin" /> Summarizing…
               </span>
             )}
           </div>
@@ -132,7 +122,7 @@ export default function DocumentResultCard({
                 <span className="text-[11px] font-medium text-slate-400">Relevance</span>
                 <span className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
                   <span
-                    className="block h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                    className="block h-full rounded-full bg-slate-900"
                     style={{ width: `${relevancePercent}%` }}
                   />
                 </span>
@@ -152,7 +142,7 @@ export default function DocumentResultCard({
               <button
                 type="button"
                 onClick={() => setExpanded(true)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
               >
                 <Table2 size={12} />
                 {docTables.length} table{docTables.length !== 1 ? 's' : ''}
@@ -162,7 +152,7 @@ export default function DocumentResultCard({
               <button
                 type="button"
                 onClick={() => setExpanded(true)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
               >
                 <ImageIcon size={12} />
                 {docFigures.length} figure{docFigures.length !== 1 ? 's' : ''}
@@ -172,12 +162,12 @@ export default function DocumentResultCard({
         </div>
         <div className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:items-stretch">
           {paper.pdf_url && (
-            <a href={paper.pdf_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700">
+            <a href={paper.pdf_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900">
               <ExternalLink size={13} /> Open PDF
             </a>
           )}
           {paper.source_url && !paper.pdf_url && (
-            <a href={paper.source_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700">
+            <a href={paper.source_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900">
               <ExternalLink size={13} /> View Source
             </a>
           )}
@@ -185,7 +175,7 @@ export default function DocumentResultCard({
             type="button"
             onClick={() => setExpanded(!expanded)}
             aria-expanded={expanded}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
           >
             {expanded ? <><ChevronUp size={14} /> Collapse</> : <><ChevronDown size={14} /> Expand</>}
           </button>
@@ -195,7 +185,7 @@ export default function DocumentResultCard({
         <div className="space-y-5 border-t border-slate-100 bg-slate-50/40 p-5 sm:p-6">
           <div>
             <h4 className="text-sm font-semibold text-slate-800 mb-2">Summary</h4>
-            <DocumentSummaryBlock summary={paper.summary} loading={summaryLoading} />
+            <DocumentSummaryBlock summary={paper.summary} loading={summaryLoading} pdfUrl={paper.pdf_url} />
           </div>
           <div>
             <h4 className="text-sm font-semibold text-slate-800 mb-2">Tables</h4>
