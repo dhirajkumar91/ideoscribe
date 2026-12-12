@@ -3,6 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Query
 
 from database.document_repository import list_documents_page
+from database.figure_repository import count_figures_by_document
 
 router = APIRouter()
 
@@ -30,6 +31,23 @@ def list_documents(
         search=search.strip() if search else None,
         status=status,
     )
+
+    # Figure counts are informational: a lookup failure (e.g. before the
+    # figures migration is applied) must not break the documents page.
+    try:
+        figure_counts = count_figures_by_document(
+            [document["document_id"] for document in page["documents"]]
+        )
+    except Exception as error:
+        print(f"[FIGURES] Figure counts unavailable: {type(error).__name__}: {error}")
+        figure_counts = None
+
+    for document in page["documents"]:
+        document["figure_count"] = (
+            figure_counts.get(document["document_id"], 0)
+            if figure_counts is not None
+            else None
+        )
 
     return {
         "total_returned": len(page["documents"]),

@@ -11,6 +11,7 @@ from api.routes.documents import router as documents_router
 from api.routes.downloads import router as downloads_router
 from api.routes.processing import router as processing_router
 from api.routes.table_details import router as table_details_router
+from api.routes.figures import router as figures_router
 from api.routes.research_gap import router as research_gap_router
 from api.routes.quick_tools import router as quick_tools_router
 from api.routes.activity import router as activity_router
@@ -112,6 +113,12 @@ app.include_router(
     table_details_router,
     prefix="/api/tables",
     tags=["Table Details"],
+)
+
+app.include_router(
+    figures_router,
+    prefix="/api/figures",
+    tags=["Figures"],
 )
 
 

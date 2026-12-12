@@ -146,7 +146,11 @@ export default function UserLayout() {
     if (!title || title === item.title) return
     setRecents((items) => items.map((entry) => entry.id === item.id ? { ...entry, title } : entry))
     try {
-      await updateActivity(item.id, { title })
+      // The server may add " (2)" etc. to keep titles unique; show what it saved.
+      const saved = await updateActivity(item.id, { title })
+      if (saved?.title && saved.title !== title) {
+        setRecents((items) => items.map((entry) => entry.id === item.id ? { ...entry, title: saved.title } : entry))
+      }
     } catch {
       setRecents((items) => items.map((entry) => entry.id === item.id ? { ...entry, title: item.title } : entry))
       window.alert('Could not rename this session. Please try again.')
@@ -383,7 +387,7 @@ export default function UserLayout() {
             </div>
             )}
             {projectsOpen && !isCompact && <div className="mt-1 space-y-1">
-              {projects.map((project) => <div key={project.id} className="group relative">
+              {projects.map((project) => <div key={project.id} className={`group relative ${projectMenu === project.id ? 'z-30' : ''}`}>
                 <NavLink to={`/projects/${project.id}`} title={project.name} onClick={() => setIsMobileOpen(false)} className={({ isActive }) => `flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm transition ${isActive ? 'bg-indigo-50 font-medium text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}>
                   <Folder size={16} className="shrink-0 text-slate-400 group-hover:text-indigo-500" />
                   <span className="min-w-0 flex-1 truncate pr-14">{project.name}</span>
@@ -425,7 +429,7 @@ export default function UserLayout() {
                     const isRenaming = renamingId === item.id
                     const menuOpen = recentMenu === item.id
                     return (
-                      <div key={item.id} className="group relative">
+                      <div key={item.id} className={`group relative ${menuOpen ? 'z-30' : ''}`}>
                         {isRenaming ? (
                           <form onSubmit={(event) => { event.preventDefault(); submitRename(item) }}>
                             <input

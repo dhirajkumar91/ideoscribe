@@ -16,6 +16,8 @@ from embeddings.batch_processor import (
 
 from database.content_repository import save_document_content
 
+from figure_extraction.pipeline import run_figure_stage
+
 from database.document_repository import (
     update_document_processing_status,
     claim_document_for_processing,
@@ -125,7 +127,8 @@ def process_document(document_id, file_path, progress_callback=None):
     4. Generate text chunks.
     5. Generate text chunk embeddings.
     6. Generate table embeddings.
-    7. Save original pages, chunks and tables in one transaction.
+    6b. Extract figures (never fails the document).
+    7. Save original pages, chunks, tables and figures in one transaction.
     8. Mark document as completed.
 
     Progress reporting is optional and does not affect
@@ -376,8 +379,28 @@ def process_document(document_id, file_path, progress_callback=None):
                 f"{len(table_failures)} table failures. {reason}"
             )
 
-        # Step 7: Save pages, chunks and tables together.
-        # All three record types are replaced in one transaction.
+        # Step 6b: Figures (charts, diagrams, images). This stage never
+        # fails the document: on error it returns None and any figures
+        # stored by an earlier run are kept.
+        report_progress(
+            "Figure extraction",
+            86,
+            "Detecting figures and captions",
+        )
+
+        figures = run_figure_stage(
+            document_id=document_id,
+            file_path=file_path,
+            tables=tables,
+        )
+
+        if figures is None:
+            print("Figures: skipped (disabled or extraction failed)")
+        else:
+            print(f"Figures extracted: {len(figures)}")
+
+        # Step 7: Save pages, chunks, tables and figures together.
+        # All record types are replaced in one transaction.
         report_progress(
             "Database storage",
             90,
@@ -397,15 +420,18 @@ def process_document(document_id, file_path, progress_callback=None):
             text_lines=text_lines,
             formatted_spans=formatted_spans,
             headings=headings,
+            figures=figures,
         )
 
         saved_page_count = save_result["page_count"]
         saved_chunk_count = save_result["chunk_count"]
         saved_table_count = save_result["table_count"]
+        saved_figure_count = save_result.get("figure_count")
 
         print(f"Pages saved: {saved_page_count}")
         print(f"Chunks saved: {saved_chunk_count}")
         print(f"Tables saved: {saved_table_count}")
+        print(f"Figures saved: {saved_figure_count if saved_figure_count is not None else 'unchanged'}")
 
         report_progress(
             "Database storage",
@@ -451,6 +477,7 @@ def process_document(document_id, file_path, progress_callback=None):
             "page_count": saved_page_count,
             "chunk_count": saved_chunk_count,
             "table_count": saved_table_count,
+            "figure_count": saved_figure_count,
             "sections_count": len(sections),
             "extracted_data": extracted_data,
             "sections": sections,

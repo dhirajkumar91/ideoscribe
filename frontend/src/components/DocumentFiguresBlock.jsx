@@ -1,0 +1,270 @@
+import { useEffect, useState } from 'react'
+import {
+  ChevronDown,
+  ChevronUp,
+  ImageOff,
+  Maximize2,
+  Quote,
+  X,
+} from 'lucide-react'
+import { figureImageUrl } from '../services/figureService'
+
+const TYPE_LABELS = {
+  bar_chart: 'Bar chart',
+  line_chart: 'Line chart',
+  pie_chart: 'Pie chart',
+  scatter_plot: 'Scatter plot',
+  diagram_flowchart: 'Diagram',
+  architecture: 'Architecture',
+  equation: 'Equation',
+  photo_or_medical_image: 'Image',
+  other: 'Figure',
+}
+
+const TYPE_STYLES = {
+  bar_chart: 'border-sky-200 bg-sky-50 text-sky-700',
+  line_chart: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  pie_chart: 'border-amber-200 bg-amber-50 text-amber-700',
+  scatter_plot: 'border-violet-200 bg-violet-50 text-violet-700',
+  diagram_flowchart: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  architecture: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  equation: 'border-rose-200 bg-rose-50 text-rose-700',
+  photo_or_medical_image: 'border-slate-200 bg-slate-50 text-slate-600',
+  other: 'border-slate-200 bg-slate-50 text-slate-600',
+}
+
+function figureLabel(figure) {
+  return figure.figure_number ? `Figure ${figure.figure_number}` : 'Figure'
+}
+
+// Captions repeat their own label ("Figure 3: ..."); the card already shows it.
+function captionBody(figure) {
+  const caption = String(figure.caption || '').trim()
+  return caption.replace(/^\s*(fig(ure)?s?\.?|chart|diagram)\s*([0-9]+|[ivxlc]+)[a-z]?\s*[.:|\-–—]?\s*/i, '') || caption
+}
+
+function FigureImage({ figure, onOpen }) {
+  const [failed, setFailed] = useState(false)
+  const src = figureImageUrl(figure)
+
+  if (!src || failed) {
+    return (
+      <div className="flex h-44 flex-col items-center justify-center gap-1.5 bg-slate-50 text-slate-400">
+        <ImageOff size={20} />
+        <span className="text-xs">Image unavailable</span>
+      </div>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group/img relative block w-full bg-white"
+      title="View full size"
+    >
+      <img
+        src={src}
+        alt={figure.caption || figureLabel(figure)}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="mx-auto h-52 w-full object-contain p-2"
+      />
+      <span className="absolute right-2 top-2 rounded-md bg-slate-900/60 p-1 text-white opacity-0 transition group-hover/img:opacity-100">
+        <Maximize2 size={13} />
+      </span>
+    </button>
+  )
+}
+
+// Numbers read off a chart are shown as approximations ("≈ 0.91"); labels
+// such as series names are shown as they are.
+function estimatedValue(value) {
+  if (value === null || value === undefined) return ''
+  const text = String(value).trim()
+  return /^[-+]?(\d[\d,]*(\.\d+)?|\.\d+)%?$/.test(text) ? `≈ ${text}` : text
+}
+
+function FigureDataTable({ data }) {
+  const columns = Array.isArray(data?.columns) ? data.columns : []
+  const rows = Array.isArray(data?.rows) ? data.rows : []
+  if (!rows.length) return null
+
+  return (
+    <div className="mt-2 overflow-hidden rounded-lg border border-amber-200">
+      <p className="border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800">
+        Values estimated from chart, not reported results
+      </p>
+      <div className="max-h-60 overflow-auto">
+        <table className="min-w-full border-collapse text-xs">
+          {columns.length > 0 && (
+            <thead className="sticky top-0 bg-slate-100">
+              <tr>
+                {columns.map((column, index) => (
+                  <th key={index} className="border-b border-slate-200 px-2.5 py-1.5 text-left font-semibold text-slate-700">
+                    {String(column)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+          )}
+          <tbody>
+            {rows.map((row, rowIndex) => (
+              <tr key={rowIndex} className={rowIndex % 2 ? 'bg-slate-50/70' : 'bg-white'}>
+                {(Array.isArray(row) ? row : [row]).map((value, index) => (
+                  <td key={index} className="border-b border-slate-100 px-2.5 py-1.5 tabular-nums text-slate-700">
+                    {estimatedValue(value)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function FigureCard({ figure, onOpen }) {
+  const [showDetails, setShowDetails] = useState(false)
+  const type = TYPE_LABELS[figure.figure_type] ? figure.figure_type : 'other'
+  const caption = captionBody(figure)
+  const references = Array.isArray(figure.referenced_by) ? figure.referenced_by : []
+  const hasData = Array.isArray(figure.data_json?.rows) && figure.data_json.rows.length > 0
+  const hasDetails = Boolean(figure.description || references.length || hasData || figure.latex)
+
+  return (
+    <figure className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-100">
+        <FigureImage figure={figure} onOpen={onOpen} />
+      </div>
+      <figcaption className="flex flex-1 flex-col gap-2 p-3.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-slate-800">{figureLabel(figure)}</span>
+          <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${TYPE_STYLES[type]}`}>
+            {TYPE_LABELS[type]}
+          </span>
+          {figure.page_number ? (
+            <span className="text-[11px] tabular-nums text-slate-400">p. {figure.page_number}</span>
+          ) : null}
+          {figure.matched_by === 'cited_in_passage' && (
+            <span
+              className="ml-auto inline-flex items-center gap-1 text-[10px] font-medium text-slate-500"
+              title="A matching passage refers to this figure"
+            >
+              <Quote size={10} /> Cited in passage
+            </span>
+          )}
+        </div>
+
+        {caption ? (
+          <p className={`text-[13px] leading-relaxed text-slate-600 ${showDetails ? '' : 'line-clamp-3'}`}>
+            {caption}
+          </p>
+        ) : (
+          <p className="text-[13px] italic text-slate-400">No caption found in the paper.</p>
+        )}
+
+        {showDetails && (
+          <div className="space-y-2">
+            {figure.description && (
+              <p className="text-[13px] leading-relaxed text-slate-700">{figure.description}</p>
+            )}
+            {references.length > 0 && (
+              <div className="rounded-lg bg-slate-50 px-3 py-2">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Mentioned in text</p>
+                <ul className="space-y-1">
+                  {references.map((sentence, index) => (
+                    <li key={index} className="text-xs leading-relaxed text-slate-600">“{sentence}”</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {figure.latex && (
+              <pre className="overflow-x-auto rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">{figure.latex}</pre>
+            )}
+            {hasData && <FigureDataTable data={figure.data_json} />}
+          </div>
+        )}
+
+        {(hasDetails || caption.length > 180) && (
+          <button
+            type="button"
+            onClick={() => setShowDetails((previous) => !previous)}
+            className="mt-auto inline-flex items-center gap-1 self-start text-xs font-medium text-indigo-600 hover:text-indigo-800"
+          >
+            {showDetails
+              ? <><ChevronUp size={13} /> Less</>
+              : <><ChevronDown size={13} /> {hasData ? 'Details & data' : 'Details'}</>}
+          </button>
+        )}
+      </figcaption>
+    </figure>
+  )
+}
+
+function FigureLightbox({ figure, onClose }) {
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={figureLabel(figure)}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5">
+          <p className="text-sm font-semibold text-slate-800">
+            {figureLabel(figure)}
+            {figure.page_number ? <span className="ml-2 font-normal text-slate-400">p. {figure.page_number}</span> : null}
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            aria-label="Close"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto bg-white p-4">
+          <img src={figureImageUrl(figure)} alt={figure.caption || figureLabel(figure)} className="mx-auto max-h-[70vh] object-contain" />
+        </div>
+        {figure.caption && (
+          <p className="border-t border-slate-100 px-4 py-3 text-sm leading-relaxed text-slate-600">{figure.caption}</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function DocumentFiguresBlock({ figures }) {
+  const list = Array.isArray(figures) ? figures : []
+  const [open, setOpen] = useState(null)
+
+  if (list.length === 0) {
+    return <p className="text-sm italic text-slate-500">No relevant figures found for this document.</p>
+  }
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {list.map((figure) => (
+          <FigureCard key={figure.figure_id} figure={figure} onOpen={() => setOpen(figure)} />
+        ))}
+      </div>
+      {open && <FigureLightbox figure={open} onClose={() => setOpen(null)} />}
+    </>
+  )
+}

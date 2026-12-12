@@ -18,6 +18,7 @@ DEFAULT_RERANK_CANDIDATES = 50
 _MAX_PASSAGE_BODY_CHARS = 1400
 _MAX_TABLE_BODY_CHARS = 1200
 _MAX_ABSTRACT_CHARS = 1200
+_MAX_FIGURE_BODY_CHARS = 1200
 
 _model = None
 _model_lock = Lock()
@@ -257,6 +258,40 @@ def _build_table_text(candidate: dict[str, Any]) -> str:
     return "\n".join(context_parts)
 
 
+def _build_figure_text(candidate: dict[str, Any]) -> str:
+    """Caption, citing sentences and description for figure reranking."""
+    title = _truncate_text(_clean_text(candidate.get("title")), 240)
+    caption = _clean_text(candidate.get("caption"))
+    references = candidate.get("referenced_by") or []
+    if isinstance(references, str):
+        references = references.splitlines()
+    references_text = _clean_text(" ".join(str(item) for item in references))
+    description = _clean_text(candidate.get("description"))
+
+    if not (caption or references_text or description):
+        return ""
+
+    number = candidate.get("figure_number")
+    figure_type = str(candidate.get("figure_type") or "figure").replace("_", " ")
+    label = f"Figure {number}" if number else "Figure"
+
+    context_parts = []
+    if title:
+        context_parts.append(f"Paper title: {title}")
+    context_parts.append(f"{label} ({figure_type})")
+    body_parts = []
+    if caption:
+        body_parts.append(f"Caption: {caption}")
+    if description:
+        body_parts.append(f"Description: {description}")
+    if references_text:
+        body_parts.append(f"Referenced in text: {references_text}")
+    context_parts.append(
+        _truncate_text("\n".join(body_parts), _MAX_FIGURE_BODY_CHARS)
+    )
+    return "\n".join(context_parts)
+
+
 def _build_document_text(candidate: dict[str, Any]) -> str:
     """Build a paper-level title + abstract/summary string for document reranking."""
     title = _truncate_text(
@@ -465,4 +500,21 @@ def rerank_documents(
         score_field="document_header_reranker_score",
         rank_field="document_header_reranker_rank",
         ranking_stage="document_cross_encoder",
+    )
+
+
+def rerank_figures(
+    query: str,
+    candidates: list[dict[str, Any]],
+    top_k: int = DEFAULT_RERANK_CANDIDATES,
+) -> list[dict[str, Any]]:
+    """Rerank figure candidates on caption, citing sentences and description."""
+    return _score_candidates(
+        query=query,
+        candidates=candidates,
+        top_k=top_k,
+        text_builder=_build_figure_text,
+        score_field="figure_reranker_score",
+        rank_field="figure_reranker_rank",
+        ranking_stage="figure_cross_encoder",
     )

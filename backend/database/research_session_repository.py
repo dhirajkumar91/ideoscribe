@@ -5,6 +5,7 @@ user) can never see or change another's sessions.
 """
 
 import math
+import re
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -57,12 +58,57 @@ def _summary_row(session):
     }
 
 
+_NUMBER_SUFFIX = re.compile(r"\s+\((\d+)\)$")
+
+
+def _base_title(title):
+    """The title without a trailing " (N)" added for uniqueness."""
+    return _NUMBER_SUFFIX.sub("", " ".join(str(title or "").split()))
+
+
+def _with_suffix(base, number):
+    if number < 2:
+        return base[:MAX_TITLE_CHARS]
+    suffix = f" ({number})"
+    return base[: MAX_TITLE_CHARS - len(suffix)].rstrip() + suffix
+
+
+def _lock_owner_titles(db, owner_id):
+    """Serialize title choice per owner until the transaction ends, so two
+    parallel requests cannot both pick the same free title."""
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"research_session_title:{owner_id}"))))
+
+
+def _unique_title(db, owner_id, title, exclude_id=None):
+    """Return ``title``, or ``title (2)``, ``(3)``... so that no two live
+    sessions of this owner share a title (compared case-insensitively).
+    Call after _lock_owner_titles in the same transaction."""
+    wanted = " ".join(str(title or "").split())[:MAX_TITLE_CHARS] or "Untitled research"
+    query = select(ResearchSession.title).where(
+        ResearchSession.owner_id == owner_id,
+        ResearchSession.deleted_at.is_(None),
+    )
+    if exclude_id is not None:
+        query = query.where(ResearchSession.id != exclude_id)
+    taken = {row.casefold() for row in db.execute(query).scalars()}
+    if wanted.casefold() not in taken:
+        return wanted
+
+    # "Topic (2)" clashing becomes "Topic (3)", not "Topic (2) (2)".
+    base = _base_title(wanted) or wanted
+    number = 2
+    while _with_suffix(base, number).casefold() in taken:
+        number += 1
+    return _with_suffix(base, number)
+
+
 def create_search_session(owner_id, query, snapshot, title):
     """Create a session holding one search entry. Returns (session_id, entry_id)."""
     with SessionLocal() as db:
+        _lock_owner_titles(db, owner_id)
         session = ResearchSession(
             owner_id=owner_id,
-            title=title[:MAX_TITLE_CHARS],
+            title=_unique_title(db, owner_id, title),
             title_generated=False,
             kind="search",
             last_activity_at=_now(),
@@ -147,13 +193,26 @@ def set_generated_title(session_id, title):
     if session_uuid is None or not title:
         return
     with SessionLocal() as db:
+        owner_id = db.execute(
+            select(ResearchSession.owner_id).where(
+                ResearchSession.id == session_uuid,
+                ResearchSession.title_generated.is_(False),
+                ResearchSession.deleted_at.is_(None),
+            )
+        ).scalar_one_or_none()
+        if owner_id is None:
+            return
+        _lock_owner_titles(db, owner_id)
         db.execute(
             update(ResearchSession)
             .where(
                 ResearchSession.id == session_uuid,
                 ResearchSession.title_generated.is_(False),
             )
-            .values(title=title[:MAX_TITLE_CHARS], title_generated=True)
+            .values(
+                title=_unique_title(db, owner_id, title, exclude_id=session_uuid),
+                title_generated=True,
+            )
         )
         db.commit()
 
@@ -255,7 +314,8 @@ def update_session(owner_id, session_id, title=None, pinned=None):
         if session is None:
             return None
         if title is not None:
-            session.title = title[:MAX_TITLE_CHARS]
+            _lock_owner_titles(db, owner_id)
+            session.title = _unique_title(db, owner_id, title, exclude_id=session_uuid)
             # Stops a late model-generated title from overwriting the rename.
             session.title_generated = True
         if pinned is not None:

@@ -303,3 +303,52 @@ def is_relevant_table(
     if sim >= 0.64 and reranker_score >= -9.0:
         return True
     return False
+
+
+# Query words that ask for visual evidence ("architecture diagram of X",
+# "accuracy curve", "chart of cases"). Figures are gated more leniently then.
+_VISUAL_INTENT_PATTERN = re.compile(
+    r"\b(fig(ure)?s?|charts?|graphs?|plots?|diagrams?|curves?|visuali[sz]\w*|"
+    r"architectures?|flow\s*charts?|flowcharts?|pipelines?|frameworks?|"
+    r"histograms?|images?|illustrations?|trends?|schematics?)\b",
+    re.IGNORECASE,
+)
+
+
+def has_visual_intent(query: str) -> bool:
+    """True when the query asks for something typically shown in a figure."""
+    return bool(_VISUAL_INTENT_PATTERN.search(query or ""))
+
+
+def is_relevant_figure(
+    figure: dict[str, Any],
+    qualified_doc_ids: set[str],
+    visual_intent: bool = False,
+) -> bool:
+    """
+    Return True if a retrieved figure is relevant and belongs to a qualified
+    paper. Mirrors the table gate; captions are short, so a lexical match or
+    a strong embedding similarity is required alongside the reranker score.
+    """
+    if str(figure.get("document_id")) not in qualified_doc_ids:
+        return False
+
+    reranker_score = figure.get("figure_reranker_score")
+    if not _is_finite_number(reranker_score):
+        return False
+
+    sim = (
+        float(figure["similarity_score"])
+        if _is_finite_number(figure.get("similarity_score"))
+        else 0.0
+    )
+    has_lexical = figure.get("lexical_rank") is not None
+
+    # Asking for a chart/diagram earns figures one extra point of slack.
+    slack = 1.0 if visual_intent else 0.0
+
+    if reranker_score >= -5.5 - slack and (sim >= 0.55 or has_lexical):
+        return True
+    if sim >= 0.64 - slack * 0.02 and reranker_score >= -9.0 - slack:
+        return True
+    return False

@@ -20,6 +20,7 @@ import {
   ExternalLink,
   FileText,
   HardDrive,
+  Image as ImageIcon,
   Layers,
   Link2,
   LoaderCircle,
@@ -1006,7 +1007,12 @@ function DocumentRow({ document, onOpen, onProcess, processDisabled, starting })
         <p className="whitespace-nowrap font-medium tabular-nums text-slate-700">
           {status === "completed" ? `${(document.chunk_count ?? 0).toLocaleString()} chunks` : "—"}
         </p>
-        <p className="mt-0.5 whitespace-nowrap text-xs tabular-nums text-slate-400">{formatFileSize(document.file_size)}</p>
+        <p className="mt-0.5 whitespace-nowrap text-xs tabular-nums text-slate-400">
+          {formatFileSize(document.file_size)}
+          {status === "completed" && Number.isFinite(document.figure_count) && (
+            <> · {document.figure_count.toLocaleString()} figure{document.figure_count === 1 ? "" : "s"}</>
+          )}
+        </p>
       </td>
 
       <td className="whitespace-nowrap px-4 py-4 text-sm text-slate-500">{formatDate(document.created_at)}</td>
@@ -1350,6 +1356,11 @@ function DocumentDetailsModal({ document, onClose, onProcess, processDisabled, s
                 label="Stored chunks"
                 value={(document.chunk_count ?? 0).toLocaleString()}
                 Icon={Layers}
+              />
+              <Detail
+                label="Figures"
+                value={Number.isFinite(document.figure_count) ? document.figure_count.toLocaleString() : null}
+                Icon={ImageIcon}
               />
               <Detail label="Processed" value={formatDateTime(document.processed_at)} />
               <Detail label="Registered" value={formatDateTime(document.created_at)} />

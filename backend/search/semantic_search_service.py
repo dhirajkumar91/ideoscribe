@@ -9,6 +9,11 @@ from database.search_repository import (
     semantic_search,
     semantic_table_search,
 )
+from database.figure_repository import (
+    lexical_figure_search,
+    semantic_figure_search,
+)
+from figure_extraction.config import FIGURE_SEARCH_ENABLED
 from search.evidence_filtering import filter_evidence_chunks
 from search.search_cache import get_cached_query_embedding
 
@@ -172,6 +177,31 @@ def diversify_chunks_by_document(
     )
 
 
+def diversify_figures_by_document(
+    figures,
+    limit=50,
+    max_per_document=3,
+):
+    """Select high-ranked figures across documents while capping per-document count."""
+    return diversify_items_by_document(
+        items=figures,
+        limit=limit,
+        max_per_document=max_per_document,
+    )
+
+
+def _figure_candidates(search, **kwargs):
+    """
+    Figure retrieval must never break text/table search (e.g. before the
+    figures migration has been applied): errors yield no figures.
+    """
+    try:
+        return search(**kwargs)
+    except Exception as error:
+        print(f"[FIGURES] Figure retrieval skipped: {type(error).__name__}: {error}")
+        return []
+
+
 def diversify_tables_by_document(
     tables,
     limit=50,
@@ -243,15 +273,21 @@ def search_document_content(
     candidate_limit=None,
     max_chunks_per_document=3,
     max_tables_per_document=3,
+    figure_limit=20,
 ):
     """
-    Perform hybrid retrieval across text chunks and structured tables.
+    Perform hybrid retrieval across text chunks, structured tables and
+    figures.
 
     Text chunks:
         semantic search + PostgreSQL lexical search + RRF + evidence filtering.
 
     Tables:
         semantic table search + lexical table search + RRF.
+
+    Figures (when FIGURE_SEARCH_ENABLED):
+        semantic figure search + lexical figure search + RRF, over caption,
+        citing sentences and description text.
 
     This function returns the candidate pools without document diversification.
     Cross-encoder reranking and diversification happen downstream, in that order.
@@ -272,7 +308,8 @@ def search_document_content(
     Returns:
         {
             "chunks": [...],
-            "tables": [...]
+            "tables": [...],
+            "figures": [...]
         }
     """
 
@@ -305,8 +342,10 @@ def search_document_content(
     # so candidate pools, ranks, evidence filtering, and RRF fusion
     # downstream are exactly as before.
     table_candidate_limit = max(table_limit * 3, 40)
+    figure_candidate_limit = max(figure_limit * 2, 30)
+    search_figures = FIGURE_SEARCH_ENABLED and figure_limit > 0
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(max_workers=6) as executor:
         semantic_chunk_future = executor.submit(
             semantic_search,
             query_embedding=query_embedding,
@@ -327,11 +366,30 @@ def search_document_content(
             query=query,
             limit=table_candidate_limit,
         )
+        if search_figures:
+            semantic_figure_future = executor.submit(
+                _figure_candidates,
+                semantic_figure_search,
+                query_embedding=query_embedding,
+                limit=figure_candidate_limit,
+            )
+            lexical_figure_future = executor.submit(
+                _figure_candidates,
+                lexical_figure_search,
+                query=query,
+                limit=figure_candidate_limit,
+            )
 
         semantic_chunk_results = semantic_chunk_future.result()
         lexical_chunk_results = lexical_chunk_future.result()
         semantic_table_results = semantic_table_future.result()
         lexical_table_results = lexical_table_future.result()
+        semantic_figure_results = (
+            semantic_figure_future.result() if search_figures else []
+        )
+        lexical_figure_results = (
+            lexical_figure_future.result() if search_figures else []
+        )
 
     # Fuse the full candidate pool first. Do not truncate to chunk_limit
     # here, because that would prevent lower-ranked documents from entering
@@ -360,7 +418,19 @@ def search_document_content(
         id_field="table_id",
     )
 
+    figure_results = (
+        reciprocal_rank_fusion(
+            semantic_results=semantic_figure_results,
+            lexical_results=lexical_figure_results,
+            limit=figure_candidate_limit,
+            id_field="figure_id",
+        )
+        if (semantic_figure_results or lexical_figure_results)
+        else []
+    )
+
     return {
         "chunks": chunk_results,
         "tables": table_results,
+        "figures": figure_results,
     }

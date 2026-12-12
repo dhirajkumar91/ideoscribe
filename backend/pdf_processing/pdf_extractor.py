@@ -1232,6 +1232,49 @@ def _rebuild_cell_from_words(words):
     return normalize_table_cell(" ".join(rendered))
 
 
+# PyMuPDF's native cell text can put small glyphs (decimal points, commas,
+# minus signs) on their own "line" and move them to the end:
+# "0.71" -> "071\n.", "-0.039" -> "0039\n-." and
+# "400,274 (49.86%)" -> "400274(4986%)\n, .". Such a cell has a line made
+# only of punctuation.
+_DRIFTED_PUNCTUATION = re.compile(r"(?m)^[ \t]*[.,·\-−](?:[ \t]*[.,·\-−])*[ \t]*$")
+
+
+def _repair_drifted_punctuation(text, box, words):
+    """
+    Re-read a native cell from page words when its punctuation drifted.
+
+    The page words keep glyphs in visual order ("0.71"). The rebuilt text is
+    used only when it holds exactly the same characters as the native text
+    (reordered, nothing added or lost); otherwise the native text is kept.
+    """
+    if (
+        not isinstance(text, str)
+        or not box
+        or not re.search(r"\d", text)
+        or not _DRIFTED_PUNCTUATION.search(text)
+    ):
+        return text
+    cell_words = _words_in_bbox(words, box)
+    if not cell_words:
+        return text
+    native_chars = sorted(re.sub(r"\s+", "", text))
+    word_chars = sorted(re.sub(r"\s+", "", "".join(word["text"] for word in cell_words)))
+    if native_chars != word_chars:
+        return text
+    lines = []
+    for word in cell_words:
+        target = next((line for line in lines if abs(line["y"] - word["y0"]) <= 3.0), None)
+        if target is None:
+            target = {"y": word["y0"], "words": []}
+            lines.append(target)
+        target["words"].append(word)
+    return "\n".join(
+        " ".join(item["text"] for item in sorted(line["words"], key=lambda item: item["x0"]))
+        for line in sorted(lines, key=lambda item: item["y"])
+    )
+
+
 def normalize_native_table_geometry(page, table, original_data):
     """Normalize native table cells using stable page geometry.
 
@@ -1334,8 +1377,17 @@ def normalize_native_table_geometry(page, table, original_data):
     for row_index, row in enumerate(rows):
         native_row = native_rows[row_index] if row_index < len(native_rows) else None
         cell_boxes = getattr(native_row, "cells", []) if native_row else []
-        normalized = [normalize_table_cell(value) for value in row]
         boxes = [_bbox_dict(box) for box in cell_boxes]
+        normalized = [
+            normalize_table_cell(
+                _repair_drifted_punctuation(
+                    value,
+                    boxes[index] if index < len(boxes) else None,
+                    words,
+                )
+            )
+            for index, value in enumerate(row)
+        ]
 
         column_index = 0
         while column_index < len(normalized) - 1:

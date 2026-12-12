@@ -81,3 +81,39 @@ def test_normalize_cell_none_and_empty():
     assert normalize_table_cell(None) is None
     assert normalize_table_cell("") == ""
     assert normalize_table_cell("   ") == ""
+
+
+# --- drifted punctuation in native PyMuPDF cell text -----------------------
+
+from pdf_processing.pdf_extractor import _repair_drifted_punctuation  # noqa: E402
+
+_BOX = {"x0": 100.0, "y0": 100.0, "x1": 200.0, "y1": 120.0}
+
+
+def _word(text, x0, y0=105.0):
+    return (x0, y0, x0 + 5.0 * len(text), y0 + 8.0, text, 0, 0, 0)
+
+
+def test_drifted_decimal_point_is_restored_from_page_words():
+    words = [_word("0.71", 110.0)]
+    assert _repair_drifted_punctuation("071\n.", _BOX, words) == "0.71"
+
+
+def test_drifted_commas_minus_and_percent_are_restored():
+    words = [_word("400,274", 102.0), _word("(49.86%)", 140.0)]
+    assert _repair_drifted_punctuation("400274(4986%)\n, .", _BOX, words) == "400,274 (49.86%)"
+    assert _repair_drifted_punctuation("0039\n-.", _BOX, [_word("-0.039", 110.0)]) == "-0.039"
+
+
+def test_repair_is_skipped_when_characters_differ():
+    # Words from the box hold something else: keep the native text.
+    assert _repair_drifted_punctuation("071\n.", _BOX, [_word("0.72", 110.0)]) == "071\n."
+    # Words outside the cell box are ignored.
+    assert _repair_drifted_punctuation("071\n.", _BOX, [_word("0.71", 400.0)]) == "071\n."
+
+
+def test_cells_without_drift_are_untouched():
+    words = [_word("Precision", 110.0)]
+    assert _repair_drifted_punctuation("Precision", _BOX, words) == "Precision"
+    assert _repair_drifted_punctuation("Results\n-", _BOX, words) == "Results\n-"
+    assert _repair_drifted_punctuation(None, _BOX, words) is None

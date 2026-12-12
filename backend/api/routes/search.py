@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api.client_identity import optional_client_id
+from api.routes.figures import serialize_figure
 from api.schemas.search import (
     DocumentSummaryRequest,
     SearchRequest,
@@ -26,6 +27,7 @@ from database.research_session_repository import (
     set_generated_title,
 )
 from search.document_search_service import search_research_papers
+from search.table_display import build_table_display
 from search.session_titles import fallback_title, generate_session_title
 from search.search_cache import (
     cache_document_summary,
@@ -98,7 +100,12 @@ def serialize_paper(paper):
         if key == "file_path":
             continue
 
-        if key == "authors":
+        if key == "relevant_figures":
+            serialized[key] = [
+                serialize_value(serialize_figure(figure))
+                for figure in (value or [])
+            ]
+        elif key == "authors":
             serialized[key] = serialize_value(value or [])
         elif key == "relevant_passages":
             serialized[key] = [serialize_passage(item) for item in (value or [])]
@@ -125,34 +132,20 @@ def serialize_table(table):
         "coordinates",
     }
 
-    # Clean table_data preview without inventing values.
-    raw_rows = table.get("table_data")
-    cleaned_rows = []
-    if isinstance(raw_rows, (list, tuple)):
-        for row in raw_rows:
-            if isinstance(row, (list, tuple)):
-                cleaned = []
-                for cell in row:
-                    if cell is None:
-                        cleaned.append("")
-                    elif isinstance(cell, str):
-                        t = cell.strip().replace("......", "").replace("....", "").replace("..", "").strip()
-                        cleaned.append(t)
-                    else:
-                        cleaned.append(cell)
-                if all(str(c).strip() == "" or str(c).strip() in ("*", "-", "—") for c in cleaned):
-                    continue
-                cleaned_rows.append(cleaned)
-            else:
-                cleaned_rows.append(raw_rows)
-
     preview = {
         key: value
         for key, value in table.items()
         if key not in detail_fields and key != "file_path"
     }
-    if "table_data" in preview:
-        preview["table_data"] = cleaned_rows
+
+    # Display grid: header row recognised (it is usually stored as the first
+    # row of table_data), rows padded to one width, empty rows/columns and
+    # dot leaders removed. Stored extraction data is not modified.
+    display = build_table_display(table)
+    preview["column_headers"] = display["columns"] or None
+    preview["table_data"] = display["rows"]
+    preview["header_source"] = display["header_source"]
+    preview["numeric_columns"] = display["numeric_columns"]
 
     return serialize_value(preview)
 
@@ -461,6 +454,10 @@ def _run_search(request: SearchRequest):
             "results": serialized_results,
             "total_tables": len(serialized_tables),
             "relevant_tables": serialized_tables,
+            "total_figures": sum(
+                len(paper.get("relevant_figures") or [])
+                for paper in serialized_results
+            ),
             "summary": summary,
         }
 

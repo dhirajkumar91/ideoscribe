@@ -121,12 +121,54 @@ class RelevantTable(BaseModel):
     page_fragments: list | None = None
     coordinates: list | dict | None = None
 
+    # How column_headers was obtained for display: "extracted", "first_row"
+    # (recognised header row(s) of table_data) or "none" (no header shown).
+    header_source: str | None = None
+    # Per display column: True when most cells are numbers (right-aligned).
+    numeric_columns: list[bool] | None = None
+
     similarity_score: float | None = None
 
     # Cross-encoder table reranking metadata
     table_reranker_score: float | None = None
     table_reranker_rank: int | None = None
     ranking_stage: str | None = None
+
+
+class RelevantFigure(BaseModel):
+    """A figure (chart, diagram, image) matched to the query or cited by a
+    displayed passage."""
+
+    figure_id: str
+    document_id: str
+    content_type: str = "figure"
+
+    figure_index: int
+    figure_number: int | None = None
+    page_number: int
+    figure_type: str = "other"
+
+    caption: str | None = None
+    referenced_by: list[str] = Field(default_factory=list)
+    description: str | None = None
+
+    # Approximate values read from a chart; see values_are_estimates.
+    data_json: dict | None = None
+    latex: str | None = None
+    values_are_estimates: bool = False
+
+    method: str | None = None
+    confidence: float | None = None
+
+    # Relative to the API base URL.
+    image_url: str
+    image_width: int | None = None
+    image_height: int | None = None
+
+    # "retrieval" (matched the query) or "cited_in_passage".
+    matched_by: str | None = None
+    similarity_score: float | None = None
+    figure_reranker_score: float | None = None
 
 
 class SearchSummaryCitation(BaseModel):
@@ -218,6 +260,9 @@ class ResearchPaperResult(BaseModel):
     # Kept as an empty compatibility field; tables are returned at the response root.
     relevant_tables: list[RelevantTable] = Field(default_factory=list)
 
+    # Figures for this paper (at most FIGURES_PER_DOCUMENT).
+    relevant_figures: list[RelevantFigure] = Field(default_factory=list)
+
     # Per-document query-aligned summary grounded in full stored content.
     summary: SearchSummary | None = None
 
@@ -228,6 +273,7 @@ class SearchResponse(BaseModel):
     results: list[ResearchPaperResult]
     total_tables: int
     relevant_tables: list[RelevantTable]
+    total_figures: int = 0
     summary: SearchSummary | None = None
     # Set when the search was saved to the caller's Recents (X-Client-Id sent).
     session_id: str | None = None

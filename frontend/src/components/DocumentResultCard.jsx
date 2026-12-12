@@ -6,11 +6,13 @@ import {
   ExternalLink,
   Quote,
   Table2,
+  Image as ImageIcon,
   Loader2,
   CheckCircle2,
 } from 'lucide-react'
 import DocumentSummaryBlock from './DocumentSummaryBlock'
 import DocumentTablesBlock from './DocumentTablesBlock'
+import DocumentFiguresBlock from './DocumentFiguresBlock'
 import { highlightText } from '../utils/highlight'
 
 const MAX_AUTHORS = 4
@@ -50,6 +52,7 @@ export default function DocumentResultCard({
   const docTables = Array.isArray(paper.relevant_tables) && paper.relevant_tables.length
     ? paper.relevant_tables
     : (tables || []).filter(t => t.document_id === paper.document_id)
+  const docFigures = Array.isArray(paper.relevant_figures) ? paper.relevant_figures : []
   const passages = Array.isArray(paper.relevant_passages) ? paper.relevant_passages : []
   const firstPassage = passages[0] || null
   const passageText = firstPassage
@@ -155,6 +158,16 @@ export default function DocumentResultCard({
                 {docTables.length} table{docTables.length !== 1 ? 's' : ''}
               </button>
             )}
+            {docFigures.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+              >
+                <ImageIcon size={12} />
+                {docFigures.length} figure{docFigures.length !== 1 ? 's' : ''}
+              </button>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:items-stretch">
@@ -188,6 +201,12 @@ export default function DocumentResultCard({
             <h4 className="text-sm font-semibold text-slate-800 mb-2">Tables</h4>
             <DocumentTablesBlock tables={docTables} compactByDefault />
           </div>
+          {docFigures.length > 0 && (
+            <div>
+              <h4 className="text-sm font-semibold text-slate-800 mb-2">Figures</h4>
+              <DocumentFiguresBlock figures={docFigures} />
+            </div>
+          )}
         </div>
       )}
     </article>

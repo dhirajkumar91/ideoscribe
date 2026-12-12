@@ -7,6 +7,7 @@ from database.models import (
     Document,
     DocumentPage,
     DocumentChunk,
+    DocumentFigure,
     DocumentTable,
 )
 from database.session import SessionLocal
@@ -457,6 +458,94 @@ def _prepare_tables(document_id, tables):
     return records
 
 
+def _prepare_figures(document_id, figures):
+    """
+    Figure rows for insertion. Unlike tables, a figure without search text or
+    embedding is still stored (it is listed for its document and shown with
+    its image); it is simply not retrieved semantically.
+    """
+    records = []
+    seen_indexes = set()
+
+    for figure in figures:
+        figure_index = figure.get("figure_index")
+
+        if (
+            not isinstance(figure_index, int)
+            or isinstance(figure_index, bool)
+            or figure_index <= 0
+        ):
+            raise ValueError("Figure index must be a positive integer.")
+
+        if figure_index in seen_indexes:
+            raise ValueError(f"Duplicate figure index: {figure_index}.")
+
+        seen_indexes.add(figure_index)
+
+        page_number = figure.get("page_number")
+
+        if (
+            not isinstance(page_number, int)
+            or isinstance(page_number, bool)
+            or page_number <= 0
+        ):
+            raise ValueError(f"Invalid page number for figure {figure_index}.")
+
+        embedding = figure.get("embedding")
+
+        if embedding is not None:
+            embedding = _validate_embedding(embedding, "figure", figure_index)
+
+        records.append(
+            DocumentFigure(
+                document_id=document_id,
+                figure_index=figure_index,
+                figure_number=figure.get("figure_number"),
+                page_number=page_number,
+                bbox=_remove_null_bytes(figure.get("bbox")),
+                image_path=figure.get("image_path"),
+                image_width=figure.get("image_width"),
+                image_height=figure.get("image_height"),
+                image_hash=figure.get("image_hash"),
+                figure_type=figure.get("figure_type") or "other",
+                caption=_remove_null_bytes(figure.get("caption")),
+                referenced_by=_remove_null_bytes(figure.get("referenced_by")),
+                description=_remove_null_bytes(figure.get("description")),
+                data_json=_remove_null_bytes(figure.get("data_json")),
+                latex=_remove_null_bytes(figure.get("latex")),
+                method=figure.get("method"),
+                confidence=figure.get("confidence"),
+                status=figure.get("status") or "extracted",
+                error=_remove_null_bytes(figure.get("error")),
+                search_text=_remove_null_bytes(figure.get("search_text")),
+                embedding=embedding,
+            )
+        )
+
+    return records
+
+
+def replace_document_figures(document_id, figures):
+    """
+    Replace only the figures of a document (used to backfill figures for
+    documents processed before figure extraction existed).
+    """
+    document_id = uuid.UUID(str(document_id))
+    figure_records = _prepare_figures(document_id, figures)
+
+    with SessionLocal.begin() as session:
+        session.execute(
+            delete(DocumentFigure).where(
+                DocumentFigure.document_id == document_id
+            )
+        )
+        session.add_all(figure_records)
+
+    bump_corpus_version()
+
+    return len(figure_records)
+
+
 def save_document_content(
     document_id,
     pages,
@@ -466,9 +555,14 @@ def save_document_content(
     text_lines=None,
     formatted_spans=None,
     headings=None,
+    figures=None,
 ):
     """
     Replace all stored pages, chunks and tables for a document.
+
+    Figures are replaced in the same transaction when `figures` is a list.
+    When it is None (figure extraction disabled or failed) stored figures
+    are left as they are.
 
     All three record types are replaced in one transaction.
 
@@ -518,6 +612,12 @@ def save_document_content(
 
     table_records = _prepare_tables(document_id, tables)
 
+    figure_records = (
+        _prepare_figures(document_id, figures)
+        if figures is not None
+        else None
+    )
+
     with SessionLocal.begin() as session:
 
         document = session.scalar(
@@ -548,10 +648,20 @@ def save_document_content(
             )
         )
 
+        if figure_records is not None:
+            session.execute(
+                delete(DocumentFigure).where(
+                    DocumentFigure.document_id == document_id
+                )
+            )
+
         # Insert replacement content.
         session.add_all(page_records)
         session.add_all(chunk_records)
         session.add_all(table_records)
+
+        if figure_records is not None:
+            session.add_all(figure_records)
 
     # Searchable corpus content changed (old content replaced above):
     # previously cached search/summary results must not be served.
@@ -561,4 +671,7 @@ def save_document_content(
         "page_count": len(page_records),
         "chunk_count": len(chunk_records),
         "table_count": len(table_records),
+        "figure_count": (
+            len(figure_records) if figure_records is not None else None
+        ),
     }
