@@ -26,6 +26,7 @@ import {
   MoreHorizontal,
   Pencil,
   Share2,
+  SquarePen,
   Trash2,
   X as CloseIcon,
 } from 'lucide-react'
@@ -381,13 +382,11 @@ export default function UserLayout() {
             }}
             title={isCompact ? 'New chat' : undefined}
             aria-label="New chat"
-            className={`group flex min-h-10 w-full items-center rounded-lg text-sm font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-900 ${
+            className={`flex min-h-11 w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${
               isCompact ? 'justify-center px-0' : 'gap-3 px-3'
             }`}
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white shadow-sm transition group-hover:bg-indigo-700">
-              <Plus size={15} strokeWidth={2.5} />
-            </span>
+            <SquarePen size={19} className="shrink-0" />
             {!isCompact && <span className="min-w-0 truncate">New chat</span>}
           </button>
         </div>
