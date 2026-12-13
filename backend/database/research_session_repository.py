@@ -256,17 +256,71 @@ def attach_document_summary(owner_id, entry_id, document_id, summary):
         return changed
 
 
-def list_sessions(owner_id, limit=30, offset=0):
-    """Pinned sessions first, then most recent activity. Returns (items, has_more)."""
+def _like_pattern(text):
+    """A case-insensitive LIKE pattern matching `text` literally anywhere."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def list_sessions(owner_id, limit=30, offset=0, query=None):
+    """Pinned sessions first, then most recent activity. Returns (items, has_more).
+
+    With `query`, only sessions whose title or any question asked in them
+    contains it (case-insensitive), most recent first. Each item then carries
+    `matched_query`: the newest matching question, when the title itself
+    doesn't match, so the UI can show why the chat was found.
+    """
+    query = (query or "").strip()
     with SessionLocal() as db:
+        statement = select(ResearchSession).where(
+            ResearchSession.owner_id == owner_id, ResearchSession.deleted_at.is_(None)
+        )
+        if not query:
+            rows = db.execute(
+                statement
+                .order_by(ResearchSession.pinned.desc(), ResearchSession.last_activity_at.desc())
+                .offset(offset)
+                .limit(limit + 1)
+            ).scalars().all()
+            return [_summary_row(row) for row in rows[:limit]], len(rows) > limit
+
+        pattern = _like_pattern(query)
+        entry_match = (
+            select(ResearchSessionEntry.id)
+            .where(
+                ResearchSessionEntry.session_id == ResearchSession.id,
+                ResearchSessionEntry.query.ilike(pattern, escape="\\"),
+            )
+            .exists()
+        )
         rows = db.execute(
-            select(ResearchSession)
-            .where(ResearchSession.owner_id == owner_id, ResearchSession.deleted_at.is_(None))
-            .order_by(ResearchSession.pinned.desc(), ResearchSession.last_activity_at.desc())
+            statement
+            .where(ResearchSession.title.ilike(pattern, escape="\\") | entry_match)
+            .order_by(ResearchSession.last_activity_at.desc())
             .offset(offset)
             .limit(limit + 1)
         ).scalars().all()
-    return [_summary_row(row) for row in rows[:limit]], len(rows) > limit
+
+        needle = query.lower()
+        unmatched_titles = [row.id for row in rows[:limit] if needle not in (row.title or "").lower()]
+        matched_queries = {}
+        if unmatched_titles:
+            entries = db.execute(
+                select(ResearchSessionEntry.session_id, ResearchSessionEntry.query)
+                .where(
+                    ResearchSessionEntry.session_id.in_(unmatched_titles),
+                    ResearchSessionEntry.query.ilike(pattern, escape="\\"),
+                )
+                .order_by(ResearchSessionEntry.created_at.desc())
+            ).all()
+            for session_id, text in entries:
+                matched_queries.setdefault(session_id, text)
+
+        items = [
+            {**_summary_row(row), "matched_query": matched_queries.get(row.id)}
+            for row in rows[:limit]
+        ]
+    return items, len(rows) > limit
 
 
 def get_session(owner_id, session_id):

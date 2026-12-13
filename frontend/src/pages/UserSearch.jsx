@@ -4,23 +4,24 @@ import {
   Search,
   ChevronDown,
   ChevronUp,
-  Loader2,
   Sparkles,
   ArrowUp,
+  AudioLines,
   ArrowDown,
   ArrowDownUp,
   Table2,
   Layers,
   Plus,
-  Check,
 } from 'lucide-react'
 import { getQueryTerms } from '../utils/highlight'
-import { useLocation, useNavigate, useOutletContext } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
+import { useAuth } from '../auth/authContext'
 import { getDocumentSummary, searchKnowledgeBase } from '../services/searchService'
 import { getActivity } from '../services/activityService'
+import { getSharedChat } from '../services/sharedService'
 import DocumentResultCard from '../components/DocumentResultCard'
 import ErrorBoundary from '../components/ErrorBoundary'
-import { MicButton, VoiceRecordingStrip } from '../components/VoiceInput'
+import { MicButton, VoiceOrb, VoiceRecordingStrip } from '../components/VoiceInput'
 import useVoiceInput from '../hooks/useVoiceInput'
 
 const EXAMPLE_PROMPTS = [
@@ -29,30 +30,6 @@ const EXAMPLE_PROMPTS = [
   'Robustness of clinical ML models',
 ]
 
-
-function AgentProgress({ steps }) {
-  return (
-    <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" aria-live="polite">
-      {steps.map((step, index) => (
-        <li key={step.label} className="flex items-center gap-2">
-          {index > 0 && <span aria-hidden="true" className="h-px w-5 bg-slate-300" />}
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium ${
-              step.state === 'pending'
-                ? 'bg-slate-100 text-slate-400'
-                : 'bg-slate-100 text-slate-600'
-            }`}
-          >
-            {step.state === 'done' && <Check size={12} />}
-            {step.state === 'active' && <Loader2 size={12} className="animate-spin" />}
-            {step.state === 'pending' && <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />}
-            <span className={step.state === 'active' ? 'text-shimmer' : undefined}>{step.label}</span>
-          </span>
-        </li>
-      ))}
-    </ol>
-  )
-}
 
 
 function renderInlineEmphasis(text) {
@@ -327,26 +304,14 @@ function makeTurn(fields) {
   }
 }
 
-function ResultsSkeleton({ label, steps }) {
+// Three bouncing dots while the agent works, like other chat assistants.
+function ThinkingDots({ label }) {
   return (
-    <div className="space-y-4" aria-busy="true" aria-label={label}>
-      <AgentProgress steps={steps} />
+    <div role="status" aria-label={label} className="flex h-6 items-center gap-1 pl-1">
       {[0, 1, 2].map((index) => (
-        <div
-          key={index}
-          className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 animate-pulse"
-        >
-          <div className="flex items-start gap-4">
-            <div className="h-10 w-10 rounded-xl bg-slate-200 shrink-0" />
-            <div className="flex-1 space-y-3">
-              <div className="h-4 rounded bg-slate-200 w-2/3" />
-              <div className="h-3 rounded bg-slate-200 w-1/3" />
-              <div className="h-3 rounded bg-slate-100 w-full" />
-              <div className="h-3 rounded bg-slate-100 w-5/6" />
-            </div>
-          </div>
-        </div>
+        <span key={index} aria-hidden="true" className="thinking-dot h-1.5 w-1.5 rounded-full bg-slate-500" />
       ))}
+      <span className="sr-only">{label}</span>
     </div>
   )
 }
@@ -403,13 +368,7 @@ function SearchTurn({ turn }) {
       </div>
 
       {status === 'loading' && (
-        <ResultsSkeleton
-          label="Searching documents"
-          steps={[
-            { label: 'Searching & ranking library', state: 'active' },
-            { label: 'Summarizing papers', state: 'pending' },
-          ]}
-        />
+        <ThinkingDots label="Searching documents" />
       )}
 
       {status === 'stopped' && (
@@ -523,7 +482,9 @@ function isCurrentSummary(summary) {
   return summary.status !== 'generated'
 }
 
-export default function UserSearch({ sessionId = null, instanceKey = null }) {
+// sharedToken: show a shared chat read-only (public link, no composer);
+// onSharedLoaded({ title, shared_at }) reports what was opened.
+export default function UserSearch({ sessionId = null, instanceKey = null, sharedToken = null, onSharedLoaded }) {
   const [query, setQuery] = useState('')
 
   // The chat thread: one turn per question, oldest first.
@@ -532,6 +493,10 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   // Set when the server says this chat already holds the maximum questions.
   const [chatFull, setChatFull] = useState(false)
   const [scrollTarget, setScrollTarget] = useState(null)
+  // Visible height of the conversation area: the newest question gets at
+  // least this much room, so it can scroll to the top (like ChatGPT) and its
+  // results fill in below without the view jumping.
+  const [viewportHeight, setViewportHeight] = useState(0)
 
   const searchRunRef = useRef(0)
   const aliveRef = useRef(true)
@@ -560,7 +525,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   // activeSessionRef is the chat that follow-up questions are added to.
   const navigate = useNavigate()
   const { refreshRecents, setOpenChatTitle } = useOutletContext() || {}
-  const [openingSession, setOpeningSession] = useState(Boolean(sessionId))
+  const { user } = useAuth()
+  const [openingSession, setOpeningSession] = useState(Boolean(sessionId || sharedToken))
   const [openError, setOpenError] = useState('')
   const activeSessionRef = useRef(null)
 
@@ -625,6 +591,41 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
       Array.from({ length: Math.min(3, pendingDocs.length) }, worker)
     )
   }
+
+  // Open a shared chat (public link): shown as it was shared. Summaries that
+  // never finished are fetched for display only; nothing is saved.
+  useEffect(() => {
+    if (!sharedToken) return undefined
+    let cancelled = false
+    getSharedChat(sharedToken)
+      .then(async (chat) => {
+        if (cancelled) return
+        const loaded = (chat.entries || []).map((entry) => {
+          const snapshot = entry.result_snapshot || {}
+          return makeTurn({
+            query: entry.query,
+            results: Array.isArray(snapshot.results) ? snapshot.results : [],
+            relevantTables: snapshot.relevant_tables || [],
+          })
+        })
+        onSharedLoaded?.({ title: chat.title, shared_at: chat.shared_at })
+        setTurns(loaded)
+        if (loaded.length) setScrollTarget({ key: loaded[0].key, smooth: false })
+        setOpeningSession(false)
+        for (const turn of loaded) {
+          if (cancelled || !aliveRef.current) return
+          await fetchSummariesProgressively(turn)
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setOpenError(err.message || 'Could not open this shared chat.')
+        setOpeningSession(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sharedToken]) // eslint-disable-line react-hooks/exhaustive-deps -- loads once per link
 
   // Open a saved session (mount with a session id in the URL). Every
   // question is shown exactly as saved; summaries that never finished are
@@ -808,8 +809,18 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   // the top of the conversation area.
   useEffect(() => {
     if (!scrollTarget) return
-    const element = scrollRef.current?.querySelector(`[data-turn="${scrollTarget.key}"]`)
-    element?.scrollIntoView({ block: 'start', behavior: scrollTarget.smooth ? 'smooth' : 'auto' })
+    const scroller = scrollRef.current
+    const element = scroller?.querySelector(`[data-turn="${scrollTarget.key}"]`)
+    if (!scroller || !element) return
+    // Scroll only the conversation area. scrollIntoView would also scroll its
+    // ancestors (the page's <main>) when the question can't reach the top,
+    // dragging the docked search bar up the screen.
+    const offset = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    scroller.scrollTo({
+      top: scroller.scrollTop + offset - 24,
+      behavior: scrollTarget.smooth && !reduceMotion ? 'smooth' : 'auto',
+    })
   }, [scrollTarget])
 
   const isCompact = turns.length > 0 || openingSession || Boolean(openError)
@@ -824,6 +835,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
     const update = () => {
       const distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
       setShowJumpToBottom(distance > 240)
+      setViewportHeight(scroller.clientHeight)
     }
 
     scroller.addEventListener('scroll', update, { passive: true })
@@ -873,8 +885,13 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
       <form
         ref={formRef}
         onSubmit={handleSearch}
-        className={isCompact ? '' : 'mx-auto w-full max-w-3xl'}
+        className={isCompact ? 'relative' : 'relative mx-auto w-full max-w-3xl'}
       >
+        {voice.active && (
+          // In a chat the orb floats over the conversation, like ChatGPT;
+          // on the landing page it takes its own space above the bar.
+          <VoiceOrb voice={voice} className={isCompact ? 'absolute inset-x-0 bottom-full z-10 mb-6' : 'mb-6'} />
+        )}
         <div className="flex w-full min-w-0 items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] transition-colors focus-within:border-slate-300">
           <Sparkles className="ml-3 shrink-0 text-slate-400" size={20} aria-hidden="true" />
 
@@ -915,6 +932,19 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
                 <span className="h-[7px] w-[7px] rounded-[2px] bg-slate-700" />
               </span>
             </button>
+          ) : !query.trim() && voice.supported ? (
+            // At rest (nothing typed) the send arrow becomes a voice button,
+            // like ChatGPT and Gemini; it turns back into the arrow as you type.
+            <button
+              key="voice"
+              type="button"
+              onClick={voice.start}
+              aria-label="Ask with your voice"
+              title="Use voice"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-900 text-slate-50 transition hover:bg-slate-700 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
+            >
+              <AudioLines size={18} strokeWidth={2.25} />
+            </button>
           ) : (
             <button
               key="submit"
@@ -932,6 +962,16 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
         </div>
         {voice.error && (
           <p role="alert" className="mt-2 text-center text-xs text-red-600">{voice.error}</p>
+        )}
+        {!user && (
+          // Guests can search, but nothing is saved (like a logged-out ChatGPT).
+          <p className="mt-2 text-center text-xs text-slate-500">
+            You&apos;re not signed in, so this chat won&apos;t be saved.{' '}
+            <Link to="/login" state={{ from: location }} className="font-semibold text-indigo-700 hover:underline">Log in</Link>
+            {' '}or{' '}
+            <Link to="/register" className="font-semibold text-indigo-700 hover:underline">sign up</Link>
+            {' '}to keep your research in Recents.
+          </p>
         )}
         {isCompact && (
           <p className="mt-2 text-center text-[11px] text-slate-400">
@@ -967,7 +1007,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
   )
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="absolute inset-0 flex flex-col">
       <div className="relative min-h-0 flex-1">
       <div ref={scrollRef} className="h-full overflow-y-auto overscroll-contain px-4 sm:px-6 lg:px-8">
       <div ref={contentRef} className={`mx-auto max-w-5xl ${isCompact ? "pt-6 pb-8" : "pb-12"}`}>
@@ -988,10 +1028,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
       {isCompact && (
         <div className="space-y-12">
           {openingSession && (
-            <ResultsSkeleton
-              label="Opening saved research"
-              steps={[{ label: 'Opening saved research', state: 'active' }]}
-            />
+            <ThinkingDots label={sharedToken ? 'Opening shared chat' : 'Opening saved research'} />
           )}
 
           {openError && (
@@ -1001,7 +1038,18 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
           )}
 
           {turns.map((turn, index) => (
-            <div key={turn.key} className={index > 0 ? 'border-t border-slate-200 pt-10' : undefined}>
+            <div
+              key={turn.key}
+              className={index > 0 ? 'border-t border-slate-200 pt-10' : undefined}
+              style={
+                // Room for the newest question to sit at the top of the view:
+                // visible height minus the 24px scroll offset and the 32px
+                // bottom padding, plus this wrapper's 40px top padding.
+                !sharedToken && index === turns.length - 1 && viewportHeight
+                  ? { minHeight: Math.max(0, viewportHeight - 56 + (index > 0 ? 40 : 0)) }
+                  : undefined
+              }
+            >
               <SearchTurn turn={turn} />
             </div>
           ))}
@@ -1050,8 +1098,25 @@ export default function UserSearch({ sessionId = null, instanceKey = null }) {
       )}
       </div>
 
+      {/* Shared chat: read-only, so an invitation instead of the composer */}
+      {sharedToken && (
+        <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
+            <p className="text-sm text-slate-600">
+              This is a read-only copy of a shared Ideoscribe chat. Ask your own questions in a new chat.
+            </p>
+            <Link
+              to="/"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+            >
+              <Plus size={16} /> Start your own research
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Docked composer: sits below the scroll area, so results never show beneath it */}
-      {isCompact && (
+      {isCompact && !sharedToken && (
         <div className="shrink-0 bg-slate-50 px-4 pt-2 pb-3 sm:px-6 sm:pb-4 lg:px-8">
           <div className="mx-auto max-w-5xl">{composer}</div>
         </div>

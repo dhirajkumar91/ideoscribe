@@ -1,35 +1,17 @@
-"""Who is making the request.
+"""Who is making the request, as an owner id for saved data (Recents).
 
-Until accounts exist, the frontend generates a random id once per browser
-and sends it as ``X-Client-Id``. When login is added, replace these
-dependencies with ones that return the authenticated user's id; nothing
-that stores or reads sessions needs to change.
+The owner is the signed-in user's id. Guests (no token) get None from
+``optional_client_id``: their searches run but are not saved to Recents.
 """
 
-import re
+from fastapi import Depends
 
-from fastapi import Header, HTTPException
-
-CLIENT_ID_HEADER = "X-Client-Id"
-_CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+from auth.dependencies import get_current_user, get_optional_user
 
 
-def _validate(value):
-    value = (value or "").strip()
-    return value if _CLIENT_ID_PATTERN.fullmatch(value) else None
+def required_client_id(user: dict = Depends(get_current_user)):
+    return user["id"]
 
 
-def optional_client_id(x_client_id: str | None = Header(default=None, alias=CLIENT_ID_HEADER)):
-    """The caller's id, or None (the request still works, nothing is saved)."""
-    return _validate(x_client_id)
-
-
-def required_client_id(x_client_id: str | None = Header(default=None, alias=CLIENT_ID_HEADER)):
-    """The caller's id; rejects the request when it is missing or malformed."""
-    client_id = _validate(x_client_id)
-    if client_id is None:
-        raise HTTPException(
-            status_code=400,
-            detail=f"A valid {CLIENT_ID_HEADER} header is required.",
-        )
-    return client_id
+def optional_client_id(user: dict | None = Depends(get_optional_user)):
+    return user["id"] if user else None

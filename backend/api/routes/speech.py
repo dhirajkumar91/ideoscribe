@@ -1,8 +1,9 @@
 """Voice prompts: turn a short recording into search-box text."""
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from auth.guest_quota import guest_voice_quota
 from speech.transcription import (
     ALLOWED_AUDIO_TYPES,
     SPEECH_MAX_UPLOAD_BYTES,
@@ -22,7 +23,7 @@ def speech_status():
     return {"transcription": transcription_available()}
 
 
-@router.post("/transcribe")
+@router.post("/transcribe", dependencies=[Depends(guest_voice_quota)])
 async def transcribe_audio(audio: UploadFile = File(...)):
     if base_content_type(audio.content_type) not in ALLOWED_AUDIO_TYPES:
         raise HTTPException(status_code=415, detail="Unsupported audio format.")

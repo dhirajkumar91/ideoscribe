@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getSpeechStatus, transcribeAudio } from '../services/speechService'
+import { playMicOff, playMicOn } from '../utils/micSounds'
 
 // Voice prompts for the search bar.
 //
@@ -251,6 +252,16 @@ export default function useVoiceInput({ onText, maxSeconds = MAX_RECORDING_SECON
       setError(micErrorMessage(err))
     }
   }, [mode, startServerRecording, startBrowserRecognition])
+
+  // Chime when the mic goes live and when it stops listening (done, cancel,
+  // time limit or error), so the user can hear the mic switch on and off.
+  const wasRecording = useRef(false)
+  useEffect(() => {
+    const recording = state === 'recording'
+    if (recording && !wasRecording.current) playMicOn()
+    else if (!recording && wasRecording.current) playMicOff()
+    wasRecording.current = recording
+  }, [state])
 
   const clearError = useCallback(() => setError(''), [])
 

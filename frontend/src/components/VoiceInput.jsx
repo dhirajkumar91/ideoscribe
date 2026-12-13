@@ -29,6 +29,28 @@ export function MicButton({ voice, disabled = false }) {
   )
 }
 
+// Listening orb shown above the search bar while the mic is on. With a live
+// level meter (server transcription) it swells with your voice; otherwise
+// (browser speech recognition, or while starting/transcribing) it breathes.
+export function VoiceOrb({ voice, className = '' }) {
+  const { state, levels, mode } = voice
+  const recent = levels.slice(-4)
+  const level = recent.reduce((sum, value) => sum + value, 0) / (recent.length || 1)
+  const reactive = state === 'recording' && mode === 'server'
+  const scale = reactive ? 1 + Math.min(level, 1) * 0.32 : 1
+
+  return (
+    <div className={`pointer-events-none flex justify-center ${className}`} aria-hidden="true">
+      <span className={`voice-orb-breathe ${reactive ? '' : 'is-breathing'}`}>
+        <span className="voice-orb" data-state={state} style={{ transform: `scale(${scale})` }}>
+          <span className="voice-orb-swirl" />
+          <span className="voice-orb-sheen" />
+        </span>
+      </span>
+    </div>
+  )
+}
+
 export function VoiceRecordingStrip({ voice }) {
   const { state, levels, elapsed, maxSeconds, interim, mode, stop, cancel } = voice
   const recording = state === 'recording'
