@@ -611,7 +611,7 @@ export default function UserLayout() {
         </header>
 
         {/* The search workspace manages its own scroll area and docked composer. */}
-        <main className={`relative min-h-0 min-w-0 flex-1 ${isSearchPage ? 'overflow-hidden' : 'overflow-y-auto overscroll-contain'} ${isProjectPage || isSearchPage ? 'p-0' : 'p-4 sm:p-6 lg:p-8'}`}>
+        <main className={`relative min-h-0 min-w-0 flex-1 ${isSearchPage ? 'overflow-clip' : 'overflow-y-auto overscroll-contain'} ${isProjectPage || isSearchPage ? 'p-0' : 'p-4 sm:p-6 lg:p-8'}`}>
           <Outlet context={{ projects, setProjects, refreshRecents: loadRecents, setOpenChatTitle }} />
         </main>
       </div>

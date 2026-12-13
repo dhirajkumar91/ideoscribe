@@ -51,7 +51,7 @@ export default function SharedChat() {
         </div>
       )}
 
-      <main className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1 overflow-clip">
         <UserSearch sharedToken={token} instanceKey={token} onSharedLoaded={setInfo} />
       </main>
     </div>
