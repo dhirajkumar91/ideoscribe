@@ -2,17 +2,30 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AuthContext } from './authContext'
 import { hideSplashScreen } from '../components/splashScreen'
 import * as authApi from '../services/authService'
-import { AUTH_EXPIRED_EVENT, clearToken, getToken, setToken } from '../services/authToken'
+import {
+  AUTH_EXPIRED_EVENT,
+  clearToken,
+  getCachedUser,
+  getToken,
+  setCachedUser,
+  setToken,
+} from '../services/authToken'
+
+// Longest the launch screen waits for the server when there is a token but
+// no remembered account (a slow or restarting backend must not block the app).
+const RESTORE_WAIT_MS = 4000
 
 export default function AuthProvider({ children }) {
-  const [user, setUser] = useState(null)
-  // With no stored token there is nothing to check.
-  const [status, setStatus] = useState(() => (getToken() ? 'loading' : 'ready'))
+  // Open straight away as the last confirmed account; the server re-checks
+  // the token below and every request is still authorised server-side.
+  const [user, setUser] = useState(() => (getToken() ? getCachedUser() : null))
+  const [status, setStatus] = useState(() => (getToken() && !getCachedUser() ? 'loading' : 'ready'))
 
-  // Restore the session from a stored token.
+  // Confirm the stored token with the server.
   useEffect(() => {
     if (!getToken()) return undefined
     let cancelled = false
+    const giveUp = window.setTimeout(() => setStatus('ready'), RESTORE_WAIT_MS)
     authApi
       .fetchCurrentUser()
       .then((current) => {
@@ -21,16 +34,22 @@ export default function AuthProvider({ children }) {
         setUser(current)
       })
       .catch(() => {
-        // Server unreachable: keep the token, show the sign-in page for now.
-        if (!cancelled) setUser(null)
+        // Server unreachable: keep the token and any remembered account.
       })
       .finally(() => {
+        window.clearTimeout(giveUp)
         if (!cancelled) setStatus('ready')
       })
     return () => {
       cancelled = true
+      window.clearTimeout(giveUp)
     }
   }, [])
+
+  // Remember the confirmed account for the next visit.
+  useEffect(() => {
+    if (user && getToken()) setCachedUser(user)
+  }, [user])
 
   // A request was refused with 401 (expired, revoked or deactivated), or
   // another tab signed out: drop the user so the guards send them to sign in.
