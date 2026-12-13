@@ -5,6 +5,11 @@ from database.models.document_figure import DocumentFigure
 from database.models.document_page import DocumentPage
 from database.models.analysis_report import AnalysisReport
 from database.models.research_session import ResearchSession, ResearchSessionEntry
+from database.models.research_workspace import (
+    ResearchProject, ResearchProjectPaper, ResearchProjectReport,
+    ResearchConversation, ResearchChatMessage, ResearchAgentExecution,
+    ResearchNote,
+)
 
 __all__ = [
     "Document",
@@ -15,4 +20,11 @@ __all__ = [
     "AnalysisReport",
     "ResearchSession",
     "ResearchSessionEntry",
+    "ResearchProject",
+    "ResearchProjectPaper",
+    "ResearchProjectReport",
+    "ResearchConversation",
+    "ResearchChatMessage",
+    "ResearchAgentExecution",
+    "ResearchNote",
 ]
