@@ -1,13 +1,11 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { destinationAfterSignIn, useAuth } from './authContext'
-import BrandMark, { BRAND_INK } from '../components/BrandMark'
 
+// While the stored session is checked, the launch screen from index.html is
+// still on top (it is faded out by AuthProvider), so this only holds the page
+// background underneath it.
 function FullPageLoader() {
-  return (
-    <div className="flex h-screen h-dvh items-center justify-center bg-slate-50" role="status" aria-label="Loading">
-      <BrandMark size={40} className={`${BRAND_INK} animate-pulse`} />
-    </div>
-  )
+  return <div className="h-screen h-dvh bg-slate-50" aria-busy="true" />
 }
 
 /** Pages open to guests: wait until the stored session has been checked, so

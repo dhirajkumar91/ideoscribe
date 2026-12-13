@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AuthContext } from './authContext'
+import { hideSplashScreen } from '../components/splashScreen'
 import * as authApi from '../services/authService'
 import { AUTH_EXPIRED_EVENT, clearToken, getToken, setToken } from '../services/authToken'
 
@@ -72,6 +73,11 @@ export default function AuthProvider({ children }) {
     setUser(account)
     return account
   }, [])
+
+  // The launch screen (index.html) fades out once we know who the user is.
+  useEffect(() => {
+    if (status === 'ready') hideSplashScreen()
+  }, [status])
 
   const value = useMemo(
     () => ({ user, status, isAdmin: user?.role === 'admin', login, acceptSession, logout, updateProfile }),

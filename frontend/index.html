@@ -6,6 +6,153 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#4f46e5" />
     <title>Ideoscribe</title>
+    <style>
+      /* Launch screen. Lives here, not in the bundle, so it shows on the very
+         first paint; the app fades it out once it is ready (see
+         src/components/splashScreen.js). Colours follow the brand: navy nib,
+         amber sparks, an indigo-to-amber ring. */
+      #splash {
+        --splash-bg: #f8fafc;
+        --splash-ink: #2e2a6b;
+        --splash-text: #1e1b4b;
+        --splash-muted: #94a3b8;
+        --splash-track: rgba(46, 42, 107, 0.08);
+        --splash-halo: rgba(99, 102, 241, 0.16);
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: var(--splash-bg);
+        transition: opacity 0.45s ease, visibility 0.45s ease;
+      }
+      body.dark #splash {
+        --splash-bg: #131314;
+        --splash-ink: #ececec;
+        --splash-text: #ececec;
+        --splash-muted: #80868b;
+        --splash-track: rgba(255, 255, 255, 0.07);
+        --splash-halo: rgba(129, 140, 248, 0.14);
+      }
+      #splash.splash--leave {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      #splash.splash--leave .splash-stage {
+        transform: scale(1.04);
+      }
+      .splash-stage {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        transition: transform 0.45s ease;
+        animation: splash-rise 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+      }
+      .splash-mark {
+        position: relative;
+        width: 128px;
+        height: 128px;
+      }
+      /* Soft breathing glow behind the mark */
+      .splash-halo {
+        position: absolute;
+        inset: -36px;
+        border-radius: 9999px;
+        background: radial-gradient(closest-side, var(--splash-halo), transparent 70%);
+        animation: splash-breathe 2.8s ease-in-out infinite;
+      }
+      .splash-ring {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        animation: splash-spin 1.6s linear infinite;
+      }
+      .splash-ring-track {
+        stroke: var(--splash-track);
+      }
+      /* The arc grows and shrinks while it turns, like ink being drawn */
+      .splash-ring-arc {
+        stroke-dasharray: 1 339;
+        stroke-dashoffset: 0;
+        animation: splash-draw 1.6s ease-in-out infinite;
+      }
+      .splash-logo {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 52px;
+        height: 52px;
+        margin: -26px 0 0 -26px;
+        color: var(--splash-ink);
+        animation: splash-float 2.8s ease-in-out infinite;
+      }
+      .splash-spark {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: splash-twinkle 1.4s ease-in-out infinite;
+      }
+      .splash-spark--small {
+        animation-delay: 0.45s;
+      }
+      .splash-word {
+        margin-top: 30px;
+        font-family: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+        font-size: 26px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        color: var(--splash-text);
+        animation: splash-word 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) 0.15s both;
+      }
+      /* Only appears if loading takes a while */
+      .splash-hint {
+        margin-top: 10px;
+        font: 500 13px/1.4 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        letter-spacing: 0.02em;
+        color: var(--splash-muted);
+        animation: splash-fade 0.6s ease 1.6s both;
+      }
+      @keyframes splash-spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes splash-draw {
+        0% { stroke-dasharray: 1 339; stroke-dashoffset: 0; }
+        50% { stroke-dasharray: 150 339; stroke-dashoffset: -40; }
+        100% { stroke-dasharray: 1 339; stroke-dashoffset: -338; }
+      }
+      @keyframes splash-breathe {
+        0%, 100% { transform: scale(0.92); opacity: 0.75; }
+        50% { transform: scale(1.06); opacity: 1; }
+      }
+      @keyframes splash-float {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-3px); }
+      }
+      @keyframes splash-twinkle {
+        0%, 100% { transform: scale(0.75); opacity: 0.55; }
+        50% { transform: scale(1.15); opacity: 1; }
+      }
+      @keyframes splash-rise {
+        from { opacity: 0; transform: translateY(8px) scale(0.97); }
+        to { opacity: 1; transform: none; }
+      }
+      @keyframes splash-word {
+        from { opacity: 0; transform: translateY(6px); letter-spacing: 0.08em; }
+        to { opacity: 1; transform: none; letter-spacing: -0.01em; }
+      }
+      @keyframes splash-fade {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-ring, .splash-halo, .splash-logo, .splash-spark { animation: none; }
+        .splash-ring-arc { animation: splash-fade 1.2s ease-in-out infinite alternate; stroke-dasharray: 90 339; }
+        .splash-stage, .splash-word { animation-duration: 0.01s; }
+      }
+    </style>
   </head>
   <body>
     <script>
@@ -20,6 +167,37 @@
         if (theme === 'dark') document.body.classList.add('dark')
       })()
     </script>
+
+    <div id="splash" role="status" aria-live="polite" aria-label="Loading Ideoscribe">
+      <div class="splash-stage">
+        <div class="splash-mark">
+          <div class="splash-halo"></div>
+          <svg class="splash-ring" viewBox="0 0 120 120" aria-hidden="true">
+            <defs>
+              <linearGradient id="splash-gradient" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#6366f1" />
+                <stop offset="55%" stop-color="#8b5cf6" />
+                <stop offset="100%" stop-color="#f5a623" />
+              </linearGradient>
+            </defs>
+            <circle class="splash-ring-track" cx="60" cy="60" r="54" fill="none" stroke-width="2.5" />
+            <circle class="splash-ring-arc" cx="60" cy="60" r="54" fill="none" stroke="url(#splash-gradient)" stroke-width="3" stroke-linecap="round" />
+          </svg>
+          <!-- Same shapes as src/components/BrandMark.jsx -->
+          <svg class="splash-logo" viewBox="226 200 580 620" aria-hidden="true">
+            <g fill="currentColor">
+              <path d="M659 216L784 322L726 377L617 283Z" />
+              <path fill-rule="evenodd" d="M584 282L734 407L630 532C584 586 520 622 370 699L358 690C398 566 424 470 474 414ZM501.4 522.5L359 689.8L369 698.2L511.3 531A28 28 0 1 0 501.4 522.5Z" />
+            </g>
+            <path class="splash-spark" fill="#F5A623" d="M331 657C334 712 344 728 390 735C344 742 334 758 331 812C328 758 318 742 273 735C318 728 328 712 331 657Z" />
+            <path class="splash-spark splash-spark--small" fill="#F5A623" d="M266 625C267 644 271 648 284 650C271 652 267 656 266 675C265 656 261 652 248 650C261 648 265 644 266 625Z" />
+          </svg>
+        </div>
+        <div class="splash-word">Ideoscribe</div>
+        <div class="splash-hint">Preparing your research workspace…</div>
+      </div>
+    </div>
+
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
