@@ -566,7 +566,7 @@ export default function UserLayout() {
 
       <div className="flex h-screen h-dvh min-w-0 flex-1 flex-col overflow-hidden">
         {/* Borderless top row: no title bar, just the controls floating over the page */}
-        <header className="flex h-14 shrink-0 items-center justify-between bg-transparent px-4 sm:px-6">
+        <header className={`flex ${isProjectPage ? 'h-9' : 'h-14'} shrink-0 items-center justify-between bg-transparent px-3 sm:px-5`}>
           <div className="flex min-w-0 items-center">
             <button
               type="button"

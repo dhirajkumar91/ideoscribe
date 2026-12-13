@@ -379,62 +379,94 @@ html:has(> body.dark) {
   background-image: linear-gradient(90deg, #a5b4fc 0%, #a5b4fc 40%, #eef2ff 50%, #a5b4fc 60%, #a5b4fc 100%);
 }
 
-/* Keep the project workbench aligned with the rest of the workspace (light or dark). */
-.project-workspace [class*="bg-[#"],
+/* The project reading surface uses deliberate palettes in both themes. */
+.project-workspace {
+  --project-bg: #f8fafc;
+  --project-header: #ffffff;
+  --project-surface: #ffffff;
+  --project-surface-muted: #f1f5f9;
+  --project-text: #334155;
+  --project-muted: #64748b;
+  --project-border: #e2e8f0;
+  --project-accent: #6d28d9;
+  background-color: var(--project-bg) !important;
+  color: var(--project-text);
+}
+
+.dark .project-workspace {
+  --project-bg: #0b1020;
+  --project-header: #101629;
+  --project-surface: #111827;
+  --project-surface-muted: #182033;
+  --project-text: #e2e8f0;
+  --project-muted: #94a3b8;
+  --project-border: rgb(255 255 255 / 10%);
+  --project-accent: #a78bfa;
+}
+
+.project-workspace [class*="bg-[#"] {
+  background-color: var(--project-header) !important;
+}
+
 .project-workspace [class*="bg-slate-900"],
 .project-workspace [class*="bg-slate-800"],
 .project-workspace [class*="bg-slate-700"],
 .project-workspace [class*="bg-white/["] {
-  background-color: var(--color-white) !important;
+  background-color: var(--project-surface) !important;
 }
 
 .project-workspace [class*="bg-cyan-400/"],
 .project-workspace [class*="bg-cyan-500/"],
 .project-workspace [class*="bg-indigo-500/"] {
-  background-color: var(--color-indigo-50) !important;
+  background-color: color-mix(in srgb, var(--project-accent) 9%, var(--project-surface)) !important;
 }
 
 .project-workspace [class~="bg-cyan-400"],
 .project-workspace [class~="bg-cyan-500"] {
-  background-color: #4f46e5 !important;
+  background-color: var(--project-accent) !important;
 }
 
 .project-workspace [class*="text-white"],
 .project-workspace [class*="text-slate-100"],
 .project-workspace [class*="text-slate-200"],
 .project-workspace [class*="text-slate-300"] {
-  color: var(--color-slate-700) !important;
+  color: var(--project-text) !important;
 }
 
 .project-workspace [class*="text-cyan-"] {
-  color: var(--color-indigo-700) !important;
+  color: var(--project-accent) !important;
 }
 
 .project-workspace [class*="text-slate-400"] {
-  color: var(--color-slate-500) !important;
+  color: var(--project-muted) !important;
 }
 
 .project-workspace [class*="text-emerald-300"] {
-  color: var(--color-emerald-700) !important;
+  color: #047857 !important;
 }
 
 .project-workspace [class*="text-rose-300"] {
-  color: var(--color-rose-700) !important;
+  color: #be123c !important;
 }
 
 .project-workspace [class*="border-slate-700"],
 .project-workspace [class*="border-slate-800"],
 .project-workspace [class*="border-cyan-"],
 .project-workspace [class*="border-white/"] {
-  border-color: var(--color-slate-200) !important;
+  border-color: var(--project-border) !important;
 }
 
 .project-workspace [class*="bg-gradient-to-r"] {
   background-image: none !important;
-  background-color: #4f46e5 !important;
+  background-color: var(--project-accent) !important;
 }
 
 .project-workspace button[class*="bg-gradient-to-r"] {
+  color: #fff !important;
+}
+
+.project-workspace button[class~="bg-violet-600"],
+.project-workspace button[class~="bg-violet-500"] {
   color: #fff !important;
 }
 
