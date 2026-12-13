@@ -11,6 +11,8 @@ class ActivityItem(BaseModel):
     title_generated: bool
     created_at: str | None = None
     last_activity_at: str | None = None
+    # Search only: the question that matched, when the title didn't.
+    matched_query: str | None = None
 
 
 class ActivityList(BaseModel):

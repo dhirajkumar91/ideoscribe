@@ -8,6 +8,7 @@ import { useAuth } from '../auth/authContext'
 import useDocumentTitle from '../hooks/useDocumentTitle'
 import BrandMark, { BrandLockup, BRAND_INK } from '../components/BrandMark'
 import ConfirmDialog from '../components/ConfirmDialog'
+import ChatSearchDialog from '../components/ChatSearchDialog'
 import useResizableSidebar, { useIsDesktop } from '../hooks/useResizableSidebar'
 import {
   Menu,
@@ -26,6 +27,7 @@ import {
   MoreHorizontal,
   Pencil,
   Share2,
+  Search,
   SquarePen,
   Trash2,
   X as CloseIcon,
@@ -271,6 +273,21 @@ export default function UserLayout() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isMobileOpen])
 
+  // Search previous chats (Ctrl/Cmd+Shift+K; plain Ctrl+K focuses the question box).
+  const [searchOpen, setSearchOpen] = useState(false)
+  useEffect(() => {
+    if (isGuest) return undefined
+    function handleKeyDown(event) {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setIsMobileOpen(false)
+        setSearchOpen(true)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isGuest])
+
   // Rail shortcuts open the full sidebar on the section they stand for.
   function openSection(setOpen) {
     setOpen(true)
@@ -389,6 +406,24 @@ export default function UserLayout() {
             <SquarePen size={19} className="shrink-0" />
             {!isCompact && <span className="min-w-0 truncate">New chat</span>}
           </button>
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileOpen(false)
+                setSearchOpen(true)
+              }}
+              title={isCompact ? 'Search chats (Ctrl+Shift+K)' : 'Ctrl+Shift+K'}
+              aria-label="Search chats"
+              aria-keyshortcuts="Control+Shift+K"
+              className={`flex min-h-11 w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${
+                isCompact ? 'justify-center px-0' : 'gap-3 px-3'
+              }`}
+            >
+              <Search size={19} className="shrink-0" />
+              {!isCompact && <span className="min-w-0 truncate">Search chats</span>}
+            </button>
+          )}
         </div>
 
         {/* Scrollable middle section: navigation (only this area scrolls) */}
@@ -615,6 +650,20 @@ export default function UserLayout() {
           <Outlet context={{ projects, setProjects, refreshRecents: loadRecents, setOpenChatTitle }} />
         </main>
       </div>
+      {searchOpen && (
+        <ChatSearchDialog
+          recents={recents}
+          onClose={() => setSearchOpen(false)}
+          onOpenChat={(item) => {
+            setSearchOpen(false)
+            navigate(`/research/${item.id}`)
+          }}
+          onNewChat={() => {
+            setSearchOpen(false)
+            navigate('/')
+          }}
+        />
+      )}
       {shareTarget && <ShareDialog sessionId={shareTarget.id} title={shareTarget.title} onClose={closeShareDialog} />}
       {projectDialog !== undefined && <ProjectDialog project={projectDialog} name={projectName} description={projectDescription} setName={setProjectName} setDescription={setProjectDescription} onClose={() => setProjectDialog(undefined)} onSubmit={saveProject} />}
       {pendingDelete && (

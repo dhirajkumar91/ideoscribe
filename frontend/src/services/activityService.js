@@ -18,8 +18,10 @@ async function request(path, options = {}) {
   return response.status === 204 ? null : response.json()
 }
 
-export function listActivity({ limit = 30, offset = 0 } = {}) {
-  return request(`/?limit=${limit}&offset=${offset}`)
+export function listActivity({ limit = 30, offset = 0, query = '', signal } = {}) {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  if (query.trim()) params.set('q', query.trim())
+  return request(`/?${params}`, signal ? { signal } : {})
 }
 
 export function getActivity(sessionId) {

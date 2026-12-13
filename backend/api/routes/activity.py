@@ -53,9 +53,10 @@ def _tidy_saved_summaries(session):
 def list_activity(
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    q: str | None = Query(default=None, max_length=200, description="Search titles and questions."),
     client_id: str = Depends(required_client_id),
 ):
-    items, has_more = list_sessions(client_id, limit=limit, offset=offset)
+    items, has_more = list_sessions(client_id, limit=limit, offset=offset, query=q)
     return {"items": items, "has_more": has_more}
 
 
