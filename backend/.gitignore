@@ -3,4 +3,16 @@ __pycache__/
 downloads/
 .env
 
+sample_papers/**
+
+# mcp_server/*
+
+# research_core/**
+
+sample_papers/**
+
+# mcp_server/*
+
+# research_core/**
+
 figures/
