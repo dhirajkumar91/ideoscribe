@@ -1,10 +1,11 @@
 import API_BASE_URL from './api'
-import { clientHeaders } from './clientId'
+import { authFetch } from './http'
+import { getToken } from './authToken'
+import { buildGeneralConversationPayload, buildProjectConversationPayload, createSSEParser } from '../utils/projectConversation'
 
 async function request(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}/api/v1/research${path}`, {
+  const response = await authFetch(`${API_BASE_URL}/api/v1/research${path}`, {
     ...options,
-    headers: clientHeaders(options.headers || {}),
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.detail || `Research workspace request failed (${response.status}).`)
@@ -23,7 +24,8 @@ export async function uploadProjectPaper(projectId, file, externalId, onProgress
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_BASE_URL}/api/v1/research/projects/${encodeURIComponent(projectId)}/papers`)
-    Object.entries(clientHeaders()).forEach(([key, value]) => xhr.setRequestHeader(key, value))
+    const token = getToken()
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
     xhr.timeout = 120_000
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
@@ -53,8 +55,19 @@ export const compareProjectPapers = (projectId, paperIds) => request(`/projects/
 })
 export const listProjectReports = (projectId, type) => request(`/projects/${encodeURIComponent(projectId)}/reports${type ? `?report_type=${encodeURIComponent(type)}` : ''}`)
 export const listConversations = (projectId) => request(`/projects/${encodeURIComponent(projectId)}/conversations`)
-export const createConversation = (projectId, title) => request(`/projects/${encodeURIComponent(projectId)}/conversations`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, web_search_enabled: false }),
+export const createConversation = (projectId, options = {}) => request(`/projects/${encodeURIComponent(projectId)}/conversations`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(buildProjectConversationPayload(options)),
+})
+export const getResearchCapabilities = () => request('/capabilities')
+export const listGeneralConversations = () => request('/conversations')
+export const createGeneralConversation = (title = 'General assistant', options = {}) => request('/conversations', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(buildGeneralConversationPayload(title, options)),
+})
+export const updateConversation = (conversationId, changes) => request(`/conversations/${encodeURIComponent(conversationId)}`, {
+  method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(changes),
 })
 export const getMessages = (conversationId) => request(`/conversations/${encodeURIComponent(conversationId)}/messages?limit=200`)
 export const saveResearchNote = (projectId, content, paperId = null) => request(`/projects/${encodeURIComponent(projectId)}/notes`, {
@@ -63,8 +76,8 @@ export const saveResearchNote = (projectId, content, paperId = null) => request(
 export const cancelResearchExecution = (conversationId, executionId) => request(`/conversations/${encodeURIComponent(conversationId)}/executions/${encodeURIComponent(executionId)}/cancel`, { method: 'POST' })
 
 export async function streamResearchChat(conversationId, body, onEvent, signal) {
-  const response = await fetch(`${API_BASE_URL}/api/v1/research/conversations/${encodeURIComponent(conversationId)}/chat`, {
-    method: 'POST', headers: clientHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
+  const response = await authFetch(`${API_BASE_URL}/api/v1/research/conversations/${encodeURIComponent(conversationId)}/chat`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(body), signal,
   })
   if (!response.ok) {
@@ -74,18 +87,10 @@ export async function streamResearchChat(conversationId, body, onEvent, signal) 
   if (!response.body) throw new Error('Streaming is not supported by this browser.')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
-  let pending = ''
+  const parser = createSSEParser(onEvent)
   while (true) {
     const { value, done } = await reader.read()
-    pending += decoder.decode(value || new Uint8Array(), { stream: !done }).replaceAll('\r\n', '\n')
-    let boundary
-    while ((boundary = pending.indexOf('\n\n')) !== -1) {
-      const block = pending.slice(0, boundary)
-      pending = pending.slice(boundary + 2)
-      const event = block.split('\n').find((line) => line.startsWith('event:'))?.slice(6).trim()
-      const data = block.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('\n')
-      if (event && data) onEvent(event, JSON.parse(data))
-    }
+    parser.push(decoder.decode(value || new Uint8Array(), { stream: !done }), done)
     if (done) break
   }
 }
