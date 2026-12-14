@@ -22,7 +22,7 @@ class ProjectRepo:
     def get_project(self, owner, external):
         return {"id": "internal-project", "external_id": external, "name": "Project"} if owner == "client-12345678" else None
     def create_conversation(self, owner, project, title, web_search_enabled):
-        return {"id": "conversation-id", "project_id": project, "title": title}
+        return {"id": "conversation-id", "project_id": project, "title": title, "web_search_enabled": web_search_enabled}
 
 
 class UploadRepo(ProjectRepo):
@@ -103,9 +103,32 @@ def test_conversation_creation_checks_project_owner_and_blocks_unavailable_web_s
     with pytest.raises(HTTPException) as denied:
         workspace.create_conversation("project-id", ConversationCreateRequest(), "another-client-123")
     assert denied.value.status_code == 404
+    monkeypatch.setenv("WEB_SEARCH_ENABLED", "false")
     with pytest.raises(HTTPException) as no_web:
         workspace.create_conversation("project-id", ConversationCreateRequest(web_search_enabled=True), "client-12345678")
     assert no_web.value.status_code == 422
+    monkeypatch.setenv("WEB_SEARCH_ENABLED", "true")
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    with_web = workspace.create_conversation("project-id", ConversationCreateRequest(web_search_enabled=True), "client-12345678")
+    assert with_web["web_search_enabled"] is True
+
+
+def test_general_conversation_creation_and_listing_are_project_independent(monkeypatch):
+    class GeneralRepo:
+        def __init__(self): self.created = None
+        def create_conversation(self, owner, project_id, title, web_search_enabled, **kwargs):
+            self.created = (owner, project_id, kwargs.get("scope"), kwargs.get("selected_paper_ids"))
+            return {"id": "general-id", "project_id": None, "scope": "general"}
+        def list_conversations(self, owner, project_id):
+            assert owner == "client-12345678" and project_id is None
+            return [{"id": "general-id", "scope": "general"}]
+    repo = GeneralRepo()
+    monkeypatch.setattr(workspace, "_repository", lambda: repo)
+    created = workspace.create_general_conversation(ConversationCreateRequest(), "client-12345678")
+    listed = workspace.list_general_conversations("client-12345678")
+    assert created["project_id"] is None
+    assert repo.created == ("client-12345678", None, "general", [])
+    assert listed["items"][0]["id"] == "general-id"
 
 
 def test_chat_sse_persists_user_and_assistant_messages_and_streams_events(monkeypatch):
@@ -162,3 +185,42 @@ def test_chat_rejects_cross_owner_conversation_before_saving(monkeypatch):
     with pytest.raises(HTTPException) as denied:
         workspace.stream_chat("foreign-conversation", ChatRequest(message="hello"), "client-12345678")
     assert denied.value.status_code == 404
+
+
+def test_general_chat_stream_never_loads_project_context(monkeypatch):
+    class GeneralRepo:
+        def get_conversation(self, owner, conversation):
+            return {"id": conversation, "project_id": None, "scope": "general",
+                    "selected_paper_ids": [], "web_search_enabled": False}
+        def get_message_by_client_id(self, *args): return None
+        def save_message(self, conversation, role, content, **kwargs):
+            return {"id": f"{role}-message", "role": role, "content": content}
+        def save_execution(self, *args): return "execution-id"
+        def get_recent_messages(self, *args, **kwargs): return []
+        def finish_execution(self, *args, **kwargs): pass
+
+    captured = {}
+    class Runtime:
+        def stream(self, message, **kwargs):
+            captured.update(kwargs)
+            yield {"event": "message_delta", "data": {"content": "General answer."}}
+            yield {"event": "message_complete", "data": {"content": "General answer.", "status": "completed"}}
+
+    monkeypatch.setenv("RESEARCH_REPOSITORY_BACKEND", "postgres")
+    monkeypatch.setattr(workspace, "_repository", GeneralRepo)
+    monkeypatch.setattr(workspace, "_checkpointer_context", lambda: nullcontext(SimpleNamespace(setup=lambda: None)))
+    monkeypatch.setattr(workspace, "_CHECKPOINTER_READY", True)
+    import api.services.research_agent as agent_service
+    monkeypatch.setattr(agent_service, "build_general_agent", lambda **kwargs: Runtime())
+
+    response = workspace.stream_chat("general-id", ChatRequest(message="Explain databases"), "client-12345678")
+    async def read_body():
+        return "".join([
+            part.decode() if isinstance(part, bytes) else part
+            async for part in response.body_iterator
+        ])
+    body = asyncio.run(read_body())
+
+    assert captured["context"] == {}
+    assert "event: message_delta" in body
+    assert "General answer." in body

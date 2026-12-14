@@ -210,6 +210,9 @@ def test_save_document_metadata_saved_bumps_corpus_version(monkeypatch, tmp_path
 
 def test_search_document_content_caches_embedding_and_preserves_results(monkeypatch):
     embedding_calls = []
+    # This unit test covers chunk/table retrieval and cache behavior; figure
+    # search is environment-configured and would otherwise require PostgreSQL.
+    monkeypatch.setattr("search.semantic_search_service.FIGURE_SEARCH_ENABLED", False)
 
     def fake_embedding(query):
         embedding_calls.append(query)
@@ -248,6 +251,8 @@ def test_search_document_content_caches_embedding_and_preserves_results(monkeypa
 
 
 def test_parallel_retrieval_returns_same_fused_candidates_faster(monkeypatch):
+    monkeypatch.setattr("search.semantic_search_service.FIGURE_SEARCH_ENABLED", False)
+
     def slow_semantic(query_embedding, limit):
         time.sleep(0.3)
         return [

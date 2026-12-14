@@ -175,12 +175,20 @@ class PostgresResearchChatRepository:
             rows = session.scalars(statement.order_by(ResearchProjectReport.created_at.desc())).all()
             return [{"report_id": str(row.report_id), "report_type": row.report_type} for row in rows]
 
-    def create_conversation(self, owner_id: str, project_id: str, title: str = "Research conversation", web_search_enabled: bool = False):
+    def create_conversation(self, owner_id: str, project_id: str | None = None, title: str = "Research conversation", web_search_enabled: bool = False, *, scope: str | None = None, selected_paper_ids: list[str] | None = None):
+        conversation_scope = scope or ("project" if project_id else "general")
+        if conversation_scope not in {"general", "project", "selected"}:
+            raise ValueError("Invalid conversation scope")
+        if (conversation_scope == "general") != (project_id is None):
+            raise ValueError("General conversations have no project; project scopes require one")
         with SessionLocal.begin() as session:
-            row = ResearchConversation(owner_id=owner_id, project_id=_uuid(project_id), title=title[:200], web_search_enabled=web_search_enabled)
+            row = ResearchConversation(owner_id=owner_id, project_id=_uuid(project_id) if project_id else None,
+                scope=conversation_scope, selected_paper_ids=selected_paper_ids or [],
+                title=title[:200], web_search_enabled=web_search_enabled)
             session.add(row)
             session.flush()
-            return {"id": str(row.id), "project_id": str(row.project_id), "title": row.title,
+            return {"id": str(row.id), "project_id": str(row.project_id) if row.project_id else None,
+                    "scope": row.scope, "selected_paper_ids": row.selected_paper_ids or [], "title": row.title,
                     "web_search_enabled": row.web_search_enabled, "created_at": row.created_at.isoformat()}
 
     def get_conversation(self, owner_id: str, conversation_id: str):
@@ -190,15 +198,20 @@ class PostgresResearchChatRepository:
                 ResearchConversation.archived_at.is_(None)))
             if row is None:
                 return None
-            return {"id": str(row.id), "project_id": str(row.project_id), "title": row.title,
+            return {"id": str(row.id), "project_id": str(row.project_id) if row.project_id else None,
+                    "scope": row.scope, "selected_paper_ids": row.selected_paper_ids or [], "title": row.title,
                     "web_search_enabled": row.web_search_enabled, "updated_at": row.updated_at.isoformat()}
 
-    def list_conversations(self, owner_id: str, project_id: str):
+    def list_conversations(self, owner_id: str, project_id: str | None = None):
         with SessionLocal() as session:
-            rows = session.scalars(select(ResearchConversation).where(
-                ResearchConversation.owner_id == owner_id, ResearchConversation.project_id == _uuid(project_id),
+            statement = select(ResearchConversation).where(ResearchConversation.owner_id == owner_id)
+            statement = statement.where(ResearchConversation.project_id.is_(None) if project_id is None else ResearchConversation.project_id == _uuid(project_id))
+            rows = session.scalars(statement.where(
                 ResearchConversation.archived_at.is_(None)).order_by(ResearchConversation.updated_at.desc())).all()
-            return [{"id": str(row.id), "title": row.title, "updated_at": row.updated_at.isoformat()} for row in rows]
+            return [{"id": str(row.id), "project_id": str(row.project_id) if row.project_id else None,
+                     "scope": row.scope, "selected_paper_ids": row.selected_paper_ids or [],
+                     "title": row.title, "web_search_enabled": row.web_search_enabled,
+                     "updated_at": row.updated_at.isoformat()} for row in rows]
 
     def update_conversation(self, owner_id: str, conversation_id: str, **changes):
         with SessionLocal.begin() as session:

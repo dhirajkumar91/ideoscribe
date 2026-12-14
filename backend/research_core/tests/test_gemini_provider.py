@@ -45,7 +45,7 @@ def test_gemini_passes_structured_response_schema():
     provider = GeminiProvider(client=client, request_interval=0, sleep=lambda _: None)
     schema = {"type": "object", "required": ["field"]}
     provider.generate("schema prompt", response_mime_type="application/json", response_schema=schema)
-    assert client.models.calls[0]["config"]["response_schema"] is schema
+    assert client.models.calls[0]["config"]["response_json_schema"] == schema
 
 
 def test_installed_google_genai_sdk_converts_research_report_schemas():

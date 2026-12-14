@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ProjectSyncRequest(BaseModel):
@@ -13,6 +13,8 @@ class ProjectSyncRequest(BaseModel):
 
 class ConversationCreateRequest(BaseModel):
     title: str = Field(default="Research conversation", max_length=200)
+    scope: Literal["general", "project", "selected"] | None = None
+    selected_paper_ids: list[str] = Field(default_factory=list, max_length=50)
     web_search_enabled: bool = False
 
 
@@ -22,9 +24,8 @@ class ConversationUpdateRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=20000)
-    scope: Literal["project", "selected"] = "project"
-    selected_paper_ids: list[str] = Field(default_factory=list, max_length=50)
     web_search_enabled: bool = False
     client_message_id: str | None = Field(default=None, max_length=128)
 

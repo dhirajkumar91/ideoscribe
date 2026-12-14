@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import re
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _PACE_LOCK = threading.Lock()
 _LAST_REQUEST = 0.0
+
 _RETRYABLE_CODES = {408, 429, 500, 502, 503, 504}
 
 
@@ -36,9 +38,9 @@ def _usage_dict(response: Any) -> dict[str, Any] | None:
         result = usage.model_dump(exclude_none=True)
     elif hasattr(usage, "__dict__"):
         result = {
-            k: v
-            for k, v in vars(usage).items()
-            if not k.startswith("_") and v is not None
+            key: value
+            for key, value in vars(usage).items()
+            if not key.startswith("_") and value is not None
         }
     else:
         return {"value": str(usage)}
@@ -52,15 +54,60 @@ def _usage_dict(response: Any) -> dict[str, Any] | None:
     return {
         **result,
         **{
-            dst: result[src]
-            for src, dst in aliases.items()
-            if src in result
+            destination: result[source]
+            for source, destination in aliases.items()
+            if source in result
         },
     }
 
 
+def _to_gemini_schema(
+    schema: Any,
+    *,
+    allow_additional_properties: bool = False,
+) -> dict[str, Any]:
+    """Convert a Pydantic model or JSON Schema to Gemini-compatible JSON Schema."""
+
+    if hasattr(schema, "model_json_schema"):
+        schema = schema.model_json_schema()
+    elif hasattr(schema, "schema") and callable(schema.schema):
+        schema = schema.schema()
+
+    if not isinstance(schema, dict):
+        raise TypeError(
+            "response_schema must be a Pydantic model or JSON Schema object"
+        )
+
+    result = copy.deepcopy(schema)
+
+    if not allow_additional_properties:
+
+        def remove_unsupported(value: Any) -> Any:
+            if isinstance(value, list):
+                return [remove_unsupported(item) for item in value]
+
+            if not isinstance(value, dict):
+                return value
+
+            cleaned = {}
+
+            for key, item in value.items():
+                # Keep additionalProperties=False.
+                # Remove only truthy declarations unsupported by Developer API.
+                if key == "additionalProperties" and item:
+                    continue
+
+                cleaned[key] = remove_unsupported(item)
+
+            return cleaned
+
+        result = remove_unsupported(result)
+
+    return result
+
+
 class GeminiProvider(LLMProvider):
-    """Synchronous Gemini provider with pacing, retries, and model fallback."""
+    """Synchronous Gemini provider with retries, fallback, and native streaming."""
 
     def __init__(
         self,
@@ -77,18 +124,49 @@ class GeminiProvider(LLMProvider):
         location: str | None = None,
     ) -> None:
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        self.api_mode = (api_mode or os.getenv("GEMINI_API_MODE", "developer")).strip().lower()
-        if self.api_mode in {"vertex", "vertexai", "agent", "agent-platform", "enterprise"}:
+
+        self.api_mode = (
+            api_mode or os.getenv("GEMINI_API_MODE", "developer")
+        ).strip().lower()
+
+        if self.api_mode in {
+            "vertex",
+            "vertexai",
+            "agent",
+            "agent-platform",
+            "enterprise",
+        }:
             self.api_mode = "agent_platform"
-        if self.api_mode in {"ai_studio", "google_ai_studio", "developer_api"}:
+
+        if self.api_mode in {
+            "ai_studio",
+            "google_ai_studio",
+            "developer_api",
+        }:
             self.api_mode = "developer"
+
         if self.api_mode not in {"developer", "agent_platform"}:
             raise ProviderConfigurationError(
                 "GEMINI_API_MODE must be 'developer' or 'agent_platform'"
             )
-        self.project = project or os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GEMINI_VERTEX_PROJECT")
-        self.location = location or os.getenv("GOOGLE_CLOUD_LOCATION") or os.getenv("GEMINI_VERTEX_LOCATION", "global")
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+        self.project = (
+            project
+            or os.getenv("GOOGLE_CLOUD_PROJECT")
+            or os.getenv("GEMINI_VERTEX_PROJECT")
+        )
+
+        self.location = (
+            location
+            or os.getenv("GOOGLE_CLOUD_LOCATION")
+            or os.getenv("GEMINI_VERTEX_LOCATION", "global")
+        )
+
+        self.model = model or os.getenv(
+            "GEMINI_MODEL",
+            "gemini-3.8-flash",
+        )
+
         self.fallback_model = (
             fallback_model
             if fallback_model is not None
@@ -127,14 +205,19 @@ class GeminiProvider(LLMProvider):
             if self.api_mode == "developer":
                 if not self.api_key:
                     raise ProviderConfigurationError(
-                        "GEMINI_API_KEY is required when GEMINI_API_MODE=developer"
+                        "GEMINI_API_KEY is required when "
+                        "GEMINI_API_MODE=developer"
                     )
+
                 client = genai.Client(api_key=self.api_key)
+
             else:
                 if not self.project:
                     raise ProviderConfigurationError(
-                        "GOOGLE_CLOUD_PROJECT is required when GEMINI_API_MODE=agent_platform"
+                        "GOOGLE_CLOUD_PROJECT is required when "
+                        "GEMINI_API_MODE=agent_platform"
                     )
+
                 try:
                     client = genai.Client(
                         enterprise=True,
@@ -143,8 +226,10 @@ class GeminiProvider(LLMProvider):
                     )
                 except TypeError as exc:
                     raise ProviderConfigurationError(
-                        "The installed google-genai SDK does not support enterprise mode. "
-                        "Upgrade it with: python -m pip install --upgrade 'google-genai>=2.34.0'"
+                        "The installed google-genai SDK does not support "
+                        "enterprise mode. Upgrade it with: "
+                        "python -m pip install --upgrade "
+                        "'google-genai>=2.34.0'"
                     ) from exc
 
         self.client = client
@@ -154,12 +239,15 @@ class GeminiProvider(LLMProvider):
         for attr in ("status_code", "code"):
             try:
                 value = getattr(error, attr, None)
+
                 if value is not None:
                     return int(value)
+
             except (TypeError, ValueError):
                 continue
 
         match = re.search(r"\b([1-5][0-9]{2})\b", str(error))
+
         return int(match.group(1)) if match else None
 
     @staticmethod
@@ -261,12 +349,9 @@ class GeminiProvider(LLMProvider):
                     config["response_mime_type"] = response_mime_type
 
                 if response_schema is not None:
-                    # response_json_schema is the SDK's JSON-Schema path. Unlike
-                    # response_schema, it preserves JSON Schema $defs/$ref and
-                    # supports dictionary fields on Agent Platform.
                     config["response_json_schema"] = _to_gemini_schema(
                         response_schema,
-                        allow_additional_properties=(self.api_mode == "agent_platform"),
+                        allow_additional_properties=self.api_mode == "agent_platform",
                     )
 
                 return self.client.models.generate_content(
@@ -372,19 +457,17 @@ class GeminiProvider(LLMProvider):
                 )
 
                 last_diagnostics = {
-                   "correlation_id": correlation_id,
-    "selected_model": selected,
-    "fallback_model": self.fallback_model or None,
-    "failure_category": type(exc).__name__,
-    "failure_message": str(exc)[:1500],
-    "http_status": status,
-    "provider_error_classification": classification,
-    "structured_output": response_schema is not None,
-    "response_mime_type": response_mime_type,
-}
+                    "correlation_id": correlation_id,
+                    "selected_model": selected,
+                    "fallback_model": self.fallback_model or None,
+                    "failure_category": type(exc).__name__,
+                    "failure_message": str(exc)[:1500],
+                    "http_status": status,
+                    "provider_error_classification": classification,
+                    "structured_output": response_schema is not None,
+                    "response_mime_type": response_mime_type,
+                }
 
-                # Full traceback and actual exception message.
-                # Do not log API keys or paper contents.
                 logger.exception(
                     "Gemini generation failed "
                     "correlation_id=%s model=%s "
@@ -401,9 +484,176 @@ class GeminiProvider(LLMProvider):
             diagnostics=last_diagnostics,
         ) from last_error
 
+    def _stream_one(
+        self,
+        contents: Any,
+        model: str,
+        temperature: float,
+    ):
+        """
+        Stream native Gemini response chunks.
+
+        Retries are allowed only before the first text chunk.
+        Retrying after partial output could duplicate generated text.
+        """
+        last_error: Exception | None = None
+
+        for attempt in range(1, self.max_retries + 1):
+            received_text = False
+
+            try:
+                self._pace()
+
+                config = {
+                    "temperature": temperature,
+                }
+
+                stream = self.client.models.generate_content_stream(
+                    model=model,
+                    contents=contents,
+                    config=config,
+                )
+
+                for chunk in stream:
+                    chunk_text = getattr(chunk, "text", None)
+
+                    if not chunk_text:
+                        continue
+
+                    received_text = True
+                    yield chunk_text
+
+                return
+
+            except Exception as exc:
+                last_error = exc
+
+                if received_text:
+                    raise ProviderGenerationError(
+                        "Gemini streaming failed after partial output "
+                        f"({type(exc).__name__})"
+                    ) from exc
+
+                is_retryable = (
+                    self._status(exc) in _RETRYABLE_CODES
+                    or isinstance(
+                        exc,
+                        (TimeoutError, ConnectionError, OSError),
+                    )
+                )
+
+                if (
+                    self._daily_quota(exc)
+                    or not is_retryable
+                    or attempt == self.max_retries
+                ):
+                    break
+
+                delay = self._retry_after(exc) or min(
+                    2 ** attempt,
+                    30,
+                )
+
+                logger.warning(
+                    "Gemini stream transient failure for model %s "
+                    "(attempt %d/%d); retrying",
+                    model,
+                    attempt,
+                    self.max_retries,
+                )
+
+                self._sleep(delay)
+
+        if last_error is not None:
+            raise last_error
+
+    def generate_stream(
+        self,
+        prompt: str | list[Any],
+        *,
+        model: str | None = None,
+        temperature: float = 0.2,
+    ):
+        """
+        Generate native Gemini text chunks.
+
+        The fallback model is used only if the primary model fails
+        before returning any text.
+        """
+        models = [model or self.model]
+
+        if self.fallback_model and self.fallback_model not in models:
+            models.append(self.fallback_model)
+
+        correlation_id = str(uuid4())
+        last_error: Exception | None = None
+        last_diagnostics: dict[str, Any] = {}
+
+        for selected_model in models:
+            received_text = False
+
+            try:
+                logger.info(
+                    "Gemini streaming started "
+                    "correlation_id=%s model=%s",
+                    correlation_id,
+                    selected_model,
+                )
+
+                for chunk_text in self._stream_one(
+                    prompt,
+                    selected_model,
+                    temperature,
+                ):
+                    received_text = True
+                    yield chunk_text
+
+                if not received_text:
+                    raise ValueError("Gemini returned an empty stream")
+
+                return
+
+            except Exception as exc:
+                last_error = exc
+
+                status = self._status(exc)
+                classification = self._failure_classification(
+                    exc,
+                    status,
+                )
+
+                last_diagnostics = {
+                    "correlation_id": correlation_id,
+                    "selected_model": selected_model,
+                    "fallback_model": self.fallback_model or None,
+                    "failure_category": type(exc).__name__,
+                    "failure_message": str(exc)[:1500],
+                    "http_status": status,
+                    "provider_error_classification": classification,
+                    "streaming": True,
+                }
+
+                logger.exception(
+                    "Gemini streaming failed "
+                    "correlation_id=%s model=%s",
+                    correlation_id,
+                    selected_model,
+                )
+
+                # Do not switch models after sending partial output.
+                if received_text:
+                    break
+
+        raise ProviderGenerationError(
+            "Gemini streaming failed for configured models "
+            f"({type(last_error).__name__ if last_error else 'unknown'})",
+            diagnostics=last_diagnostics,
+        ) from last_error
+
     def upload_document(self, path: str) -> Any:
         try:
             return self.client.files.upload(file=path)
+
         except Exception as exc:
             raise ProviderGenerationError(
                 f"Gemini document upload failed ({type(exc).__name__})"
@@ -415,52 +665,9 @@ class GeminiProvider(LLMProvider):
         if name:
             try:
                 self.client.files.delete(name=name)
+
             except Exception as exc:
                 logger.warning(
                     "Gemini remote document cleanup failed (%s)",
                     type(exc).__name__,
                 )
-
-
-def _to_gemini_schema(
-    schema: Any,
-    *,
-    allow_additional_properties: bool = False,
-) -> dict[str, Any]:
-    """Return JSON Schema accepted by the selected Gemini API mode.
-
-    Pydantic schemas are passed through as JSON Schema. The SDK resolves
-    local $refs itself. Gemini Developer API does not accept truthy
-    ``additionalProperties`` declarations; Agent Platform does.
-    """
-    if hasattr(schema, "model_json_schema"):
-        schema = schema.model_json_schema()
-    elif hasattr(schema, "schema") and callable(schema.schema):
-        schema = schema.schema()
-
-    if not isinstance(schema, dict):
-        raise TypeError("response_schema must be a Pydantic model or JSON Schema object")
-
-    import copy
-
-    result = copy.deepcopy(schema)
-
-    if not allow_additional_properties:
-        def remove_unsupported(value: Any) -> Any:
-            if isinstance(value, list):
-                return [remove_unsupported(item) for item in value]
-            if not isinstance(value, dict):
-                return value
-
-            cleaned: dict[str, Any] = {}
-            for key, item in value.items():
-                # Keep additionalProperties=False (valid closed-object
-                # declaration); remove only truthy values rejected by ML Dev.
-                if key == "additionalProperties" and item:
-                    continue
-                cleaned[key] = remove_unsupported(item)
-            return cleaned
-
-        result = remove_unsupported(result)
-
-    return result

@@ -25,6 +25,7 @@ from api.schemas.research_workspace import (
 from database.session import DATABASE_URL
 from research_core.exceptions import DocumentValidationError, ResearchCoreError
 from research_core.providers.llm.gemini import GeminiProvider
+from research_core.services.web_search import resolve_web_search_provider, web_search_is_configured
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -32,6 +33,9 @@ MAX_PDF_BYTES = 50 * 1024 * 1024
 _CHECKPOINTER_SETUP_LOCK = threading.Lock()
 _CHECKPOINTER_READY = False
 _MAX_EXTERNAL_PAPER_ID_LENGTH = 500
+# Single-process in-memory execution cancellation registry for local development.
+# Multi-worker deployment requires a shared cancellation store (e.g., Redis key/pub-sub
+# or polling a DB cancellation column inside the streaming loop).
 _RUNNING_EXECUTIONS: dict[str, threading.Event] = {}
 _RUNNING_EXECUTIONS_LOCK = threading.Lock()
 
@@ -219,6 +223,8 @@ def analyze_project_gaps(project_external_id: str, body: ProjectResearchRequest,
                     repo.attach_report(project["id"], result["paper_analysis_id"], "paper_analysis")
                 if result.get("gap_report_id"):
                     repo.attach_report(project["id"], result["gap_report_id"], "research_gap")
+                if isinstance(result.get("gap_analysis"), dict):
+                    result["gap_analysis"]["source_paper_ids"] = [body.paper_ids[0]]
                 return result
         analyses = []
         for paper_id, paper in zip(body.paper_ids, papers):
@@ -235,8 +241,10 @@ def analyze_project_gaps(project_external_id: str, body: ProjectResearchRequest,
             analyses.append(analysis_data)
         result = gap_service.analyze(analyses, body.configuration)
         repo.attach_report(project["id"], result.metadata.analysis_id, "research_gap")
+        gap_payload = result.model_dump(mode="json")
+        gap_payload["source_paper_ids"] = list(body.paper_ids)
         return {"status": "success", "paper_analysis_ids": [item["metadata"]["analysis_id"] for item in analyses],
-                "gap_report_id": result.metadata.analysis_id, "gap_analysis": result.model_dump(mode="json")}
+                "gap_report_id": result.metadata.analysis_id, "gap_analysis": gap_payload}
     except HTTPException:
         raise
     except ResearchCoreError as exc:
@@ -283,6 +291,12 @@ def list_project_reports(project_external_id: str, report_type: str | None = Que
     repo = _repository()
     project = _project_or_404(repo, owner_id, project_external_id)
     links = repo.get_project_reports(project["id"], report_type)
+    project_papers = repo.list_papers(project["id"])
+    paper_id_by_analysis = {
+        paper["analysis_id"]: paper["id"]
+        for paper in project_papers
+        if paper.get("analysis_id")
+    }
     from adapters.persistence.postgres_research import PostgresResearchRepository
     from research_core.services.retrieval import AnalysisRetrievalService
     retrieval = AnalysisRetrievalService(PostgresResearchRepository())
@@ -291,18 +305,75 @@ def list_project_reports(project_external_id: str, report_type: str | None = Que
         getter = {"paper_analysis": retrieval.get_paper_analysis,
                   "research_gap": retrieval.get_research_gap_report,
                   "comparison": retrieval.get_comparison_report}[link["report_type"]]
-        results.append({"report_type": link["report_type"], "result": getter(link["report_id"])})
+        payload = getter(link["report_id"])
+        if isinstance(payload, dict) and link["report_type"] in {"research_gap", "comparison"}:
+            source_analysis_ids = payload.get("source_analysis_ids") or []
+            mapped_paper_ids = [
+                paper_id_by_analysis[aid]
+                for aid in source_analysis_ids
+                if aid in paper_id_by_analysis
+            ]
+            if mapped_paper_ids:
+                payload["source_paper_ids"] = mapped_paper_ids
+        results.append({"report_type": link["report_type"], "result": payload})
     return {"items": results}
+
+
+@router.get("/capabilities")
+def get_capabilities():
+    """Report server-side research capabilities without exposing provider secrets."""
+    return {
+        "web_search_enabled": web_search_is_configured(),
+        "web_search_provider": resolve_web_search_provider(),
+    }
 
 
 @router.post("/projects/{project_external_id}/conversations")
 def create_conversation(project_external_id: str, body: ConversationCreateRequest,
                         owner_id: str = Depends(required_client_id)):
-    if body.web_search_enabled:
+    if body.web_search_enabled and not web_search_is_configured():
         raise HTTPException(status_code=422, detail="Web search is not configured for this server.")
     repo = _repository()
     project = _project_or_404(repo, owner_id, project_external_id)
-    return repo.create_conversation(owner_id, project["id"], body.title, web_search_enabled=False)
+    scope = body.scope or "project"
+    if scope == "general":
+        raise HTTPException(status_code=422, detail="Use POST /conversations for general conversations.")
+    selected_ids = body.selected_paper_ids
+    if scope == "selected":
+        if not selected_ids or len(set(selected_ids)) != len(selected_ids):
+            raise HTTPException(status_code=422, detail="Selected-paper scope requires distinct paper IDs.")
+        available = {paper["id"] for paper in repo.list_papers(project["id"])}
+        if set(selected_ids) - available:
+            raise HTTPException(status_code=422, detail="One or more selected papers are not in this project.")
+    elif selected_ids:
+        raise HTTPException(status_code=422, detail="Paper IDs can only be set for selected scope.")
+    web_enabled = bool(body.web_search_enabled)
+    if scope == "project" and not selected_ids:
+        return repo.create_conversation(owner_id, project["id"], body.title, web_search_enabled=web_enabled)
+    return repo.create_conversation(owner_id, project["id"], body.title, web_search_enabled=web_enabled,
+                                    scope=scope, selected_paper_ids=selected_ids)
+
+
+@router.post("/conversations")
+def create_general_conversation(body: ConversationCreateRequest,
+                                owner_id: str = Depends(required_client_id)):
+    if body.web_search_enabled and not web_search_is_configured():
+        raise HTTPException(status_code=422, detail="Web search is not configured for this server.")
+    if body.scope not in (None, "general") or body.selected_paper_ids:
+        raise HTTPException(status_code=422, detail="General conversations cannot include project scope or papers.")
+    return _repository().create_conversation(
+        owner_id,
+        None,
+        body.title,
+        web_search_enabled=bool(body.web_search_enabled),
+        scope="general",
+        selected_paper_ids=[],
+    )
+
+
+@router.get("/conversations")
+def list_general_conversations(owner_id: str = Depends(required_client_id)):
+    return {"items": _repository().list_conversations(owner_id, None)}
 
 
 @router.get("/projects/{project_external_id}/conversations")
@@ -323,7 +394,7 @@ def get_conversation(conversation_id: str, owner_id: str = Depends(required_clie
 @router.patch("/conversations/{conversation_id}")
 def patch_conversation(conversation_id: str, body: ConversationUpdateRequest,
                        owner_id: str = Depends(required_client_id)):
-    if body.web_search_enabled:
+    if body.web_search_enabled and not web_search_is_configured():
         raise HTTPException(status_code=422, detail="Web search is not configured for this server.")
     result = _repository().update_conversation(owner_id, conversation_id, **body.model_dump(exclude_unset=True))
     if not result:
@@ -358,14 +429,17 @@ def get_execution(conversation_id: str, execution_id: str, owner_id: str = Depen
 @router.post("/conversations/{conversation_id}/executions/{execution_id}/cancel")
 def cancel_execution(conversation_id: str, execution_id: str, owner_id: str = Depends(required_client_id)):
     repo = _repository()
-    if not repo.get_execution(owner_id, conversation_id, execution_id):
+    execution = repo.get_execution(owner_id, conversation_id, execution_id)
+    if not execution:
         raise HTTPException(status_code=404, detail="Execution was not found.")
     with _RUNNING_EXECUTIONS_LOCK:
         cancel_event = _RUNNING_EXECUTIONS.get(execution_id)
-    if cancel_event is None:
-        raise HTTPException(status_code=409, detail="This execution is no longer running.")
-    cancel_event.set()
-    return {"execution_id": execution_id, "status": "cancellation_requested"}
+    if cancel_event is not None:
+        cancel_event.set()
+        return {"execution_id": execution_id, "status": "cancellation_requested"}
+    if execution.get("status") in {"completed", "cancelled", "failed"}:
+        return {"execution_id": execution_id, "status": execution["status"]}
+    raise HTTPException(status_code=409, detail="This execution is no longer running.")
 
 
 @router.post("/projects/{project_external_id}/notes")
@@ -394,13 +468,19 @@ def stream_chat(conversation_id: str, body: ChatRequest,
     conversation = repo.get_conversation(owner_id, conversation_id)
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation was not found.")
-    if body.web_search_enabled or conversation["web_search_enabled"]:
+    # The persisted conversation configuration is the sole source of truth for
+    # web search authorization; never trust a client-only toggle on ChatRequest.
+    persisted_web_search = bool(conversation.get("web_search_enabled", False))
+    if persisted_web_search and not web_search_is_configured():
         raise HTTPException(status_code=422, detail="Web search is not configured for this server.")
     if body.client_message_id and repo.get_message_by_client_id(owner_id, conversation_id, body.client_message_id):
         raise HTTPException(status_code=409, detail="This message was already submitted.")
-    project = repo.get_project_by_id(owner_id, conversation["project_id"])
-    if not project:
-        raise HTTPException(status_code=404, detail="Project was not found for this client.")
+    scope = conversation.get("scope", "project")
+    project = None
+    if scope != "general":
+        project = repo.get_project_by_id(owner_id, conversation["project_id"])
+        if not project:
+            raise HTTPException(status_code=404, detail="Project was not found for this client.")
     user_message = repo.save_message(conversation_id, "user", body.message,
                                      client_message_id=body.client_message_id or str(uuid4()))
     execution_id = repo.save_execution(conversation_id, user_message["id"])
@@ -414,6 +494,7 @@ def stream_chat(conversation_id: str, body: ChatRequest,
         complete = False
         assistant_parts: list[str] = []
         selected_tools: list[str] = []
+        web_sources: list[dict] = []
         final_status = "completed"
         correlation_id = str(uuid4())
         yield _sse("message_start", {"execution_id": execution_id, "user_message_id": user_message["id"]})
@@ -426,37 +507,78 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                         if not _CHECKPOINTER_READY:
                             checkpointer.setup()
                             _CHECKPOINTER_READY = True
-                from api.services.research_agent import build_project_agent
-                runtime, _chat_repo, context = build_project_agent(
-                    owner_id=owner_id, project=project, scope=body.scope,
-                    selected_paper_ids=body.selected_paper_ids,
-                    web_search_enabled=False, checkpointer=checkpointer,
-                )
+                if scope == "general":
+                    from api.services.research_agent import build_general_agent
+                    runtime = build_general_agent(
+                        web_search_enabled=persisted_web_search,
+                        checkpointer=checkpointer,
+                        cancel_event=cancel_event,
+                    )
+                    context = {}
+                else:
+                    from api.services.research_agent import build_project_agent
+                    runtime, _chat_repo, context = build_project_agent(
+                        owner_id=owner_id, project=project, scope=scope,
+                        selected_paper_ids=conversation.get("selected_paper_ids", []),
+                        web_search_enabled=persisted_web_search,
+                        checkpointer=checkpointer,
+                        cancel_event=cancel_event,
+                    )
                 for event in runtime.stream(body.message, context=context, history=history, thread_id=conversation_id, cancel_event=cancel_event):
                     if event["event"] == "message_delta":
                         assistant_parts.append(event["data"].get("content", ""))
                     if event["event"] == "message_complete":
                         final_status = event.get("data", {}).get("status", "completed")
+                        if event.get("data", {}).get("sources"):
+                            web_sources = list(event["data"]["sources"])
                     if event["event"] == "tool_result":
                         selected_tools.append(event["data"].get("tool", ""))
+                        if event["data"].get("sources"):
+                            web_sources = list(event["data"]["sources"])
                     if event["event"] != "message_complete":
                         yield _sse(event["event"], {**event.get("data", {}), "execution_id": execution_id})
             answer = "".join(assistant_parts)
+            assistant_metadata = {"execution_id": execution_id}
+            if web_sources:
+                assistant_metadata["sources"] = web_sources
             assistant = repo.save_message(conversation_id, "assistant", answer, status=final_status,
-                                          metadata={"execution_id": execution_id})
+                                          metadata=assistant_metadata)
             repo.finish_execution(execution_id, assistant_message_id=assistant["id"],
                                   status=final_status, selected_tools=selected_tools)
             complete = True
-            yield _sse("message_complete", {"execution_id": execution_id, "message_id": assistant["id"], "content": answer, "status": final_status})
+            complete_payload = {"execution_id": execution_id, "message_id": assistant["id"], "content": answer, "status": final_status}
+            if web_sources:
+                complete_payload["sources"] = web_sources
+            yield _sse("message_complete", complete_payload)
         except GeneratorExit:
-            repo.finish_execution(execution_id, status="cancelled", selected_tools=selected_tools)
+            cancel_event.set()
+            cancelled_metadata = {"execution_id": execution_id, "partial": True}
+            if web_sources:
+                cancelled_metadata["sources"] = web_sources
+            assistant = repo.save_message(conversation_id, "assistant", "".join(assistant_parts),
+                                          status="cancelled",
+                                          metadata=cancelled_metadata)
+            repo.finish_execution(execution_id, assistant_message_id=assistant["id"],
+                                  status="cancelled", selected_tools=selected_tools)
             raise
         except Exception as exc:
             logger.exception("Research chat execution failed correlation_id=%s", correlation_id)
-            assistant = repo.save_message(conversation_id, "assistant", "The research request could not be completed. Please retry.", status="failed",
-                                          metadata={"execution_id": execution_id, "correlation_id": correlation_id})
+            assistant_content = "".join(assistant_parts)
+            failed_metadata = {
+                "execution_id": execution_id,
+                "correlation_id": correlation_id,
+                "partial": bool(assistant_content),
+            }
+            if web_sources:
+                failed_metadata["sources"] = web_sources
+            assistant = repo.save_message(conversation_id, "assistant", assistant_content,
+                                          status="failed",
+                                          metadata=failed_metadata)
             repo.finish_execution(execution_id, assistant_message_id=assistant["id"], status="failed", error_code="AGENT_EXECUTION_FAILED", selected_tools=selected_tools)
-            yield _sse("error", {"execution_id": execution_id, "code": "AGENT_EXECUTION_FAILED", "message": "The research request could not be completed.", "correlation_id": correlation_id})
+            error_payload = {"execution_id": execution_id, "code": "AGENT_EXECUTION_FAILED", "message": "The research request could not be completed.", "correlation_id": correlation_id}
+            if web_sources:
+                error_payload["sources"] = web_sources
+            yield _sse("error", error_payload)
         finally:
             with _RUNNING_EXECUTIONS_LOCK:
                 _RUNNING_EXECUTIONS.pop(execution_id, None)
