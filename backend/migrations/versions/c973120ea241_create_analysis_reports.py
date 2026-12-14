@@ -6,7 +6,7 @@ Create Date: 2026-12-08
 """
 from typing import Sequence, Union
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
@@ -17,7 +17,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    if not sa.inspect(op.get_bind()).has_table("analysis_reports"):
+    # Offline SQL generation cannot inspect a MockConnection. The offline
+    # migration script starts at base, so the table is known to be absent.
+    if context.is_offline_mode() or not sa.inspect(op.get_bind()).has_table("analysis_reports"):
         op.create_table(
             "analysis_reports",
             sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
