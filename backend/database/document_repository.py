@@ -46,7 +46,7 @@ def calculate_file_hash(file_path):
     sha256 = hashlib.sha256()
 
     with open(file_path, "rb") as file:
-        for chunk in iter(lambda: file.read(8192), b""):
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
             sha256.update(chunk)
 
     return sha256.hexdigest()
@@ -64,9 +64,13 @@ def save_document_metadata(
     source_url=None,
     matched_keywords=None,
     doi=None,
+    file_hash=None,
 ):
     """
     Save downloaded PDF metadata in PostgreSQL.
+
+    file_hash may be passed when the caller already computed the file's
+    SHA-256 (for example while downloading it); otherwise it is computed here.
 
     Returns:
         Dictionary containing status and document ID.
@@ -82,7 +86,9 @@ def save_document_metadata(
     if file_path.suffix.lower() != ".pdf":
         raise ValueError("Only PDF files can be registered.")
 
-    file_hash = calculate_file_hash(file_path)
+    if not file_hash:
+        file_hash = calculate_file_hash(file_path)
+
     file_size = file_path.stat().st_size
 
     with SessionLocal() as session:
@@ -153,6 +159,55 @@ def save_document_metadata(
                 }
 
             raise
+
+
+def find_existing_document(pdf_url=None, external_id=None, title=None):
+    """
+    Find a registered document for paper metadata, before downloading it.
+
+    Matches the exact PDF URL, or the same external ID together with the
+    same title (case-insensitive). The title is required with the ID since
+    plain numeric IDs from different sources could collide. DOI alone is
+    not used: arXiv versions (v1, v2) share a DOI but are separate PDFs.
+
+    Returns {"document_id", "original_filename", "source_name"} or None.
+    """
+
+    conditions = []
+
+    if pdf_url and str(pdf_url).strip():
+        conditions.append(Document.pdf_url == str(pdf_url).strip())
+
+    if (
+        external_id and str(external_id).strip()
+        and title and str(title).strip()
+    ):
+        conditions.append(
+            and_(
+                Document.external_id == str(external_id).strip(),
+                func.lower(Document.title) == str(title).strip().lower(),
+            )
+        )
+
+    if not conditions:
+        return None
+
+    with SessionLocal() as session:
+        document = session.scalars(
+            select(Document)
+            .where(or_(*conditions))
+            .order_by(Document.created_at.asc())
+            .limit(1)
+        ).first()
+
+        if document is None:
+            return None
+
+        return {
+            "document_id": str(document.id),
+            "original_filename": document.original_filename,
+            "source_name": document.source_name,
+        }
 
 
 def get_pending_documents(limit=10):
