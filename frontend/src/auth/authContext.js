@@ -25,6 +25,9 @@ export function homeFor(user) {
 export function destinationAfterSignIn(user, from) {
   const path = from?.pathname
   if (!path || path === '/login' || path === '/register') return homeFor(user)
+  // The search home is open to guests, so most sign-ins start there. For an
+  // admin it is not "where they came from": their home is the admin workspace.
+  if (path === '/' && user.role === 'admin') return homeFor(user)
   if (path.startsWith('/admin') && user.role !== 'admin') return homeFor(user)
   return `${path}${from.search || ''}${from.hash || ''}`
 }

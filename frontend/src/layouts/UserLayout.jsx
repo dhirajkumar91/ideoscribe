@@ -28,6 +28,7 @@ import {
   Pencil,
   Share2,
   Search,
+  ShieldCheck,
   SquarePen,
   Trash2,
   X as CloseIcon,
@@ -450,6 +451,21 @@ export default function UserLayout() {
               {!isCompact && <span className="min-w-0 truncate">{label}</span>}
             </NavLink>
           ))}
+
+          {user?.role === 'admin' && (
+            <NavLink
+              to="/admin"
+              title={isCompact ? 'Admin workspace' : undefined}
+              aria-label="Admin workspace"
+              onClick={() => setIsMobileOpen(false)}
+              className={`mt-1 flex min-h-11 items-center rounded-lg text-sm font-medium text-indigo-700 transition-colors hover:bg-indigo-50 ${
+                isCompact ? 'justify-center px-0' : 'gap-3 px-3'
+              }`}
+            >
+              <ShieldCheck size={19} className="shrink-0" />
+              {!isCompact && <span className="min-w-0 truncate">Admin workspace</span>}
+            </NavLink>
+          )}
 
           {!isGuest && (<>
           <div className="mt-6 border-t border-slate-100 pt-4">

@@ -9,6 +9,34 @@ from database.models import Document
 from database.session import SessionLocal
 from search.search_cache import bump_corpus_version
 
+# Downloaded PDFs live in backend/downloads. The database stores absolute
+# paths, which break when the project folder is moved or renamed.
+DOWNLOADS_DIR = Path(__file__).resolve().parents[1] / "downloads"
+
+
+def resolve_document_path(stored_path):
+    """
+    Return a path to the document's file that exists on this machine.
+
+    Uses the stored path when it exists; otherwise looks for a file with the
+    same name in the current downloads folder (for example after the project
+    folder was renamed). Falls back to the stored path, so the usual
+    "file not found" error names the original location.
+    """
+
+    stored = Path(stored_path)
+
+    if stored.exists():
+        return str(stored)
+
+    # The stored path may be a Windows path read on any OS: take its last part.
+    candidate = DOWNLOADS_DIR / Path(str(stored_path).replace("\\", "/")).name
+
+    if candidate.exists():
+        return str(candidate)
+
+    return str(stored)
+
 
 def calculate_file_hash(file_path):
     """
@@ -149,7 +177,7 @@ def get_pending_documents(limit=10):
         return [
             {
                 "document_id": str(document.id),
-                "file_path": document.file_path,
+                "file_path": resolve_document_path(document.file_path),
                 "title": document.title,
                 "original_filename": document.original_filename,
             }
@@ -555,7 +583,7 @@ def get_document_for_processing(document_id):
 
         return {
             "document_id": str(document.id),
-            "file_path": document.file_path,
+            "file_path": resolve_document_path(document.file_path),
             "title": document.title,
             "original_filename": document.original_filename,
             "processing_status": document.processing_status,
