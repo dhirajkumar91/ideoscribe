@@ -16,3 +16,6 @@ sample_papers/**
 # research_core/**
 
 figures/
+
+topicdoc_backup.dump
+*.dump
