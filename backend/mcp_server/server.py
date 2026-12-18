@@ -189,6 +189,180 @@ def create_server(config: MCPConfig | None = None, *, provider: Any | None = Non
         except Exception as exc:
             return _public_error(exc)
 
+    def _gap_service():
+        from adapters.persistence.postgres_gap_investigation import PostgresGapInvestigationRepository
+        from research_core.services.gap_investigation.service import GapInvestigationService
+
+        return GapInvestigationService(repository=PostgresGapInvestigationRepository(), provider=selected_provider)
+
+    @app.tool()
+    def list_project_gaps(owner_id: str, project_id: str, status: str | None = None, include_discarded: bool = False) -> dict[str, Any]:
+        """List owner-scoped research gaps and lifecycle states for a project."""
+        try:
+            return {"items": _gap_service().repo.list_project_gaps(owner_id, project_id, status_filter=status, include_discarded=include_discarded)}
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def get_gap_details(owner_id: str, gap_id: str) -> dict[str, Any]:
+        """Fetch complete gap record, versions, verification reports, evidence, decisions, and sessions."""
+        try:
+            return _gap_service().repo.get_gap_detail(owner_id, gap_id)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def start_gap_investigation(owner_id: str, gap_id: str, force_new_conversation: bool = False, web_search_enabled: bool = False) -> dict[str, Any]:
+        """Open or restore a persistent gap-specific investigation conversation and load its context."""
+        try:
+            return _gap_service().repo.start_or_restore_investigation(
+                owner_id, gap_id, force_new_conversation=force_new_conversation, web_search_enabled=web_search_enabled
+            )
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def get_gap_investigation_context(owner_id: str, conversation_id: str) -> dict[str, Any]:
+        """Retrieve bounded active gap context linked to a conversation."""
+        try:
+            ctx = _gap_service().repo.get_active_gap_context_for_conversation(owner_id, conversation_id)
+            return {"active_gap": ctx}
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def ask_gap_question(owner_id: str, gap_id: str, question: str) -> dict[str, Any]:
+        """Answer a researcher question about a gap using the compiled LangGraph gap investigation workflow."""
+        try:
+            from research_core.agents.gap_investigation_nodes import build_gap_investigation_workflow
+
+            wf = build_gap_investigation_workflow(_gap_service())
+            result = wf.invoke({"owner_id": owner_id, "gap_id": gap_id, "user_message": question, "intent": "question"})
+            return {"answer": result.get("response", ""), "status": result.get("status", "completed")}
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def verify_gap(owner_id: str, gap_id: str, mode: str = "combined", search_queries: list[str] | None = None) -> dict[str, Any]:
+        """Verify a research gap using Mode A ('llm'), Mode B ('web'), or Mode C ('combined')."""
+        try:
+            return _gap_service().run_verification(owner_id, gap_id, mode=mode, search_queries=search_queries)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def search_gap_contradictions(owner_id: str, gap_id: str, search_queries: list[str] | None = None) -> dict[str, Any]:
+        """Search external literature and web evidence specifically for contradicting or already-solved work."""
+        try:
+            return _gap_service().run_verification(owner_id, gap_id, mode="combined", focus_contradictions=True, search_queries=search_queries)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def get_gap_verification_report(owner_id: str, gap_id: str) -> dict[str, Any]:
+        """Retrieve all stored verification reports and provenance evidence for a gap."""
+        try:
+            detail = _gap_service().repo.get_gap_detail(owner_id, gap_id)
+            return {"gap_id": gap_id, "verification_reports": detail.get("verification_reports", [])}
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def propose_gap_revision(owner_id: str, gap_id: str, instruction: str = "", rationale: str = "") -> dict[str, Any]:
+        """Create a pending edit proposal (before/after comparison) requiring researcher approval."""
+        try:
+            return _gap_service().propose_edit(owner_id, gap_id, use_llm=True, instruction=instruction, rationale=rationale)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def approve_gap_revision(owner_id: str, proposal_id: str) -> dict[str, Any]:
+        """Approve a pending gap edit proposal and persist an immutable new gap version."""
+        try:
+            return _gap_service().approve_proposal(owner_id, proposal_id)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def propose_gap_split(owner_id: str, gap_id: str, rationale: str = "") -> dict[str, Any]:
+        """Propose splitting a multi-problem gap into child gaps (awaits researcher approval)."""
+        try:
+            return _gap_service().propose_split(owner_id, gap_id, use_llm=True, rationale=rationale)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def approve_gap_split(owner_id: str, proposal_id: str) -> dict[str, Any]:
+        """Approve a pending split proposal, creating linked child gaps and preserving the parent."""
+        try:
+            return _gap_service().approve_proposal(owner_id, proposal_id)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def propose_related_gap(owner_id: str, project_id: str, source_gap_id: str | None = None, prompt_hint: str = "") -> dict[str, Any]:
+        """Propose a new related gap linked to the project/source gap (awaits researcher approval)."""
+        try:
+            return _gap_service().propose_related_gap(owner_id, project_id, source_gap_id=source_gap_id, use_llm=True, prompt_hint=prompt_hint)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def approve_related_gap(owner_id: str, proposal_id: str) -> dict[str, Any]:
+        """Approve a pending related-gap proposal to add it to the project dashboard."""
+        try:
+            return _gap_service().approve_proposal(owner_id, proposal_id)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def defer_gap(owner_id: str, gap_id: str, reason: str = "") -> dict[str, Any]:
+        """Defer a gap for later investigation while preserving its history and conversation."""
+        try:
+            return _gap_service().repo.defer_gap(owner_id, gap_id, reason=reason)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def reject_gap(owner_id: str, gap_id: str, reason: str) -> dict[str, Any]:
+        """Reject an invalid or unsupported gap with an explicit reason."""
+        try:
+            return _gap_service().repo.reject_gap(owner_id, gap_id, reason=reason)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def discard_gap(owner_id: str, gap_id: str, reason: str = "") -> dict[str, Any]:
+        """Soft-delete a gap from active consideration (preserves full audit trail)."""
+        try:
+            return _gap_service().repo.discard_gap(owner_id, gap_id, reason=reason)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def restore_gap(owner_id: str, gap_id: str, reason: str = "") -> dict[str, Any]:
+        """Restore a soft-deleted gap back to active investigation."""
+        try:
+            return _gap_service().repo.restore_gap(owner_id, gap_id, reason=reason)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def finalize_gap(owner_id: str, gap_id: str, final_notes: str = "", confirmed: bool = True) -> dict[str, Any]:
+        """Create an immutable finalized snapshot eligible for downstream research development."""
+        try:
+            return _gap_service().repo.finalize_gap(owner_id, gap_id, final_notes=final_notes, confirmed=confirmed)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
+    def start_research_development(owner_id: str, gap_id: str, count: int = 2) -> dict[str, Any]:
+        """Handoff a finalized gap snapshot into Phase 1 hypothesis generation and research lifecycle."""
+        try:
+            return _gap_service().proceed_to_hypothesis_development(owner_id, gap_id, count=count)
+        except Exception as exc:
+            return _public_error(exc)
+
     @app.resource("research://documentation")
     def research_documentation() -> str:
         """Research methodology and evidence standards."""

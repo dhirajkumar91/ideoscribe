@@ -371,20 +371,21 @@ def test_tool_schema_and_agent_decision_preserve_web_search_query():
     assert "query" in desc["parameters"]["properties"]
 
     decision_schema = _to_gemini_schema(build_agent_decision_schema(registry), allow_additional_properties=False)
-    arg_props = decision_schema["properties"]["arguments"]["properties"]
-    assert "query" in arg_props
-    assert arg_props["query"]["type"] == "string"
+    assert decision_schema["required"] == ["action", "tool_name", "arguments_json", "response", "user_status"]
+    assert "arguments_json" in decision_schema["properties"]
+    assert "anyOf" not in decision_schema["properties"]["tool_name"]
 
-    # Gemini SDK accepts the generated AgentDecision schema without losing arguments properties.
+    # Gemini SDK accepts the compact AgentDecision schema cleanly without branching explosion.
     from google.genai import _transformers
     converted = _transformers.t_schema(None, decision_schema)
-    assert "query" in converted.properties["arguments"].properties
+    assert "arguments_json" in converted.properties
 
     parsed = AgentDecision.model_validate_json(
         json.dumps({
             "action": "tool",
             "tool_name": "web_search",
-            "arguments": {"query": "latest academic publishing policy updates 2026", "max_results": None},
+            "arguments_json": json.dumps({"query": "latest academic publishing policy updates 2026", "max_results": None}),
+            "response": "",
             "user_status": "Searching the web...",
         })
     )
@@ -532,10 +533,14 @@ def test_existing_project_toolset_schema_valid_for_gemini(monkeypatch):
     )
     decision_schema = _to_gemini_schema(build_agent_decision_schema(captured["registry"]), allow_additional_properties=False)
     from google.genai import _transformers
+    from research_core.providers.llm.gemini import validate_gemini_schema_complexity
+    validate_gemini_schema_complexity(decision_schema)
     converted = _transformers.t_schema(None, decision_schema)
-    arg_props = converted.properties["arguments"].properties
-    for expected in ("query", "paper_id", "paper_ids", "analysis_id", "report_id", "comparison_id", "content"):
-        assert expected in arg_props
+    assert "arguments_json" in converted.properties
+    tool_names = {d["name"]: d["parameters"] for d in captured["registry"].descriptions()}
+    assert "query" in tool_names["web_search"]["properties"]
+    for tool_desc_name in ("analyze_paper", "compare_research_papers", "save_research_note"):
+        assert tool_desc_name in tool_names
 
 
 def test_web_search_failure_classification_and_retry_policies(monkeypatch):

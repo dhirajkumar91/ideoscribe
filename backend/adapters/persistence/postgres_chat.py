@@ -200,7 +200,10 @@ class PostgresResearchChatRepository:
                 return None
             return {"id": str(row.id), "project_id": str(row.project_id) if row.project_id else None,
                     "scope": row.scope, "selected_paper_ids": row.selected_paper_ids or [], "title": row.title,
-                    "web_search_enabled": row.web_search_enabled, "updated_at": row.updated_at.isoformat()}
+                    "web_search_enabled": row.web_search_enabled,
+                    "research_gap_id": str(row.research_gap_id) if row.research_gap_id else None,
+                    "gap_version_id": str(row.gap_version_id) if row.gap_version_id else None,
+                    "updated_at": row.updated_at.isoformat()}
 
     def list_conversations(self, owner_id: str, project_id: str | None = None):
         with SessionLocal() as session:
@@ -211,6 +214,8 @@ class PostgresResearchChatRepository:
             return [{"id": str(row.id), "project_id": str(row.project_id) if row.project_id else None,
                      "scope": row.scope, "selected_paper_ids": row.selected_paper_ids or [],
                      "title": row.title, "web_search_enabled": row.web_search_enabled,
+                     "research_gap_id": str(row.research_gap_id) if row.research_gap_id else None,
+                     "gap_version_id": str(row.gap_version_id) if row.gap_version_id else None,
                      "updated_at": row.updated_at.isoformat()} for row in rows]
 
     def update_conversation(self, owner_id: str, conversation_id: str, **changes):

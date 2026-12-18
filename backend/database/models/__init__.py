@@ -13,6 +13,75 @@ from database.models.research_workspace import (
     ResearchConversation, ResearchChatMessage, ResearchAgentExecution,
     ResearchNote,
 )
+from database.models.research_lifecycle import (
+    GapEvidence,
+    GapVerificationReport,
+    ResearchHypothesis,
+    ResearchMethodology,
+    SolutionDesign,
+)
+from database.models.research_environment import ResearchEnvironment
+from database.models.research_dataset import (
+    DatasetInspectionReport,
+    DatasetSplit,
+    DatasetVersion,
+    MethodologyDatasetLink,
+    ResearchDataset,
+)
+from database.models.research_model_design import ModelArchitectureVersion, ModelDesign
+from database.models.research_code_workspace import (
+    CodeGenerationVersion,
+    CodeWorkspaceFile,
+    ResearchCodeProject,
+)
+from database.models.research_execution import (
+    ExecutionArtifact,
+    ExecutionEnvironmentImage,
+    ExecutionEvent,
+    ExecutionJob,
+    ExecutionLogEntry,
+    ExecutionResourceSample,
+)
+from database.models.experiment_tracking import (
+    ExperimentConfigVersion,
+    ExperimentLineage,
+    ExperimentMetric,
+    ExperimentMetricSeries,
+    ExperimentReproducibilityManifest,
+    ExperimentRun,
+    ResearchExperiment,
+)
+from database.models.evaluation import (
+    AblationStudy,
+    AblationVariant,
+    ErrorAnalysisReport,
+    EvaluationMetricResult,
+    EvaluationReport,
+    ModelEvaluation,
+    ModelOptimizationProposal,
+    OptimizationStudy,
+    OptimizationTrial,
+    RobustnessEvaluation,
+    StatisticalAnalysisReport,
+)
+from database.models.manuscript import (
+    ManuscriptArtifact,
+    ManuscriptCitation,
+    ManuscriptClaim,
+    ManuscriptExport,
+    ManuscriptSection,
+    ManuscriptVersion,
+    ResearchManuscript,
+)
+from database.models.gap_investigation import (
+    GapDecisionRecord,
+    GapFinalizedSnapshot,
+    GapInvestigationSession,
+    GapProposal,
+    GapRelationship,
+    ResearchGap,
+    ResearchGapVersion,
+)
 
 __all__ = [
     "Document",

@@ -75,6 +75,87 @@ export const saveResearchNote = (projectId, content, paperId = null) => request(
 })
 export const cancelResearchExecution = (conversationId, executionId) => request(`/conversations/${encodeURIComponent(conversationId)}/executions/${encodeURIComponent(executionId)}/cancel`, { method: 'POST' })
 
+// Interactive Research Gap Investigation & Lifecycle APIs
+export const syncProjectGaps = (projectId, gaps) => request(`/projects/${encodeURIComponent(projectId)}/gaps/sync`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gaps }),
+})
+
+export function listProjectGaps(projectId, params = {}) {
+  const qs = new URLSearchParams()
+  if (params.status) qs.set('status', params.status)
+  if (params.dimension) qs.set('dimension', params.dimension)
+  if (params.include_discarded) qs.set('include_discarded', 'true')
+  if (params.search) qs.set('search', params.search)
+  if (params.sort_by) qs.set('sort_by', params.sort_by)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return request(`/projects/${encodeURIComponent(projectId)}/gaps${suffix}`)
+}
+
+export const getGapDetail = (gapId) => request(`/gaps/${encodeURIComponent(gapId)}`)
+
+export const investigateGap = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/investigate`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const verifyGapInteractive = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/verify`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const editGapDirectly = (gapId, body) => request(`/gaps/${encodeURIComponent(gapId)}/edit`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const proposeGapEdit = (gapId, body) => request(`/gaps/${encodeURIComponent(gapId)}/proposals/edit`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const proposeGapSplit = (gapId, body) => request(`/gaps/${encodeURIComponent(gapId)}/proposals/split`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const proposeRelatedGap = (projectId, sourceGapId, body) => {
+  const qs = sourceGapId ? `?source_gap_id=${encodeURIComponent(sourceGapId)}` : ''
+  return request(`/projects/${encodeURIComponent(projectId)}/gaps/proposals/related${qs}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+}
+
+export const approveGapProposal = (proposalId) => request(`/gap-proposals/${encodeURIComponent(proposalId)}/approve`, {
+  method: 'POST',
+})
+
+export const rejectGapProposal = (proposalId, reason = '') => request(`/gap-proposals/${encodeURIComponent(proposalId)}/reject`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
+})
+
+export const deferGap = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/defer`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const reopenGap = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/reopen`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const rejectGap = (gapId, body) => request(`/gaps/${encodeURIComponent(gapId)}/reject`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const discardGap = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/discard`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const restoreGap = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/restore`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const finalizeGap = (gapId, body) => request(`/gaps/${encodeURIComponent(gapId)}/finalize`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const developGapHypotheses = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/develop`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
 export async function streamResearchChat(conversationId, body, onEvent, signal) {
   const response = await authFetch(`${API_BASE_URL}/api/v1/research/conversations/${encodeURIComponent(conversationId)}/chat`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },

@@ -1,8 +1,7 @@
-﻿"""Quick Tools HTTP adapter over the shared research-core services."""
+"""Quick Tools HTTP adapter over the shared research-core services."""
 
 import hashlib
 import logging
-import os
 import tempfile
 from uuid import uuid4
 from pathlib import Path
@@ -11,6 +10,7 @@ from fastapi import HTTPException
 
 from api.services.research_repository import create_research_repository
 from research_core.adapters.pdf_adapter import PDFAdapter
+from research_core.config import PlatformSettings
 from research_core.exceptions import ResearchCoreError
 from research_core.providers.llm.gemini import GeminiProvider
 from research_core.schemas.research_gap import ResearchGapConfig
@@ -49,14 +49,15 @@ def _prepare_collection(files, minimum_count):
 
 
 def _services():
+    settings = PlatformSettings.from_env()
     provider = GeminiProvider(
-        model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
-        fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", ""),
-        max_retries=max(1, int(os.getenv("GEMINI_MAX_RETRIES", "3"))),
-        request_interval=max(0.0, float(os.getenv("GEMINI_MIN_REQUEST_INTERVAL", "13"))),
+        model=settings.llm.gemini_model,
+        fallback_model=settings.llm.gemini_fallback_model,
+        max_retries=settings.llm.max_retries,
+        request_interval=settings.llm.min_request_interval,
     )
     repository = create_research_repository()
-    pdf_adapter = PDFAdapter(Path(tempfile.gettempdir()) / "topicdoc_finder_uploads", MAX_PDF_BYTES)
+    pdf_adapter = PDFAdapter(settings.storage.upload_temp_dir, settings.storage.max_pdf_bytes)
     paper_service = PaperAnalysisService(provider, pdf_adapter, repository)
     gap_service = GapAnalysisService(provider, repository)
     comparison_service = ComparisonService(provider, repository)

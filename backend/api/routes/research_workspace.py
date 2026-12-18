@@ -225,6 +225,17 @@ def analyze_project_gaps(project_external_id: str, body: ProjectResearchRequest,
                     repo.attach_report(project["id"], result["gap_report_id"], "research_gap")
                 if isinstance(result.get("gap_analysis"), dict):
                     result["gap_analysis"]["source_paper_ids"] = [body.paper_ids[0]]
+                try:
+                    from adapters.persistence.postgres_gap_investigation import PostgresGapInvestigationRepository
+                    from api.routes.gap_investigation import extract_gap_sync_items
+
+                    sync_items = extract_gap_sync_items(result.get("gap_analysis"), result.get("gap_report_id"))
+                    if sync_items:
+                        result["persisted_gaps"] = PostgresGapInvestigationRepository().sync_discovered_gaps(
+                            owner_id, project["id"], sync_items
+                        )
+                except Exception:  # noqa: BLE001 - preserve compatibility if gap sync hits transient issue
+                    logger.warning("Gap sync skipped during single-paper gap analysis", exc_info=True)
                 return result
         analyses = []
         for paper_id, paper in zip(body.paper_ids, papers):
@@ -243,8 +254,21 @@ def analyze_project_gaps(project_external_id: str, body: ProjectResearchRequest,
         repo.attach_report(project["id"], result.metadata.analysis_id, "research_gap")
         gap_payload = result.model_dump(mode="json")
         gap_payload["source_paper_ids"] = list(body.paper_ids)
+        persisted_gaps = []
+        try:
+            from adapters.persistence.postgres_gap_investigation import PostgresGapInvestigationRepository
+            from api.routes.gap_investigation import extract_gap_sync_items
+
+            sync_items = extract_gap_sync_items(gap_payload, result.metadata.analysis_id)
+            if sync_items:
+                persisted_gaps = PostgresGapInvestigationRepository().sync_discovered_gaps(
+                    owner_id, project["id"], sync_items
+                )
+        except Exception:  # noqa: BLE001
+            logger.warning("Gap sync skipped during multi-paper gap analysis", exc_info=True)
         return {"status": "success", "paper_analysis_ids": [item["metadata"]["analysis_id"] for item in analyses],
-                "gap_report_id": result.metadata.analysis_id, "gap_analysis": gap_payload}
+                "gap_report_id": result.metadata.analysis_id, "gap_analysis": gap_payload,
+                "persisted_gaps": persisted_gaps}
     except HTTPException:
         raise
     except ResearchCoreError as exc:
@@ -517,12 +541,22 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                     context = {}
                 else:
                     from api.services.research_agent import build_project_agent
+                    active_gap = None
+                    if conversation.get("research_gap_id"):
+                        try:
+                            from adapters.persistence.postgres_gap_investigation import PostgresGapInvestigationRepository
+                            active_gap = PostgresGapInvestigationRepository().get_active_gap_context_for_conversation(
+                                owner_id, conversation_id
+                            )
+                        except Exception:  # noqa: BLE001
+                            active_gap = None
                     runtime, _chat_repo, context = build_project_agent(
                         owner_id=owner_id, project=project, scope=scope,
                         selected_paper_ids=conversation.get("selected_paper_ids", []),
                         web_search_enabled=persisted_web_search,
                         checkpointer=checkpointer,
                         cancel_event=cancel_event,
+                        active_gap=active_gap,
                     )
                 for event in runtime.stream(body.message, context=context, history=history, thread_id=conversation_id, cancel_event=cancel_event):
                     if event["event"] == "message_delta":
@@ -562,11 +596,39 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                                   status="cancelled", selected_tools=selected_tools)
             raise
         except Exception as exc:
-            logger.exception("Research chat execution failed correlation_id=%s", correlation_id)
+            from research_core.exceptions import ProviderGenerationError
+
+            diag = getattr(exc, "diagnostics", None) if isinstance(exc, ProviderGenerationError) else None
+            diag = diag if isinstance(diag, dict) else {}
+            error_category = str(diag.get("provider_error_classification") or "agent_execution_failed")
+            retryable = bool(diag.get("retryable", error_category in {"rate_limited", "transient_server_error", "network_or_dns_failure", "timeout"}))
+            safe_messages = {
+                "invalid_structured_output_schema": "The AI structured output schema was rejected by the model provider. Retry with a simpler query or report reference.",
+                "invalid_model_request": "The AI model rejected the request parameters.",
+                "authentication_failed": "AI provider authentication failed. Check server API key configuration.",
+                "daily_quota_exceeded": "Daily AI provider quota exceeded. Try again later or adjust model settings.",
+                "rate_limited": "AI provider rate limit reached. Wait briefly and retry.",
+                "transient_server_error": "The AI provider experienced a temporary service error. Retry shortly.",
+                "network_or_dns_failure": "Could not connect to the AI provider (network or DNS resolution failure). Verify connectivity and retry.",
+                "timeout": "The AI provider request timed out. Retry shortly.",
+                "malformed_model_response": "The AI provider returned an empty or malformed response. Please retry.",
+            }
+            safe_user_message = safe_messages.get(
+                error_category,
+                "The research request could not be completed due to an unexpected processing error.",
+            )
+            logger.exception(
+                "Research chat execution failed correlation_id=%s category=%s retryable=%s",
+                correlation_id,
+                error_category,
+                retryable,
+            )
             assistant_content = "".join(assistant_parts)
             failed_metadata = {
                 "execution_id": execution_id,
                 "correlation_id": correlation_id,
+                "error_category": error_category,
+                "retryable": retryable,
                 "partial": bool(assistant_content),
             }
             if web_sources:
@@ -574,8 +636,16 @@ def stream_chat(conversation_id: str, body: ChatRequest,
             assistant = repo.save_message(conversation_id, "assistant", assistant_content,
                                           status="failed",
                                           metadata=failed_metadata)
-            repo.finish_execution(execution_id, assistant_message_id=assistant["id"], status="failed", error_code="AGENT_EXECUTION_FAILED", selected_tools=selected_tools)
-            error_payload = {"execution_id": execution_id, "code": "AGENT_EXECUTION_FAILED", "message": "The research request could not be completed.", "correlation_id": correlation_id}
+            repo.finish_execution(execution_id, assistant_message_id=assistant["id"], status="failed", error_code=error_category.upper()[:60], selected_tools=selected_tools)
+            error_payload = {
+                "execution_id": execution_id,
+                "code": error_category.upper(),
+                "error_category": error_category,
+                "message": safe_user_message,
+                "correlation_id": correlation_id,
+                "retryable": retryable,
+                "can_resume": bool(assistant_content) or retryable,
+            }
             if web_sources:
                 error_payload["sources"] = web_sources
             yield _sse("error", error_payload)

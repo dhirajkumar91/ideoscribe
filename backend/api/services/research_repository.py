@@ -1,18 +1,15 @@
 """Select the main API persistence adapter from environment configuration."""
 
-import os
-from pathlib import Path
-
-from adapters.persistence.json_file import JSONFileRepository, default_storage_directory
+from adapters.persistence.json_file import JSONFileRepository
 from adapters.persistence.postgres_research import PostgresResearchRepository
 from adapters.persistence.cached_research import build_cached_repository
+from research_core.config import PlatformSettings
 
 
 def create_research_repository():
-    backend = os.getenv("RESEARCH_REPOSITORY_BACKEND", "postgres").strip().lower()
-    if backend == "postgres":
+    storage = PlatformSettings.from_env().storage
+    if storage.repository_backend == "postgres":
         return build_cached_repository(PostgresResearchRepository())
-    if backend == "json":
-        directory = Path(os.getenv("RESEARCH_JSON_STORAGE_DIR", str(default_storage_directory()))).expanduser()
-        return build_cached_repository(JSONFileRepository(directory))
+    if storage.repository_backend == "json":
+        return build_cached_repository(JSONFileRepository(storage.json_storage_dir))
     raise ValueError("RESEARCH_REPOSITORY_BACKEND must be 'postgres' or 'json' for FastAPI")

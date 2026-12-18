@@ -1,0 +1,17 @@
+/* Shared Research Workspace surface, button, and form control tokens (defined in index.css) */
+
+export const WS_SHELL = 'research-shell ws-shell flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden'
+export const WS_HEADER = 'ws-header flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2'
+export const WS_CARD = 'ws-card p-4'
+export const WS_CARD_INSET = 'ws-card-inset p-3'
+export const WS_LABEL = 'ws-label'
+export const WS_INPUT = 'ws-input w-full'
+export const WS_SELECT = 'ws-select w-full'
+export const WS_TEXTAREA = 'ws-textarea w-full'
+export const WS_BTN_PRIMARY = 'ws-btn-primary inline-flex items-center justify-center gap-1.5 px-3.5 text-xs'
+export const WS_BTN_SECONDARY = 'ws-btn-secondary inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium'
+export const WS_BTN_GHOST = 'ws-btn-ghost inline-flex items-center justify-center gap-1.5 px-2.5 text-xs font-medium'
+export const WS_BADGE = 'ws-badge inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium'
+export const WS_ERROR_BOX = 'ws-alert-error rounded-lg px-3 py-2 text-xs'
+export const WS_WARN_BOX = 'ws-alert-warning rounded-lg px-3 py-2 text-xs'
+export const WS_SUCCESS_BOX = 'ws-alert-success rounded-lg px-3 py-2 text-xs'

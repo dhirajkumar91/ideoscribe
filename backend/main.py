@@ -16,6 +16,16 @@ from api.routes.research_gap import router as research_gap_router
 from api.routes.quick_tools import router as quick_tools_router
 from api.routes.activity import router as activity_router
 from api.routes.research_workspace import router as research_workspace_router
+from api.routes.gap_investigation import router as gap_investigation_router
+from api.routes.research_lifecycle import router as research_lifecycle_router
+from api.routes.environments import router as environments_router
+from api.routes.datasets import router as datasets_router
+from api.routes.model_workspace import router as model_workspace_router
+from api.routes.code_workspace import router as code_workspace_router
+from api.routes.execution import router as execution_router
+from api.routes.experiment_tracking import router as experiment_tracking_router
+from api.routes.evaluation import router as evaluation_router
+from api.routes.manuscript import router as manuscript_router
 from api.routes.speech import router as speech_router
 from api.routes.auth import router as auth_router
 from api.routes.users import router as users_router
@@ -220,6 +230,85 @@ app.include_router(
     research_workspace_router,
     prefix="/api/v1/research",
     tags=["Research Workspace"],
+)
+
+# Interactive research gap investigation, versioning, verification, and lifecycle handoff APIs.
+app.include_router(
+    gap_investigation_router,
+    prefix="/api/v1/research",
+    tags=["Research Gap Investigation"],
+)
+
+# Phase 1 research lifecycle APIs (gap verification, hypotheses, solution designs, methodologies).
+app.include_router(
+    research_lifecycle_router,
+    prefix="/api",
+    tags=["Research Lifecycle"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 2 research environment manager APIs.
+app.include_router(
+    environments_router,
+    prefix="/api",
+    tags=["Research Environments"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 3 dataset intelligence and management APIs.
+app.include_router(
+    datasets_router,
+    prefix="/api",
+    tags=["Datasets"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 4 custom model workspace and architecture design APIs.
+app.include_router(
+    model_workspace_router,
+    prefix="/api",
+    tags=["Model Architectures"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 5 AI code generation and editable research code workspace APIs.
+app.include_router(
+    code_workspace_router,
+    prefix="/api",
+    tags=["Code Workspace"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 6 sandboxed model execution APIs (jobs run strictly inside isolated worker containers).
+app.include_router(
+    execution_router,
+    prefix="/api",
+    tags=["Sandboxed Execution"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 7 experiment tracking, immutable configs, runs, metrics, lineage, and reproducibility APIs.
+app.include_router(
+    experiment_tracking_router,
+    prefix="/api",
+    tags=["Experiment Tracking"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 8 evaluation, statistical analysis, ablation, error analysis, robustness, and HPO APIs.
+app.include_router(
+    evaluation_router,
+    prefix="/api",
+    tags=["Evaluation & Optimization"],
+    dependencies=SIGNED_IN,
+)
+
+# Phase 9 research manuscript generation, validation, review, and export APIs.
+app.include_router(
+    manuscript_router,
+    prefix="/api",
+    tags=["Research Manuscripts"],
+    dependencies=SIGNED_IN,
 )
 
 app.include_router(
