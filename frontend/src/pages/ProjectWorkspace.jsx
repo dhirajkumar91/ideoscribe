@@ -1,18 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
-  Activity, AlertCircle, ArrowUp, BookOpen, ChevronDown,
-  FolderOpen, Globe, LoaderCircle, Menu,
-  Paperclip, Plus, Sparkles, Star,
+  Activity, AlertCircle, ArrowUp, BookOpen,
+  Check, FolderOpen, GitFork, Globe, LoaderCircle, Menu,
+  MessageSquare, Paperclip, Plus, ShieldCheck, Sparkles, Star,
 } from 'lucide-react'
 import ThemeToggle from '../components/ThemeToggle'
+import ResearchSubNav from '../components/ui/ResearchSubNav'
 import WorkspaceMessageContent from '../components/WorkspaceMessageContent'
 import WorkspaceRightPanel from '../components/WorkspaceRightPanel'
 import {
-  analyzeProjectGaps, analyzeProjectPaper, cancelResearchExecution, compareProjectPapers, deleteProjectPaper,
-  createConversation, createGeneralConversation, getMessages, getResearchCapabilities, listConversations,
-  listGeneralConversations, listProjectPapers, listProjectReports, saveResearchNote, streamResearchChat,
-  syncProject, updateConversation, uploadProjectPaper,
+  GapDecisionModal, GapEditModal, GapFinalizeModal,
+  GapSplitModal, GapVerifyModal, RelatedGapModal,
+} from '../components/GapInvestigationModals'
+import {
+  analyzeProjectGaps, analyzeProjectPaper, approveGapProposal, cancelResearchExecution, compareProjectPapers,
+  createConversation, createGeneralConversation, deferGap, deleteProjectPaper, developGapHypotheses,
+  discardGap, editGapDirectly, finalizeGap, getGapDetail, getMessages, getResearchCapabilities,
+  investigateGap, listConversations, listGeneralConversations, listProjectGaps, listProjectPapers,
+  listProjectReports, proposeGapEdit, proposeGapSplit, proposeRelatedGap, rejectGap, reopenGap,
+  restoreGap, saveResearchNote, streamResearchChat, syncProject, syncProjectGaps,
+  updateConversation, uploadProjectPaper, verifyGapInteractive,
 } from '../services/researchWorkspaceService'
 import {
   assessGapsForScope,
@@ -84,6 +92,7 @@ function mapSavedMessage(message) {
     content: message.content,
     id: message.id,
     sources: message.metadata?.sources || [],
+    metadata: message.metadata || {},
   }
 }
 
@@ -121,6 +130,12 @@ export default function ProjectWorkspace() {
   const [analyzingPaperIds, setAnalyzingPaperIds] = useState([])
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false)
+  const [persistedGaps, setPersistedGaps] = useState([])
+  const [activeGapDetail, setActiveGapDetail] = useState(null)
+  const [inspectedGapDetail, setInspectedGapDetail] = useState(null)
+  const [gapBusy, setGapBusy] = useState(false)
+  const [gapBannerNotice, setGapBannerNotice] = useState('')
+  const [gapModal, setGapModal] = useState({ type: null, gap: null })
   const chatAbort = useRef(null)
   const conversationLoad = useRef(null)
   const chatSession = useRef(null)
@@ -209,6 +224,32 @@ export default function ProjectWorkspace() {
         const savedReports = new Map(reportPage.items.map((item) => [item.result?.metadata?.analysis_id, item.result?.analysis]))
         const latestGap = gapPage.items[0]?.result
         if (latestGap) { setReport(latestGap); setReportKind('Research Gaps') }
+
+        const gapListRes = await listProjectGaps(projectId, { include_discarded: true }).catch(() => ({ items: [] }))
+        let serverGaps = gapListRes.items || []
+        if (!serverGaps.length && latestGap) {
+          const latestReportData = latestGap?.report ?? latestGap
+          const rawGaps = latestReportData?.potential_research_gaps ?? latestReportData?.research_gaps ?? []
+          if (Array.isArray(rawGaps) && rawGaps.length) {
+            const syncRes = await syncProjectGaps(projectId, rawGaps.map((g, idx) => ({
+              external_gap_key: g.gap_id || `GAP-${idx + 1}`,
+              source_gap_report_id: latestGap?.metadata?.analysis_id || latestGap?.report_id || null,
+              title: g.gap_title || g.title || `Research gap ${idx + 1}`,
+              description: g.gap_description || g.description || g.why_it_matters || '',
+              research_question: g.research_question || '',
+              primary_dimension: g.primary_dimension || 'general',
+              gap_origin: g.gap_origin || 'discovered',
+              confidence: g.confidence || 'medium',
+              why_it_matters: g.why_it_matters || '',
+              originating_papers: g.supporting_papers || [],
+              source_paper_ids: latestGap?.source_paper_ids || [],
+              evidence_summary: g.evidence || [],
+            }))).catch(() => ({ items: [] }))
+            serverGaps = syncRes.items || []
+          }
+        }
+        if (!active) return
+        setPersistedGaps(serverGaps)
         const synchronizedPapers = synchronized.map((paper) => {
           const serverPaper = serverPage.items.find((item) => item.id === paper.serverPaperId)
           return { ...paper, analysis: serverPaper?.analysis_id ? savedReports.get(serverPaper.analysis_id) || null : null, analysisId: serverPaper?.analysis_id || null, uploadedAt: serverPaper?.created_at || null }
@@ -260,6 +301,12 @@ export default function ProjectWorkspace() {
         } else {
           setWebSearch(restoreConversationWebSearch(activeProjectConversation))
           setConversationConfigWarning(config.missingSelectedPaperIds.length ? 'Some papers saved to this conversation are no longer available in this project.' : '')
+          if (activeProjectConversation.research_gap_id) {
+            const detail = await getGapDetail(activeProjectConversation.research_gap_id).catch(() => null)
+            if (active && detail) setActiveGapDetail(detail)
+          } else {
+            setActiveGapDetail(null)
+          }
           const messagePage = await getMessages(activeProjectConversation.id)
           if (active) setChatMessages(messagePage.items.map(mapSavedMessage))
         }
@@ -324,18 +371,46 @@ export default function ProjectWorkspace() {
     () => assessGapsForScope(allGaps, scope, visiblePapers, report),
     [allGaps, scope, visiblePapers, report],
   )
-  const visibleGaps = gapAssessment.gaps
-  const gapAttributionMissing = gapAssessment.attributionMissing
+  const { visibleGaps, archivedGaps } = useMemo(() => {
+    if (isGeneralScope) return { visibleGaps: [], archivedGaps: [] }
+    if (!persistedGaps.length) {
+      return { visibleGaps: gapAssessment.gaps, archivedGaps: [] }
+    }
+    const allowedServerIds = new Set(visiblePapers.map((p) => p.serverPaperId).filter(Boolean))
+    const allowedNames = new Set(visiblePapers.map((p) => String(p.file?.name || '').toLowerCase()).filter(Boolean))
+    const matchesScope = (gap) => {
+      if (scope !== 'selected') return true
+      const gapPaperIds = Array.isArray(gap.source_paper_ids) ? gap.source_paper_ids : []
+      if (gapPaperIds.length > 0) return gapPaperIds.some((id) => allowedServerIds.has(id))
+      const names = (gap.originating_papers || []).map((n) => String(n).toLowerCase())
+      return names.some((n) => allowedNames.has(n))
+    }
+    const scoped = persistedGaps.filter(matchesScope)
+    return {
+      visibleGaps: scoped.filter((g) => !g.is_discarded && !['deferred', 'rejected', 'discarded'].includes(g.status)),
+      archivedGaps: scoped.filter((g) => g.is_discarded || ['deferred', 'rejected', 'discarded'].includes(g.status)),
+    }
+  }, [isGeneralScope, persistedGaps, gapAssessment.gaps, visiblePapers, scope])
+
+  const gapAttributionMissing = !persistedGaps.length && gapAssessment.attributionMissing
   const selectedPaper = visiblePapers.find((paper) => paper.id === selectedPaperId) || visiblePapers[0] || null
+  const activeGap = useMemo(() => {
+    if (isGeneralScope) return null
+    if (activeGapDetail && activeConversation?.research_gap_id === activeGapDetail.id) return activeGapDetail
+    if (activeConversation?.research_gap_id) {
+      return persistedGaps.find((g) => g.id === activeConversation.research_gap_id) || activeGapDetail
+    }
+    return null
+  }, [isGeneralScope, activeGapDetail, activeConversation, persistedGaps])
 
   if (!isGeneralRoute && !project) {
     return (
-      <div className="flex min-h-[70vh] items-center justify-center bg-slate-950 p-8 text-center text-white">
+      <div className="research-shell ws-shell flex min-h-[70vh] items-center justify-center p-8 text-center">
         <div>
-          <FolderOpen size={34} className="mx-auto text-slate-500" />
-          <h1 className="mt-4 text-xl font-semibold">Project not found</h1>
-          <p className="mt-2 text-sm text-slate-400">This project may have been removed from this browser.</p>
-          <Link to="/" className="mt-5 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold">
+          <FolderOpen size={34} className="mx-auto ws-subtle-text" />
+          <h1 className="mt-4 text-xl font-semibold ws-title">Project not found</h1>
+          <p className="mt-2 text-sm ws-muted">This project may have been removed from this browser.</p>
+          <Link to="/" className="ws-btn-primary mt-5 inline-flex px-4 py-2 text-sm">
             Back to Knowledge Base Search
           </Link>
         </div>
@@ -544,6 +619,11 @@ export default function ProjectWorkspace() {
         } else {
           resultData = response.gap_analysis || { report_id: response.gap_report_id, report: response.gap_analysis?.report }
           kind = 'Research Gaps'
+          if (Array.isArray(response.persisted_gaps) && response.persisted_gaps.length) {
+            setPersistedGaps(response.persisted_gaps)
+          } else {
+            listProjectGaps(projectId, { include_discarded: true }).then((r) => setPersistedGaps(r.items || [])).catch(() => {})
+          }
         }
       } else {
         if (targetPapers.some((paper) => !paper.serverPaperId)) throw new Error('Wait for selected PDFs to finish uploading before comparing them.')
@@ -559,9 +639,119 @@ export default function ProjectWorkspace() {
     } finally { setLoading(false) }
   }
 
-  async function sendQuestion(event) {
+  async function refreshProjectGapsAndDetail(targetGapId = null) {
+    if (!projectId) return
+    const listRes = await listProjectGaps(projectId, { include_discarded: true }).catch(() => ({ items: [] }))
+    if (Array.isArray(listRes.items)) setPersistedGaps(listRes.items)
+    if (targetGapId) {
+      const detail = await getGapDetail(targetGapId).catch(() => null)
+      if (detail) {
+        if (activeGapDetail?.id === detail.id) setActiveGapDetail(detail)
+        setInspectedGapDetail(detail)
+      }
+    }
+  }
+
+  async function handleInvestigateGap(gap) {
+    if (!gap?.id || gapBusy) return
+    stopChatForNavigation()
+    setGapBusy(true)
+    setError('')
+    setGapBannerNotice('')
+    try {
+      const res = await investigateGap(gap.id, { web_search_enabled: webSearch })
+      const conv = res.conversation
+      const gapDetail = res.gap
+      setScope('project')
+      setActiveGapDetail(gapDetail)
+      setInspectedGapDetail(gapDetail)
+      setProjectConversations((items) => [conv, ...items.filter((item) => item.id !== conv.id)])
+      setProjectConversationId(conv.id)
+      setWebSearch(restoreConversationWebSearch(conv))
+      setConversationConfigWarning('')
+      await loadConversationMessages(conv.id, restoreConversationWebSearch(conv))
+      await refreshProjectGapsAndDetail(gap.id)
+      setGapBannerNotice(`Investigating: ${gapDetail.title} (v${gapDetail.current_version_number || 1})`)
+    } catch (err) {
+      setError(err.message || 'Could not start gap investigation.')
+    } finally {
+      setGapBusy(false)
+    }
+  }
+
+  async function returnToProjectChat() {
+    stopChatForNavigation()
+    setActiveGapDetail(null)
+    setGapBannerNotice('')
+    const nonGapConv = projectConversations.find((c) => !c.research_gap_id)
+    if (nonGapConv) {
+      await switchConversation(nonGapConv.id)
+      return
+    }
+    try {
+      const created = await createProjectConversationOrThrow(createConversation, projectId, {
+        title: `${project.name} research`,
+        scope: 'project',
+        selectedPaperIds: [],
+        papers,
+        webSearchEnabled: webSearch,
+      })
+      const page = await listConversations(projectId)
+      setProjectConversations(page.items)
+      setProjectConversationId(created.id)
+      setChatMessages([])
+    } catch (err) {
+      setError(err.message || 'Could not return to project chat.')
+    }
+  }
+
+  async function handleGapAction(action, gap) {
+    if (action === 'create_related') {
+      setGapModal({ type: 'related', gap: gap || activeGap || null })
+      return
+    }
+    if (!gap?.id) return
+    if (['verify', 'edit', 'split', 'defer', 'reject', 'discard', 'finalize'].includes(action)) {
+      if (action === 'finalize') {
+        const detail = await getGapDetail(gap.id).catch(() => gap)
+        setInspectedGapDetail(detail)
+      }
+      setGapModal({ type: action, gap })
+      return
+    }
+    setGapBusy(true)
+    setError('')
+    try {
+      if (action === 'reopen') {
+        await reopenGap(gap.id, { reason: 'Reopened from Gap Dashboard' })
+        setGapBannerNotice('Gap reopened for active investigation.')
+      } else if (action === 'restore') {
+        await restoreGap(gap.id, { reason: 'Restored from soft-deleted archive' })
+        setGapBannerNotice('Discarded gap restored to active workspace.')
+      } else if (action === 'develop') {
+        const res = await developGapHypotheses(gap.id, { count: 2, use_llm: true })
+        setGapBannerNotice(
+          `Development initialized from finalized snapshot ${res.finalized_snapshot_id?.slice(0, 8)}: ${res.hypotheses?.length || 0} hypothesis candidate(s) created.`
+        )
+        if (conversationId) await loadConversationMessages(conversationId, webSearch)
+      }
+      await refreshProjectGapsAndDetail(gap.id)
+    } catch (err) {
+      setError(err.message || `Could not perform '${action}' on gap.`)
+    } finally {
+      setGapBusy(false)
+    }
+  }
+
+  async function sendDirectPrompt(promptText) {
+    if (!promptText || loading) return
+    setChatInput(promptText)
+    await sendQuestion({ preventDefault: () => {} }, promptText)
+  }
+
+  async function sendQuestion(event, overrideText = null) {
     event.preventDefault()
-    const question = chatInput.trim()
+    const question = (overrideText ?? chatInput).trim()
     if (!question || loading) return
     let conversation = conversations.find((item) => item.id === conversationId)
     let chatConversationId = conversationId
@@ -654,11 +844,17 @@ export default function ProjectWorkspace() {
           }).catch(() => {})
         }
         if (event === 'error') {
-          setError(data.message || 'The research request could not be completed.')
-          setStreamingStatus('Request failed')
-          if (Array.isArray(data.sources) && data.sources.length) {
-            setChatMessages((items) => items.map((item, index) => index === items.length - 1 ? { ...item, sources: data.sources } : item))
-          }
+          chatSession.current.failed = true
+          const detail = data.correlation_id ? ` (ref: ${data.correlation_id.slice(0, 8)})` : ''
+          setError(`${data.message || 'The research request could not be completed.'}${detail}`)
+          setStreamingStatus(data.retryable ? 'Failed · retryable' : 'Failed')
+          setChatMessages((items) => items.map((item, index) => index === items.length - 1
+            ? {
+              ...item,
+              status: data.retryable ? `Failed (${data.error_category || 'retryable'})` : `Failed (${data.error_category || 'error'})`,
+              sources: Array.isArray(data.sources) && data.sources.length ? data.sources : item.sources,
+            }
+            : item))
         }
       }, controller.signal)
     } catch (requestError) {
@@ -666,7 +862,7 @@ export default function ProjectWorkspace() {
       if (session?.token !== sessionToken) return
       const wasCancelled = requestError.name === 'AbortError' || session.cancelledByUser
       if (!wasCancelled) setError(requestError.message || 'The research request could not be completed.')
-      if (!session.completed) {
+      if (!session.completed && !session.failed) {
         setChatMessages((items) => items.map((item, index) => index === items.length - 1
           ? { ...item, status: wasCancelled ? 'Cancelled' : 'Request failed' }
           : item))
@@ -720,6 +916,11 @@ export default function ProjectWorkspace() {
       setSelectedPaperIds(config.selectedPaperIds)
       setWebSearch(restoreConversationWebSearch(conversation))
       setConversationConfigWarning(config.missingSelectedPaperIds.length ? 'Some papers saved to this conversation are no longer available in this project.' : '')
+      if (conversation.research_gap_id) {
+        getGapDetail(conversation.research_gap_id).then((d) => setActiveGapDetail(d)).catch(() => {})
+      } else {
+        setActiveGapDetail(null)
+      }
     }
     await loadConversationMessages(nextId, restoreConversationWebSearch(conversation))
   }
@@ -772,38 +973,39 @@ export default function ProjectWorkspace() {
       ? `Ask about ${scope === 'selected' ? 'selected papers' : project.name}… (e.g., Which gap should I prioritize?)`
       : (scope === 'selected' ? 'Select papers in Project scope to ask about them…' : 'Add project papers to ask your research assistant…')
 
-  return <div className="project-workspace flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden bg-[#0b1020] text-slate-200">
-    <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#101629] px-4 py-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-3">
+  return <div className="project-workspace research-shell ws-shell flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden">
+    <header className="ws-header flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
         {openMobileMenu && (
           <button
             type="button"
             onClick={openMobileMenu}
             aria-label="Open navigation menu"
-            className="rounded-lg p-1.5 text-slate-300 transition hover:bg-white/10 md:hidden"
+            className="ws-btn-ghost p-1.5 md:hidden"
           >
-            <Menu size={20} />
+            <Menu size={18} />
           </button>
         )}
-        <h1 className="truncate text-lg font-semibold tracking-tight text-white sm:text-xl">
+        <h1 className="truncate text-base font-semibold tracking-tight ws-title sm:text-lg">
           {isGeneralScope ? 'General Workspace' : (project?.name || 'Research Workspace')}
         </h1>
         {!isGeneralScope && project && (
-          <span className="hidden items-center gap-2 rounded-full border border-slate-700 bg-slate-800/70 px-3 py-1 text-[11px] text-slate-300 sm:inline-flex">
-            <span className="h-2 w-2 rounded-full bg-cyan-400" />
-            Active Project <span className="text-slate-500">·</span> {visiblePapers.length} {scope === 'selected' ? 'Selected' : 'Papers'} <span className="text-slate-500">·</span> {visibleGaps.length} Gaps
+          <span className="ws-badge hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium sm:inline-flex">
+            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--ws-success)' }} />
+            Active <span className="ws-subtle-text">·</span> {visiblePapers.length} {scope === 'selected' ? 'Selected' : 'Papers'} <span className="ws-subtle-text">·</span> {visibleGaps.length} Gaps
           </span>
         )}
         {webSearch && (
-          <span className="hidden items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-medium text-violet-300 sm:inline-flex">
-            <Globe size={11} /> Web Search On
+          <span className="ws-badge-accent hidden items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex">
+            <Globe size={11} /> Web Search
           </span>
         )}
+        <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
         <select
           aria-label="Research conversation"
           value={conversationId || ''}
           onChange={(event) => switchConversation(event.target.value)}
-          className="max-w-40 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-200"
+          className="ws-select !min-h-8 max-w-44 !py-1 text-xs"
         >
           <option value="" disabled>Conversation</option>
           {conversations.map((conversation) => (
@@ -813,18 +1015,77 @@ export default function ProjectWorkspace() {
         <button
           type="button"
           onClick={startNewConversation}
-          className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:border-cyan-300/40"
+          className="ws-btn-secondary inline-flex !min-h-8 items-center gap-1 px-2.5 text-xs font-medium"
         >
-          <Plus size={14} className="inline" /> New
+          <Plus size={13} /> New
         </button>
+        {!isGeneralScope && projectId && (
+          <>
+            <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
+            <ResearchSubNav projectId={projectId} activeKey="workspace" />
+          </>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <ThemeToggle />
       </div>
     </header>
 
-    <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px]">
-      <section className="flex min-h-0 min-w-0 flex-col border-b border-white/10 lg:border-b-0 lg:border-r lg:border-white/10">
+    <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
+      <section className="flex min-h-0 min-w-0 flex-col border-b ws-border-subtle lg:border-b-0 lg:border-r">
+        {!isGeneralScope && activeGap && (
+          <div
+            data-testid="active-gap-banner"
+            className="ws-panel flex shrink-0 flex-wrap items-center justify-between gap-2 border-b ws-border-subtle px-4 py-2 text-xs"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="ws-badge-accent shrink-0 px-2 py-0.5 text-[10px] font-semibold">
+                <MessageSquare size={10} className="mr-1 inline" />
+                Investigating
+              </span>
+              <span className="truncate font-semibold ws-title" title={activeGap.title}>
+                {activeGap.title}
+              </span>
+              <span className="ws-badge shrink-0 px-1.5 py-0.5 text-[10px]">
+                v{activeGap.current_version_number || 1} · {String(activeGap.status || '').replaceAll('_', ' ')}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('verify', activeGap)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[11px]">
+                <ShieldCheck size={11} /> Verify
+              </button>
+              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('edit', activeGap)} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
+                Edit
+              </button>
+              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('split', activeGap)} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
+                <GitFork size={11} /> Split
+              </button>
+              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('create_related', activeGap)} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
+                <Plus size={11} /> Related Gap
+              </button>
+              {activeGap.status !== 'finalized' ? (
+                <button type="button" disabled={gapBusy} onClick={() => handleGapAction('finalize', activeGap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[11px]">
+                  <Check size={11} /> Finalize
+                </button>
+              ) : (
+                <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[11px]">
+                  Proceed to Development
+                </button>
+              )}
+              <button type="button" onClick={returnToProjectChat} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
+                Project Chat
+              </button>
+            </div>
+          </div>
+        )}
+        {gapBannerNotice && (
+          <div className="ws-alert-success mx-4 mt-2 flex shrink-0 items-center justify-between gap-2 text-xs">
+            <span>{gapBannerNotice}</span>
+            <button type="button" onClick={() => setGapBannerNotice('')} className="ws-btn-ghost !min-h-5 px-1.5 text-[10px]">
+              Dismiss
+            </button>
+          </div>
+        )}
         <div
           ref={chatHistoryRef}
           onScroll={(event) => {
@@ -832,53 +1093,108 @@ export default function ProjectWorkspace() {
             chatNearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100
             if (chatNearBottom.current) setShowJumpToLatest(false)
           }}
-          className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5"
+          className="ws-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5"
         >
           <div className={`mx-auto flex w-full max-w-3xl flex-1 flex-col ${chatMessages.length === 0 && (isGeneralScope || !report) ? 'justify-center py-8' : 'justify-end py-6'}`}>
             {chatMessages.length === 0 && (isGeneralScope || !report) ? (
               <div className="mx-auto max-w-xl text-center">
-                <div className="relative mx-auto flex h-20 w-20 items-center justify-center rounded-[26px] border border-cyan-300/20 bg-cyan-400/[0.07] text-cyan-300 shadow-[0_0_60px_rgba(34,211,238,0.09)]">
-                  <Sparkles size={34} />
-                  <span className="absolute -right-1 -top-1 rounded-full bg-cyan-300 p-1 text-slate-950"><Plus size={12} /></span>
+                <div className="ws-badge-accent relative mx-auto flex h-16 w-16 items-center justify-center rounded-2xl">
+                  <Sparkles size={28} />
+                  <span
+                    className="absolute -right-1 -top-1 rounded-full p-1 text-white"
+                    style={{ backgroundColor: 'var(--ws-accent)' }}
+                  >
+                    <Plus size={11} />
+                  </span>
                 </div>
-                <h2 className="mt-5 text-3xl font-semibold tracking-tight text-slate-200">
-                  {isGeneralScope ? 'General Workspace' : 'Research Helper'}
+                <h2 className="mt-5 text-2xl font-semibold tracking-tight ws-title">
+                  {isGeneralScope ? 'General Workspace' : 'Research Assistant'}
                 </h2>
-                <p className="mt-3 text-sm leading-6 text-slate-500">
+                <p className="mt-2.5 text-sm leading-6 ws-muted">
                   {isGeneralScope
                     ? 'Ask a question, explore an idea, or search external web sources. No project or documents are required.'
                     : scope === 'selected'
                       ? 'Ask about your selected papers, compare findings, or search external research.'
                       : 'Ask about your project papers, compare findings, or identify research gaps.'}
                 </p>
-                <p className="mt-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-                  <Activity size={14} className="text-cyan-400" />
+                <p className="mt-8 flex items-center justify-center gap-2 text-xs ws-subtle-text">
+                  <Activity size={14} style={{ color: 'var(--ws-accent)' }} />
                   {isGeneralScope
                     ? `Ready for a general conversation${webSearch ? ' · Web Search enabled' : ''}`
                     : `Workspace ready${visiblePapers.length ? ` · ${visiblePapers.length} ${scope === 'selected' ? 'selected ' : 'project '}paper${visiblePapers.length === 1 ? '' : 's'} loaded` : ' · Add papers to get started'}`}
                 </p>
               </div>
             ) : (
-              <div className="w-full space-y-7">
+              <div className="w-full space-y-6">
                 {chatMessages.map((message, index) => (
                   <article
                     key={message.id || index}
-                    className={`max-w-[90%] text-sm leading-7 ${message.role === 'user' ? 'ml-auto rounded-2xl rounded-br-sm bg-violet-500/15 px-4 py-3 text-slate-100' : 'text-slate-300'}`}
+                    className={`max-w-[90%] text-sm leading-7 ${
+                      message.role === 'user'
+                        ? 'ws-card ml-auto rounded-2xl rounded-br-sm px-4 py-3 ws-title'
+                        : 'ws-title'
+                    }`}
                   >
-                    {message.role === 'assistant' && <Sparkles size={15} className="mb-2 text-violet-300" />}
+                    {message.role === 'assistant' && <Sparkles size={15} className="mb-2" style={{ color: 'var(--ws-accent)' }} />}
                     <WorkspaceMessageContent content={message.content} sources={message.sources} />
-                    {message.status && <p className="mt-2 text-xs text-violet-300">{message.status}</p>}
+                    {message.metadata?.kind === 'gap_investigation_intro' && activeGap && (
+                      <div className="ws-card-inset mt-3 space-y-2 p-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide ws-subtle-text">
+                          Interactive Investigation Controls
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button type="button" onClick={() => sendDirectPrompt('Explain this research gap in detail with technical challenges.')} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
+                            Explain gap & challenges
+                          </button>
+                          <button type="button" onClick={() => sendDirectPrompt('Identify alternative explanations or confounding factors for this gap.')} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
+                            Alternative explanations
+                          </button>
+                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('verify', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
+                            <ShieldCheck size={11} /> Verify (LLM / Web / Both)
+                          </button>
+                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('edit', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
+                            Edit scope
+                          </button>
+                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('split', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
+                            Split gap
+                          </button>
+                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('create_related', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
+                            New related gap
+                          </button>
+                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('defer', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
+                            Defer
+                          </button>
+                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('reject', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
+                            Reject
+                          </button>
+                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('discard', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
+                            Discard
+                          </button>
+                          {activeGap.status !== 'finalized' ? (
+                            <button type="button" disabled={gapBusy} onClick={() => handleGapAction('finalize', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
+                              <Check size={11} /> Finalize Gap
+                            </button>
+                          ) : (
+                            <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
+                              Proceed to Development
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {message.status && <p className="mt-2 text-xs" style={{ color: 'var(--ws-accent)' }}>{message.status}</p>}
                   </article>
                 ))}
-                {streamingStatus && loading && <p className="text-xs text-violet-300">{streamingStatus}</p>}
+                {streamingStatus && loading && <p className="text-xs" style={{ color: 'var(--ws-accent)' }}>{streamingStatus}</p>}
                 <div id="research-chat-end" />
                 {!isGeneralScope && report && (
-                  <div className="border-t border-white/10 py-4">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-violet-300">Latest report · {reportKind}</p>
+                  <div className="border-t ws-border-subtle py-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--ws-accent)' }}>Latest report · {reportKind}</p>
                     <button
                       type="button"
                       onClick={() => setActiveTab(reportKind.includes('Gaps') ? 'gaps' : 'analysis')}
-                      className="mt-2 inline-flex items-center gap-2 text-sm font-medium text-violet-300 hover:text-violet-200"
+                      className="mt-2 inline-flex items-center gap-2 text-sm font-medium hover:underline"
+                      style={{ color: 'var(--ws-accent)' }}
                     >
                       Open report <ArrowUp className="rotate-45" size={15} />
                     </button>
@@ -894,15 +1210,15 @@ export default function ProjectWorkspace() {
                 chatNearBottom.current = true
                 document.getElementById('research-chat-end')?.scrollIntoView({ behavior: 'smooth', block: 'end' })
               }}
-              className="sticky bottom-3 left-1/2 z-10 mx-auto rounded-full border border-white/10 bg-slate-800 px-3 py-2 text-xs text-white shadow-lg"
+              className="ws-btn-secondary sticky bottom-3 left-1/2 z-10 mx-auto rounded-full px-3 py-1.5 text-xs shadow-lg"
             >
               Jump to latest ↓
             </button>
           )}
         </div>
 
-        <div className="border-t border-cyan-400/30 bg-[#101629] p-2 sm:px-3 sm:pb-3">
-          <form onSubmit={sendQuestion} className="mx-auto max-w-4xl rounded-xl border border-white/10 bg-[#111a2b] p-2">
+        <div className="ws-panel border-t ws-border-subtle px-3 py-2.5 sm:px-4">
+          <form onSubmit={sendQuestion} className="ws-card mx-auto max-w-4xl p-2.5">
             <textarea
               value={chatInput}
               onChange={(event) => setChatInput(event.target.value)}
@@ -914,39 +1230,38 @@ export default function ProjectWorkspace() {
               }}
               rows={2}
               placeholder={composerPlaceholder}
-              className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-500"
+              className="w-full resize-none bg-transparent px-2 py-1 text-sm ws-title outline-none placeholder:text-[var(--ws-text-muted)]"
             />
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-700/70 pt-2">
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t ws-border-subtle pt-2">
               {!isGeneralScope && project && (
                 <>
-                  <button type="button" onClick={() => runAction('cross')} disabled={visiblePapers.length < 2 || loading} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-2 text-xs text-slate-300 hover:border-cyan-300/40 hover:bg-white/5 disabled:opacity-40">
-                    <ArrowUp className="rotate-45 text-cyan-300" size={14} />Compare Papers
+                  <button type="button" onClick={() => runAction('cross')} disabled={visiblePapers.length < 2 || loading} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs disabled:opacity-40">
+                    <ArrowUp className="rotate-45" size={13} style={{ color: 'var(--ws-accent)' }} />Compare Papers
                   </button>
-                  <button type="button" onClick={() => fileInput.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-2 text-xs text-slate-300 hover:border-cyan-300/40 hover:bg-white/5">
-                    <Paperclip size={14} />Upload Paper
+                  <button type="button" onClick={() => fileInput.current?.click()} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs">
+                    <Paperclip size={13} />Upload Paper
                   </button>
-                  <button type="button" onClick={saveNote} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-2 text-xs text-slate-300 hover:border-amber-300/40 hover:bg-white/5">
-                    <Star size={14} className="text-amber-300" />{savedNote ? 'Note Saved' : 'Save Note'}
+                  <button type="button" onClick={saveNote} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs">
+                    <Star size={13} style={{ color: 'var(--ws-warning)' }} />{savedNote ? 'Note Saved' : 'Save Note'}
                   </button>
                 </>
               )}
-              <button type="button" onClick={() => setMobilePanelOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-2 text-xs text-slate-300 lg:hidden">
-                <BookOpen size={14} />Research panel
+              <button type="button" onClick={() => setMobilePanelOpen(true)} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs lg:hidden">
+                <BookOpen size={13} />Research panel
               </button>
-              <span className="hidden h-6 w-px bg-slate-700 sm:block" />
-              <label className="flex items-center gap-1.5 px-1 text-xs text-slate-400">
-                Scope:
+              <span className="hidden h-5 w-px ws-divider sm:block" />
+              <label className="flex items-center gap-1.5 px-1 text-xs ws-muted">
+                <span>Scope</span>
                 <select
                   aria-label="Workspace scope"
                   value={scope}
                   onChange={(event) => changeScope(event.target.value)}
-                  className="bg-transparent font-medium text-slate-200 outline-none"
+                  className="ws-select !min-h-7 !px-2 !py-0.5 text-xs"
                 >
-                  <option value="general" className="bg-slate-900">General</option>
-                  <option value="project" className="bg-slate-900">Project</option>
-                  <option value="selected" className="bg-slate-900">Selected papers</option>
+                  <option value="general">General</option>
+                  <option value="project">Project</option>
+                  <option value="selected">Selected papers</option>
                 </select>
-                <ChevronDown size={12} />
               </label>
               <button
                 type="button"
@@ -956,41 +1271,41 @@ export default function ProjectWorkspace() {
                 disabled={!webSearchAvailable || loading}
                 onClick={toggleWebSearch}
                 title={webSearchAvailable ? (webSearch ? 'Web Search enabled for this conversation' : 'Enable external Web Search') : 'Web search is not configured on this server'}
-                className={`ml-auto inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs transition ${
-                  !webSearchAvailable
-                    ? 'cursor-not-allowed text-slate-500'
-                    : webSearch
-                      ? 'text-violet-300 hover:bg-violet-500/10'
-                      : 'text-slate-300 hover:bg-white/5'
+                className={`ws-btn-ghost ml-auto inline-flex items-center gap-2 px-2.5 text-xs ${
+                  !webSearchAvailable ? 'cursor-not-allowed opacity-50' : ''
                 }`}
+                style={webSearch ? { color: 'var(--ws-accent)', borderColor: 'var(--ws-accent-border)' } : undefined}
               >
-                <Globe size={13} className={webSearch ? 'text-violet-300' : 'text-slate-400'} />
+                <Globe size={13} style={{ color: webSearch ? 'var(--ws-accent)' : 'var(--ws-text-secondary)' }} />
                 <span>{webSearch ? 'Web Search On' : 'Web Search'}</span>
-                <span className={`relative h-5 w-9 rounded-full transition-colors ${webSearch ? 'bg-violet-600' : 'bg-slate-600'}`}>
-                  <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${webSearch ? 'left-4' : 'left-0.5'}`} />
+                <span
+                  className="relative h-4 w-8 rounded-full transition-colors"
+                  style={{ backgroundColor: webSearch ? 'var(--ws-accent)' : 'var(--ws-border)' }}
+                >
+                  <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-transform ${webSearch ? 'left-4' : 'left-0.5'}`} />
                 </span>
               </button>
               {loading && (
-                <button type="button" onClick={cancelChat} className="rounded-lg border border-rose-400/30 px-2.5 py-2 text-xs text-rose-300">
+                <button type="button" onClick={cancelChat} className="ws-alert-error rounded-lg px-2.5 py-1.5 text-xs font-medium">
                   Cancel
                 </button>
               )}
               <button
                 type="submit"
                 disabled={!chatInput.trim() || loading}
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 text-sm font-semibold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
+                className="ws-btn-primary inline-flex !min-h-9 items-center justify-center gap-1.5 px-4 text-xs"
               >
-                {loading ? <LoaderCircle size={17} className="animate-spin" /> : <><Sparkles size={15} />Send</>}
+                {loading ? <LoaderCircle size={15} className="animate-spin" /> : <><Sparkles size={14} />Send</>}
               </button>
             </div>
           </form>
           {(conversationConfigWarning || hasConversationDraftChanges) && (
-            <p role="status" className="mt-2 px-2 text-xs text-amber-300">
+            <p role="status" className="ws-alert-warning mt-2 px-2.5 py-1.5 rounded-lg text-xs">
               {conversationConfigWarning || 'This scope and paper selection will be saved in a new conversation when you send a message. The current conversation is preserved.'}
             </p>
           )}
           <input ref={fileInput} type="file" accept="application/pdf,.pdf" multiple className="hidden" onChange={(event) => { addPapers(event.target.files); event.target.value = '' }} />
-          {error && <p role="alert" className="mt-2 flex items-center gap-2 px-2 text-xs text-rose-300"><AlertCircle size={14} />{error}</p>}
+          {error && <p role="alert" className="ws-alert-error mt-2 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"><AlertCircle size={14} />{error}</p>}
         </div>
       </section>
 
@@ -1012,15 +1327,181 @@ export default function ProjectWorkspace() {
         removePaper={removePaper}
         onAddPapersClick={() => fileInput.current?.click()}
         gaps={visibleGaps}
+        archivedGaps={archivedGaps}
+        activeGapId={activeGap?.id || null}
+        gapDetail={inspectedGapDetail || activeGapDetail}
+        gapBusy={gapBusy}
         gapAttributionMissing={gapAttributionMissing}
         selectedGapIndex={selectedGapIndex}
-        setSelectedGapIndex={setSelectedGapIndex}
+        setSelectedGapIndex={(idx) => {
+          setSelectedGapIndex(idx)
+          const pool = [...visibleGaps, ...archivedGaps]
+          const chosen = pool[idx]
+          if (chosen?.id) {
+            getGapDetail(chosen.id).then((d) => setInspectedGapDetail(d)).catch(() => {})
+          }
+        }}
         report={isGeneralScope ? null : report}
         reportKind={isGeneralScope ? '' : reportKind}
         loading={loading}
         runAction={runAction}
         onSwitchToProjectScope={() => changeScope('project')}
+        onInvestigateGap={handleInvestigateGap}
+        onGapAction={handleGapAction}
       />
     </div>
+
+    {gapModal.type === 'verify' && (
+      <GapVerifyModal
+        gap={gapModal.gap}
+        busy={gapBusy}
+        onClose={() => setGapModal({ type: null, gap: null })}
+        onRun={async (payload) => {
+          setGapBusy(true); setError('')
+          try {
+            const res = await verifyGapInteractive(gapModal.gap.id, { ...payload, conversation_id: conversationId })
+            setGapBannerNotice(`Verification (${payload.mode}) finished: ${res.verification_report?.verification_status || 'complete'}.`)
+            await refreshProjectGapsAndDetail(gapModal.gap.id)
+            if (conversationId) await loadConversationMessages(conversationId, webSearch)
+            setGapModal({ type: null, gap: null })
+          } catch (err) {
+            setError(err.message || 'Verification failed.')
+          } finally { setGapBusy(false) }
+        }}
+      />
+    )}
+
+    {gapModal.type === 'edit' && (
+      <GapEditModal
+        gap={gapModal.gap}
+        busy={gapBusy}
+        onClose={() => setGapModal({ type: null, gap: null })}
+        onProposeLLM={async ({ instruction, rationale }) => {
+          setGapBusy(true); setError('')
+          try {
+            return await proposeGapEdit(gapModal.gap.id, { use_llm: true, instruction, rationale, conversation_id: conversationId })
+          } catch (err) {
+            setError(err.message || 'Could not draft LLM edit proposal.')
+            return null
+          } finally { setGapBusy(false) }
+        }}
+        onConfirmEdit={async (payload) => {
+          setGapBusy(true); setError('')
+          try {
+            if (payload.proposal_id) {
+              await editGapDirectly(gapModal.gap.id, {
+                title: payload.title,
+                description: payload.description,
+                research_question: payload.research_question,
+                primary_dimension: payload.primary_dimension,
+                change_reason: payload.change_reason,
+              })
+            } else {
+              await editGapDirectly(gapModal.gap.id, payload)
+            }
+            setGapBannerNotice('Saved new gap version while preserving prior versions.')
+            await refreshProjectGapsAndDetail(gapModal.gap.id)
+            setGapModal({ type: null, gap: null })
+          } catch (err) {
+            setError(err.message || 'Could not save gap edit.')
+          } finally { setGapBusy(false) }
+        }}
+      />
+    )}
+
+    {gapModal.type === 'split' && (
+      <GapSplitModal
+        gap={gapModal.gap}
+        busy={gapBusy}
+        onClose={() => setGapModal({ type: null, gap: null })}
+        onProposeSplit={async (payload) => {
+          setGapBusy(true); setError('')
+          try {
+            return await proposeGapSplit(gapModal.gap.id, { ...payload, conversation_id: conversationId })
+          } catch (err) {
+            setError(err.message || 'Could not draft split proposal.')
+            return null
+          } finally { setGapBusy(false) }
+        }}
+        onApproveSplit={async ({ proposal_id, children, rationale }) => {
+          setGapBusy(true); setError('')
+          try {
+            let pid = proposal_id
+            if (!pid) {
+              const prop = await proposeGapSplit(gapModal.gap.id, { children, rationale, use_llm: false, conversation_id: conversationId })
+              pid = prop.id
+            }
+            await approveGapProposal(pid)
+            setGapBannerNotice(`Split gap into ${children.length} linked child gaps.`)
+            await refreshProjectGapsAndDetail(gapModal.gap.id)
+            setGapModal({ type: null, gap: null })
+          } catch (err) {
+            setError(err.message || 'Could not split gap.')
+          } finally { setGapBusy(false) }
+        }}
+      />
+    )}
+
+    {gapModal.type === 'related' && (
+      <RelatedGapModal
+        gap={gapModal.gap}
+        busy={gapBusy}
+        onClose={() => setGapModal({ type: null, gap: null })}
+        onCreateRelated={async (payload) => {
+          setGapBusy(true); setError('')
+          try {
+            const prop = await proposeRelatedGap(projectId, gapModal.gap?.id || null, { ...payload, use_llm: false, conversation_id: conversationId })
+            await approveGapProposal(prop.id)
+            setGapBannerNotice(`Added new related gap "${payload.title}" to Gap Dashboard.`)
+            await refreshProjectGapsAndDetail(gapModal.gap?.id || null)
+            setGapModal({ type: null, gap: null })
+          } catch (err) {
+            setError(err.message || 'Could not create related gap.')
+          } finally { setGapBusy(false) }
+        }}
+      />
+    )}
+
+    {['defer', 'reject', 'discard'].includes(gapModal.type) && (
+      <GapDecisionModal
+        mode={gapModal.type}
+        gap={gapModal.gap}
+        busy={gapBusy}
+        onClose={() => setGapModal({ type: null, gap: null })}
+        onConfirm={async (payload) => {
+          setGapBusy(true); setError('')
+          try {
+            if (gapModal.type === 'defer') await deferGap(gapModal.gap.id, payload)
+            else if (gapModal.type === 'reject') await rejectGap(gapModal.gap.id, payload)
+            else if (gapModal.type === 'discard') await discardGap(gapModal.gap.id, payload)
+            setGapBannerNotice(`Gap marked as ${gapModal.type}.`)
+            await refreshProjectGapsAndDetail(gapModal.gap.id)
+            setGapModal({ type: null, gap: null })
+          } catch (err) {
+            setError(err.message || `Could not ${gapModal.type} gap.`)
+          } finally { setGapBusy(false) }
+        }}
+      />
+    )}
+
+    {gapModal.type === 'finalize' && (
+      <GapFinalizeModal
+        gap={gapModal.gap}
+        detail={inspectedGapDetail || activeGapDetail}
+        busy={gapBusy}
+        onClose={() => setGapModal({ type: null, gap: null })}
+        onFinalize={async (payload) => {
+          setGapBusy(true); setError('')
+          try {
+            await finalizeGap(gapModal.gap.id, payload)
+            setGapBannerNotice('Research gap finalized. You can now begin developing hypotheses and solutions.')
+            await refreshProjectGapsAndDetail(gapModal.gap.id)
+            setGapModal({ type: null, gap: null })
+          } catch (err) {
+            setError(err.message || 'Could not finalize gap.')
+          } finally { setGapBusy(false) }
+        }}
+      />
+    )}
   </div>
 }

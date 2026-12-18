@@ -17,13 +17,15 @@ import PaperAnalysis from './pages/PaperAnalysis'
 import PaperGapAnalyzer from './pages/PaperGapAnalyzer'
 import CrossPaperAnalysis from './pages/CrossPaperAnalysis'
 import ProjectWorkspace from './pages/ProjectWorkspace'
+import ExperimentDashboard from './components/experiments/ExperimentDashboard'
+import EvaluationDashboard from './components/evaluation/EvaluationDashboard'
+import ManuscriptDashboard from './components/manuscript/ManuscriptDashboard'
 
 function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          {/* Public: sign in / sign up (signed-in users are sent home) */}
           <Route element={<GuestOnly />}>
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
@@ -36,9 +38,8 @@ function App() {
             <Route path="/share/:token" element={<SharedChat />} />
           </Route>
 
-          {/* User workspace. The search page is open to guests (like ChatGPT):
-              they can search, but nothing is saved. Saved chats, the
-              analysis tools and projects need an account. */}
+          {/* User workspace: home page + shared tools are accessible to guests;
+              saved chats and account-scoped routes require signing in. */}
           <Route element={<WaitForAuth />}>
             <Route element={<UserLayout />}>
               <Route path="/" element={<SearchWorkspace />} />
@@ -50,11 +51,14 @@ function App() {
                 <Route path="/cross-paper-analysis" element={<CrossPaperAnalysis />} />
                 <Route path="/assistant/:conversationId?" element={<ProjectWorkspace />} />
                 <Route path="/projects/:projectId" element={<ProjectWorkspace />} />
+                <Route path="/projects/:projectId/experiments" element={<ExperimentDashboard />} />
+                <Route path="/projects/:projectId/evaluations" element={<EvaluationDashboard />} />
+                <Route path="/projects/:projectId/manuscripts" element={<ManuscriptDashboard />} />
               </Route>
             </Route>
           </Route>
 
-          {/* Admin workspace: admins only */}
+          {/* Admin workspace */}
           <Route element={<RequireAdmin />}>
             <Route path="/admin" element={<AdminLayout />}>
               {/* No separate dashboard: Documents is the admin home */}

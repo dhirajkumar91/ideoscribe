@@ -262,3 +262,144 @@ test('cancelExecutionServerFirst calls server cancel before aborting stream and 
   })
   assert.equal(completedStatus, 'completed')
 })
+
+test('WorkspaceRightPanel renders bounded Documents scroll container and expanded Gap Dashboard for many items', () => {
+  const manyPapers = Array.from({ length: 10 }, (_, idx) => ({
+    id: `paper-${idx + 1}`,
+    serverPaperId: `srv-${idx + 1}`,
+    file: { name: `very-long-research-paper-filename-number-${idx + 1}.pdf`, size: 512 * 1024 },
+    uploadStatus: 'ready',
+    analysis: { executive_summary: `Summary ${idx + 1}` },
+  }))
+  const manyGaps = Array.from({ length: 8 }, (_, idx) => ({
+    gap_id: `GAP-${idx + 1}`,
+    gap_title: `Expanded Gap Title ${idx + 1}`,
+    gap_description: `Detailed description for gap ${idx + 1}.`,
+    confidence: idx % 2 === 0 ? 'high' : 'medium',
+    supporting_papers: [`very-long-research-paper-filename-number-${idx + 1}.pdf`],
+  }))
+
+  const html = renderRightPanel({
+    scope: 'project',
+    activeTab: 'documents',
+    papers: manyPapers,
+    allProjectPapersCount: manyPapers.length,
+    gaps: manyGaps,
+    report: { report: { research_gaps: manyGaps } },
+    reportKind: 'Research Gaps',
+  })
+
+  assert.match(html, /data-testid="documents-list-container"/)
+  assert.match(html, /data-testid="gap-dashboard-container"/)
+  assert.match(html, /Expanded Gap Title 8/)
+  assert.match(html, /very-long-research-paper-filename-number-10\.pdf/)
+})
+
+test('Research workspace UI components use semantic neutral-charcoal classes instead of hardcoded navy surfaces', async () => {
+  const targets = [
+    '../src/components/WorkspaceRightPanel.jsx',
+    '../src/components/WorkspaceMessageContent.jsx',
+    '../src/components/experiments/CreateExperimentDialog.jsx',
+    '../src/components/experiments/ExperimentDashboard.jsx',
+    '../src/components/evaluation/EvaluationDashboard.jsx',
+    '../src/components/manuscript/ManuscriptDashboard.jsx',
+  ]
+  for (const rel of targets) {
+    const src = await fs.readFile(path.resolve(import.meta.dirname, rel), 'utf8')
+    assert.doesNotMatch(src, /bg-\[#0b1020\]|bg-\[#101629\]|bg-\[#0f1527\]|bg-\[#111a2b\]|bg-slate-950/)
+    assert.match(src, /ws-/)
+  }
+
+  const CreateExperimentDialog = (await viteServer.ssrLoadModule('/src/components/experiments/CreateExperimentDialog.jsx')).default
+  const modalHtml = renderToStaticMarkup(
+    React.createElement(CreateExperimentDialog, {
+      open: true,
+      projectId: 'proj-1',
+      onClose: () => {},
+      onCreated: () => {},
+    }),
+  )
+  assert.match(modalHtml, /ws-modal/)
+  assert.match(modalHtml, /Create Controlled Experiment/)
+  assert.match(modalHtml, /Training Hyperparameters/)
+})
+
+test('Gap Dashboard renders lifecycle statuses, valid-state-only actions, and interactive investigation modals', async () => {
+  const persistedGaps = [
+    {
+      id: 'gap-uuid-1',
+      external_gap_key: 'GAP-1',
+      title: 'Severity-invariant dysarthric speech encoder',
+      description: 'Models fail on unseen severe dysarthria speakers.',
+      primary_dimension: 'generalization',
+      status: 'under_investigation',
+      verification_status: 'partially_addressed',
+      supporting_evidence_count: 2,
+      contradicting_evidence_count: 1,
+      current_version_number: 2,
+      finalized: false,
+      is_discarded: false,
+      originating_papers: ['paper-a.pdf'],
+      investigation_status: 'active',
+      allowed_actions: ['work_on_gap', 'view_details', 'verify', 'edit', 'split', 'create_related', 'defer', 'reject', 'discard', 'finalize'],
+      updated_at: '2026-12-18T00:00:00Z',
+    },
+    {
+      id: 'gap-uuid-2',
+      external_gap_key: 'GAP-2',
+      title: 'Verified finalized gap ready for hypothesis',
+      description: 'Approved snapshot exists.',
+      primary_dimension: 'algorithmic',
+      status: 'finalized',
+      verification_status: 'verified_open',
+      supporting_evidence_count: 3,
+      contradicting_evidence_count: 0,
+      current_version_number: 1,
+      finalized: true,
+      finalized_snapshot_id: 'snap-1',
+      is_discarded: false,
+      originating_papers: ['paper-b.pdf'],
+      allowed_actions: ['work_on_gap', 'view_details', 'proceed_to_development', 'verify', 'edit', 'split', 'create_related', 'defer'],
+      updated_at: '2026-12-18T00:00:00Z',
+    },
+  ]
+  const archived = [
+    {
+      id: 'gap-uuid-3',
+      external_gap_key: 'GAP-3',
+      title: 'Discarded obsolete gap',
+      description: 'Removed from active consideration.',
+      status: 'discarded',
+      is_discarded: true,
+      allowed_actions: ['view_details', 'restore'],
+    },
+  ]
+
+  const panelHtml = renderRightPanel({
+    scope: 'project',
+    activeTab: 'documents',
+    gaps: persistedGaps,
+    archivedGaps: archived,
+    activeGapId: 'gap-uuid-1',
+    onInvestigateGap: () => {},
+    onGapAction: () => {},
+  })
+  assert.match(panelHtml, /Work on this gap/)
+  assert.match(panelHtml, /Under Investigation/)
+  assert.match(panelHtml, /Develop/)
+  assert.match(panelHtml, /1 archived/)
+  assert.doesNotMatch(panelHtml, /Discarded obsolete gap/)
+
+  const { GapVerifyModal, GapEditModal, GapFinalizeModal } = await viteServer.ssrLoadModule('/src/components/GapInvestigationModals.jsx')
+  const verifyHtml = renderToStaticMarkup(React.createElement(GapVerifyModal, { gap: persistedGaps[0], busy: false, onRun: () => {}, onClose: () => {} }))
+  assert.match(verifyHtml, /Mode A: LLM Critical Analysis Only/)
+  assert.match(verifyHtml, /Mode B: Web &amp; Literature Search/)
+  assert.match(verifyHtml, /Mode C: Combined LLM \+ Web/)
+
+  const editHtml = renderToStaticMarkup(React.createElement(GapEditModal, { gap: persistedGaps[0], busy: false, onProposeLLM: () => {}, onConfirmEdit: () => {}, onClose: () => {} }))
+  assert.match(editHtml, /Before \(v2\)/)
+  assert.match(editHtml, /Approve &amp; Save v3/)
+
+  const finalizeHtml = renderToStaticMarkup(React.createElement(GapFinalizeModal, { gap: persistedGaps[0], detail: persistedGaps[0], busy: false, onFinalize: () => {}, onClose: () => {} }))
+  assert.match(finalizeHtml, /Finalize Research Gap Review/)
+})

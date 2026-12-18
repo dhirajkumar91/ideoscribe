@@ -262,22 +262,22 @@ body {
 
 html:has(> body.dark) {
   color-scheme: dark;
-  background-color: #131314;
+  background-color: #171717;
 }
 
 .dark {
-  --color-white: #1e1f20;
-  --color-slate-50: #131314;
-  --color-slate-100: #282a2c;
-  --color-slate-200: #333537;
-  --color-slate-300: #444746;
-  --color-slate-400: #80868b;
-  --color-slate-500: #9aa0a6;
-  --color-slate-600: #bdc1c6;
-  --color-slate-700: #d3d6da;
-  --color-slate-800: #e3e3e3;
-  --color-slate-900: #ececec;
-  --color-slate-950: #f5f5f5;
+  --color-white: #202020;
+  --color-slate-50: #171717;
+  --color-slate-100: #242424;
+  --color-slate-200: #333333;
+  --color-slate-300: #404040;
+  --color-slate-400: #777777;
+  --color-slate-500: #a3a3a3;
+  --color-slate-600: #bcbcbc;
+  --color-slate-700: #d4d4d4;
+  --color-slate-800: #e5e5e5;
+  --color-slate-900: #f5f5f5;
+  --color-slate-950: #fafafa;
   --color-indigo-50: color-mix(in oklab, #6366f1 6%, #282a2c);
   --color-indigo-100: color-mix(in oklab, #6366f1 12%, #282a2c);
   --color-indigo-200: color-mix(in oklab, #6366f1 26%, #1e1f20);
@@ -360,7 +360,7 @@ html:has(> body.dark) {
 /* White text sits on a solid colour (buttons, badges, the question bubble)
    that already works in both modes: keep the original palette there. The
    project workbench restyles its white text itself, so it is excluded. */
-.dark .text-white:not(:disabled, .project-workspace *),
+.dark .text-white:not(:disabled, .project-workspace *, .research-shell *),
 .dark [class*="bg-slate-950/"] {
   --color-white: var(--light-white);
   --color-slate-50: var(--light-slate-50);
@@ -454,7 +454,7 @@ html:has(> body.dark) {
 }
 
 /* Disabled solid buttons keep their white label. */
-.dark .text-white:disabled:not(.project-workspace *) {
+.dark .text-white:disabled:not(.project-workspace *, .research-shell *) {
   --color-white: var(--light-white);
 }
 
@@ -476,95 +476,350 @@ html:has(> body.dark) {
   background-image: linear-gradient(90deg, #a5b4fc 0%, #a5b4fc 40%, #eef2ff 50%, #a5b4fc 60%, #a5b4fc 100%);
 }
 
-/* The project reading surface uses deliberate palettes in both themes. */
+/* ===========================================================================
+   Unified Research Workspace & Dashboard Design System (Light + Charcoal Dark)
+   =========================================================================== */
+.dark #user-sidebar {
+  background-color: #141414 !important;
+  border-color: #2b2b2b !important;
+}
+
+.research-shell,
 .project-workspace {
-  --project-bg: #f8fafc;
-  --project-header: #ffffff;
-  --project-surface: #ffffff;
-  --project-surface-muted: #f1f5f9;
-  --project-text: #334155;
-  --project-muted: #64748b;
-  --project-border: #e2e8f0;
-  --project-accent: #6d28d9;
-  background-color: var(--project-bg) !important;
-  color: var(--project-text);
+  --ws-bg: #f8fafc;
+  --ws-sidebar: #f8fafc;
+  --ws-header: #ffffff;
+  --ws-panel: #f1f5f9;
+  --ws-card: #ffffff;
+  --ws-card-inset: #f8fafc;
+  --ws-input: #ffffff;
+  --ws-input-hover: #f8fafc;
+  --ws-border: #cbd5e1;
+  --ws-border-subtle: #e2e8f0;
+  --ws-text: #0f172a;
+  --ws-text-secondary: #475569;
+  --ws-text-muted: #64748b;
+  --ws-accent: #9333ea;
+  --ws-accent-hover: #7e22ce;
+  --ws-accent-soft: rgb(147 51 234 / 10%);
+  --ws-accent-border: rgb(147 51 234 / 35%);
+  --ws-success: #16a34a;
+  --ws-warning: #d97706;
+  --ws-error: #dc2626;
+
+  /* Compatibility aliases preserved for existing workspace styles */
+  --project-bg: var(--ws-bg);
+  --project-header: var(--ws-header);
+  --project-surface: var(--ws-card);
+  --project-surface-muted: var(--ws-panel);
+  --project-text: var(--ws-text);
+  --project-muted: var(--ws-text-secondary);
+  --project-border: var(--ws-border-subtle);
+  --project-accent: var(--ws-accent);
+
+  background-color: var(--ws-bg);
+  color: var(--ws-text);
 }
 
+.dark .research-shell,
 .dark .project-workspace {
-  --project-bg: #0b1020;
-  --project-header: #101629;
-  --project-surface: #111827;
-  --project-surface-muted: #182033;
-  --project-text: #e2e8f0;
-  --project-muted: #94a3b8;
-  --project-border: rgb(255 255 255 / 10%);
-  --project-accent: #a78bfa;
+  --ws-bg: #171717;
+  --ws-sidebar: #141414;
+  --ws-header: #171717;
+  --ws-panel: #1d1d1d;
+  --ws-card: #202020;
+  --ws-card-inset: #191919;
+  --ws-input: #242424;
+  --ws-input-hover: #292929;
+  --ws-border: #333333;
+  --ws-border-subtle: #2b2b2b;
+  --ws-text: #f5f5f5;
+  --ws-text-secondary: #a3a3a3;
+  --ws-text-muted: #777777;
+  --ws-accent: #a855f7;
+  --ws-accent-hover: #9333ea;
+  --ws-accent-soft: rgb(168 85 247 / 14%);
+  --ws-accent-border: rgb(168 85 247 / 42%);
+  --ws-success: #22c55e;
+  --ws-warning: #f59e0b;
+  --ws-error: #ef4444;
 }
 
-.project-workspace [class*="bg-[#"] {
-  background-color: var(--project-header) !important;
+.ws-shell {
+  background-color: var(--ws-bg);
+  color: var(--ws-text);
 }
 
-.project-workspace [class*="bg-slate-900"],
-.project-workspace [class*="bg-slate-800"],
-.project-workspace [class*="bg-slate-700"],
-.project-workspace [class*="bg-white/["] {
-  background-color: var(--project-surface) !important;
+.ws-header {
+  background-color: var(--ws-header);
+  border-bottom: 1px solid var(--ws-border-subtle);
 }
 
-.project-workspace [class*="bg-cyan-400/"],
-.project-workspace [class*="bg-cyan-500/"],
-.project-workspace [class*="bg-indigo-500/"] {
-  background-color: color-mix(in srgb, var(--project-accent) 9%, var(--project-surface)) !important;
+.ws-panel {
+  background-color: var(--ws-panel);
+  border-color: var(--ws-border-subtle);
 }
 
-.project-workspace [class~="bg-cyan-400"],
-.project-workspace [class~="bg-cyan-500"] {
-  background-color: var(--project-accent) !important;
+.ws-sidebar-panel {
+  background-color: var(--ws-sidebar);
+  border-color: var(--ws-border-subtle);
 }
 
-.project-workspace [class*="text-white"],
-.project-workspace [class*="text-slate-100"],
-.project-workspace [class*="text-slate-200"],
-.project-workspace [class*="text-slate-300"] {
-  color: var(--project-text) !important;
+.ws-card {
+  background-color: var(--ws-card);
+  border: 1px solid var(--ws-border);
+  border-radius: 0.75rem;
 }
 
-.project-workspace [class*="text-cyan-"] {
-  color: var(--project-accent) !important;
+.ws-card-inset {
+  background-color: var(--ws-card-inset);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 0.625rem;
 }
 
-.project-workspace [class*="text-slate-400"] {
-  color: var(--project-muted) !important;
+.ws-modal {
+  background-color: var(--ws-card);
+  border: 1px solid var(--ws-border);
+  border-radius: 0.875rem;
+  color: var(--ws-text);
 }
 
-.project-workspace [class*="text-emerald-300"] {
-  color: #047857 !important;
+.ws-title {
+  color: var(--ws-text);
 }
 
-.project-workspace [class*="text-rose-300"] {
-  color: #be123c !important;
+.ws-muted {
+  color: var(--ws-text-secondary);
 }
 
-.project-workspace [class*="border-slate-700"],
-.project-workspace [class*="border-slate-800"],
-.project-workspace [class*="border-cyan-"],
-.project-workspace [class*="border-white/"] {
-  border-color: var(--project-border) !important;
+.ws-subtle-text {
+  color: var(--ws-text-muted);
 }
 
-.project-workspace [class*="bg-gradient-to-r"] {
-  background-image: none !important;
-  background-color: var(--project-accent) !important;
+.ws-divider {
+  background-color: var(--ws-border-subtle);
 }
 
-.project-workspace button[class*="bg-gradient-to-r"] {
-  color: #fff !important;
+.ws-border-subtle {
+  border-color: var(--ws-border-subtle);
 }
 
-.project-workspace button[class~="bg-violet-600"],
-.project-workspace button[class~="bg-violet-500"] {
-  color: #fff !important;
+.ws-border {
+  border-color: var(--ws-border);
+}
+
+.ws-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  margin-bottom: 0.35rem;
+}
+
+.ws-input,
+.ws-select,
+.ws-textarea {
+  background-color: var(--ws-input);
+  color: var(--ws-text);
+  border: 1px solid var(--ws-border);
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  padding: 0.45rem 0.75rem;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ws-input,
+.ws-select {
+  min-height: 36px;
+}
+
+.ws-input:hover:not(:disabled),
+.ws-select:hover:not(:disabled),
+.ws-textarea:hover:not(:disabled) {
+  background-color: var(--ws-input-hover);
+  border-color: color-mix(in srgb, var(--ws-text-muted) 65%, var(--ws-border));
+}
+
+.ws-input:focus,
+.ws-select:focus,
+.ws-textarea:focus {
+  outline: none;
+  border-color: var(--ws-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ws-accent) 26%, transparent);
+}
+
+.ws-input::placeholder,
+.ws-textarea::placeholder {
+  color: var(--ws-text-muted);
+  opacity: 1;
+}
+
+.ws-input:disabled,
+.ws-select:disabled,
+.ws-textarea:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ws-select option {
+  background-color: var(--ws-card);
+  color: var(--ws-text);
+}
+
+.ws-checkbox {
+  accent-color: var(--ws-accent);
+}
+
+.ws-btn-primary {
+  background-color: var(--ws-accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  min-height: 34px;
+  font-weight: 600;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.ws-btn-primary:hover:not(:disabled) {
+  background-color: var(--ws-accent-hover);
+}
+
+.ws-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-btn-secondary {
+  background-color: var(--ws-input);
+  color: var(--ws-text);
+  border: 1px solid var(--ws-border);
+  border-radius: 0.5rem;
+  min-height: 34px;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.ws-btn-secondary:hover:not(:disabled) {
+  background-color: var(--ws-input-hover);
+  border-color: var(--ws-text-muted);
+}
+
+.ws-btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-btn-ghost {
+  background-color: transparent;
+  color: var(--ws-text-secondary);
+  border: 1px solid var(--ws-border-subtle);
+  border-radius: 0.5rem;
+  min-height: 32px;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ws-btn-ghost:hover:not(:disabled) {
+  background-color: var(--ws-input);
+  color: var(--ws-text);
+  border-color: var(--ws-border);
+}
+
+.ws-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 0.65rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+  background-color: transparent;
+  border: 1px solid var(--ws-border-subtle);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ws-nav-pill:hover {
+  background-color: var(--ws-input);
+  color: var(--ws-text);
+  border-color: var(--ws-border);
+}
+
+.ws-nav-pill-active {
+  color: var(--ws-accent);
+  background-color: var(--ws-accent-soft);
+  border-color: var(--ws-accent-border);
+  font-weight: 600;
+}
+
+.ws-badge {
+  background-color: var(--ws-card-inset);
+  border: 1px solid var(--ws-border-subtle);
+  color: var(--ws-text-secondary);
+}
+
+.ws-badge-accent {
+  background-color: var(--ws-accent-soft);
+  border: 1px solid var(--ws-accent-border);
+  color: var(--ws-accent);
+}
+
+.ws-alert-error {
+  border: 1px solid color-mix(in srgb, var(--ws-error) 40%, transparent);
+  background-color: color-mix(in srgb, var(--ws-error) 12%, var(--ws-card));
+  color: var(--ws-error);
+}
+
+.dark .ws-alert-error {
+  color: #fca5a5;
+}
+
+.ws-alert-warning {
+  border: 1px solid color-mix(in srgb, var(--ws-warning) 40%, transparent);
+  background-color: color-mix(in srgb, var(--ws-warning) 12%, var(--ws-card));
+  color: #92400e;
+}
+
+.dark .ws-alert-warning {
+  color: #fcd34d;
+}
+
+.ws-alert-success {
+  border: 1px solid color-mix(in srgb, var(--ws-success) 40%, transparent);
+  background-color: color-mix(in srgb, var(--ws-success) 12%, var(--ws-card));
+  color: #166534;
+}
+
+.dark .ws-alert-success {
+  color: #86efac;
+}
+
+.ws-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ws-border) transparent;
+}
+
+.ws-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ws-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ws-scrollbar::-webkit-scrollbar-thumb {
+  background-color: var(--ws-border);
+  border-radius: 9999px;
+}
+
+.ws-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ws-text-muted);
+}
+
+/* Preserve readable white text inside buttons on dark/light themes */
+.research-shell .ws-btn-primary,
+.project-workspace .ws-btn-primary {
+  color: #ffffff !important;
 }
 
 @media print {

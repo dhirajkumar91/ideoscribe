@@ -16,7 +16,8 @@ export default function WorkspaceMessageContent({ content, sources = [] }) {
                 href={segment.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-baseline gap-1 font-medium text-violet-300 underline decoration-violet-400/50 underline-offset-2 hover:text-violet-200"
+                className="inline-flex items-baseline gap-1 font-medium underline underline-offset-2 hover:opacity-80"
+                style={{ color: 'var(--ws-accent)' }}
               >
                 <span>{segment.label}</span>
                 <ExternalLink size={11} className="inline shrink-0 self-center" aria-hidden="true" />
@@ -29,8 +30,8 @@ export default function WorkspaceMessageContent({ content, sources = [] }) {
       ) : null}
 
       {webSources.length > 0 && (
-        <div className="mt-3 rounded-xl border border-white/10 bg-[#111a2b]/90 p-3">
-          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-cyan-300">
+        <div className="ws-card-inset mt-3 p-3">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--ws-accent)' }}>
             <Globe size={12} aria-hidden="true" />
             External web sources
           </p>
@@ -41,17 +42,18 @@ export default function WorkspaceMessageContent({ content, sources = [] }) {
                   href={source.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 font-medium text-violet-300 hover:text-violet-200 hover:underline"
+                  className="inline-flex items-center gap-1.5 font-medium hover:underline"
+                  style={{ color: 'var(--ws-accent)' }}
                 >
-                  <span className="text-slate-400">[{source.index}]</span>
+                  <span className="ws-muted">[{source.index}]</span>
                   <span>{source.title}</span>
                   {source.domain && (
-                    <span className="text-slate-400">— {source.domain}</span>
+                    <span className="ws-muted">— {source.domain}</span>
                   )}
                   <ExternalLink size={11} className="shrink-0" aria-hidden="true" />
                 </a>
                 {source.snippet && (
-                  <p className="mt-0.5 line-clamp-2 pl-6 text-[11px] leading-4 text-slate-400">
+                  <p className="mt-0.5 line-clamp-2 pl-6 text-[11px] leading-4 ws-muted">
                     {source.snippet}
                   </p>
                 )}
