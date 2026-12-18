@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import logging
 import os
+import random
 import re
 import threading
 import time
@@ -24,6 +25,73 @@ _PACE_LOCK = threading.Lock()
 _LAST_REQUEST = 0.0
 
 _RETRYABLE_CODES = {408, 429, 500, 502, 503, 504}
+_RETRYABLE_CLASSIFICATIONS = {
+    "rate_limited",
+    "transient_server_error",
+    "network_or_dns_failure",
+    "timeout",
+}
+_NON_FALLBACK_CLASSIFICATIONS = {
+    "invalid_structured_output_schema",
+    "invalid_model_request",
+    "authentication_failed",
+}
+
+MAX_SCHEMA_OPTIONAL_PROPERTIES = 24
+MAX_SCHEMA_UNION_BRANCHES = 8
+MAX_SCHEMA_ENUM_VALUES = 32
+MAX_SCHEMA_DEPTH = 8
+
+
+def validate_gemini_schema_complexity(schema: dict[str, Any]) -> None:
+    """Reject overly branchy JSON schemas locally before sending a remote Gemini request."""
+
+    def _walk(node: Any, depth: int) -> None:
+        if depth > MAX_SCHEMA_DEPTH:
+            raise ValueError(
+                f"Structured output schema exceeds maximum nesting depth ({depth} > {MAX_SCHEMA_DEPTH})."
+            )
+        if isinstance(node, list):
+            for item in node:
+                _walk(item, depth)
+            return
+        if not isinstance(node, dict):
+            return
+
+        props = node.get("properties")
+        if isinstance(props, dict):
+            required = set(node.get("required") or [])
+            optional_count = sum(1 for key in props if key not in required)
+            if optional_count > MAX_SCHEMA_OPTIONAL_PROPERTIES:
+                raise ValueError(
+                    f"Structured output object has too many optional properties ({optional_count} > {MAX_SCHEMA_OPTIONAL_PROPERTIES}), causing excessive constraint branching."
+                )
+            for child in props.values():
+                _walk(child, depth + 1)
+
+        for union_key in ("anyOf", "oneOf"):
+            branches = node.get(union_key)
+            if isinstance(branches, list):
+                if len(branches) > MAX_SCHEMA_UNION_BRANCHES:
+                    raise ValueError(
+                        f"Structured output schema has too many {union_key} branches ({len(branches)} > {MAX_SCHEMA_UNION_BRANCHES})."
+                    )
+                for branch in branches:
+                    _walk(branch, depth + 1)
+
+        enum_values = node.get("enum")
+        if isinstance(enum_values, list) and len(enum_values) > MAX_SCHEMA_ENUM_VALUES:
+            raise ValueError(
+                f"Structured output schema enum exceeds limit ({len(enum_values)} > {MAX_SCHEMA_ENUM_VALUES})."
+            )
+
+        if isinstance(node.get("items"), dict):
+            _walk(node["items"], depth + 1)
+        if isinstance(node.get("$defs"), dict):
+            for definition in node["$defs"].values():
+                _walk(definition, depth + 1)
+
+    _walk(schema, 0)
 
 
 def _usage_dict(response: Any) -> dict[str, Any] | None:
@@ -251,30 +319,87 @@ class GeminiProvider(LLMProvider):
         return int(match.group(1)) if match else None
 
     @staticmethod
+    def _is_schema_error(error: Exception, status: int | None) -> bool:
+        text = str(error).lower()
+        return (status == 400 or status is None) and any(
+            token in text
+            for token in (
+                "too much branching",
+                "constraint that has too much branching",
+                "response_schema",
+                "response_json_schema",
+                "invalid schema",
+                "structured output",
+                "optional properties",
+                "schema exceeds",
+            )
+        )
+
+    @staticmethod
+    def _is_dns_or_network_error(error: Exception) -> bool:
+        type_name = type(error).__name__.lower()
+        text = str(error).lower()
+        cause = getattr(error, "__cause__", None) or getattr(error, "__context__", None)
+        cause_name = type(cause).__name__.lower() if cause else ""
+        if any(
+            token in text
+            for token in (
+                "getaddrinfo failed",
+                "name or service not known",
+                "nodename nor servname",
+                "temporary failure in name resolution",
+                "dns",
+                "connection refused",
+                "connection reset",
+                "network is unreachable",
+                "failed to establish a new connection",
+            )
+        ):
+            return True
+        if any(tok in type_name or tok in cause_name for tok in ("connecterror", "gaierror", "networkerror")):
+            return True
+        return isinstance(error, (ConnectionError, OSError)) and not isinstance(error, TimeoutError)
+
+    @staticmethod
+    def _is_timeout_error(error: Exception) -> bool:
+        type_name = type(error).__name__.lower()
+        text = str(error).lower()
+        return isinstance(error, TimeoutError) or "timeout" in type_name or "timed out" in text
+
+    @staticmethod
     def _failure_classification(
         error: Exception,
         status: int | None,
     ) -> str:
-        if status in (401, 403):
-            return "authentication_or_permission"
+        if GeminiProvider._daily_quota(error):
+            return "daily_quota_exceeded"
 
-        if status == 404:
-            return "model_or_endpoint_not_found"
+        if status in (401, 403) or "api key not valid" in str(error).lower():
+            return "authentication_failed"
+
+        if GeminiProvider._is_schema_error(error, status):
+            return "invalid_structured_output_schema"
 
         if status == 429:
-            return "quota_or_rate_limit"
+            return "rate_limited"
 
-        if status in _RETRYABLE_CODES:
-            return "transient_provider_failure"
+        if status in {408, 500, 502, 503, 504}:
+            return "transient_server_error"
 
         if status is not None and 400 <= status < 500:
-            return "invalid_request_or_schema"
+            return "invalid_model_request"
 
-        if isinstance(error, (TimeoutError, ConnectionError, OSError)):
-            return "network_failure"
+        if GeminiProvider._is_timeout_error(error):
+            return "timeout"
+
+        if GeminiProvider._is_dns_or_network_error(error):
+            return "network_or_dns_failure"
+
+        if any(tok in str(error).lower() for tok in ("empty response", "empty stream", "malformed", "invalid json")):
+            return "malformed_model_response"
 
         if isinstance(error, ValueError):
-            return "invalid_request_or_schema"
+            return "invalid_model_request"
 
         return "provider_client_failure"
 
@@ -335,6 +460,14 @@ class GeminiProvider(LLMProvider):
         response_mime_type: str | None,
         response_schema: Any | None,
     ) -> Any:
+        compiled_schema: dict[str, Any] | None = None
+        if response_schema is not None:
+            compiled_schema = _to_gemini_schema(
+                response_schema,
+                allow_additional_properties=self.api_mode == "agent_platform",
+            )
+            validate_gemini_schema_complexity(compiled_schema)
+
         last_error: Exception | None = None
 
         for attempt in range(1, self.max_retries + 1):
@@ -348,11 +481,8 @@ class GeminiProvider(LLMProvider):
                 if response_mime_type:
                     config["response_mime_type"] = response_mime_type
 
-                if response_schema is not None:
-                    config["response_json_schema"] = _to_gemini_schema(
-                        response_schema,
-                        allow_additional_properties=self.api_mode == "agent_platform",
-                    )
+                if compiled_schema is not None:
+                    config["response_json_schema"] = compiled_schema
 
                 return self.client.models.generate_content(
                     model=model,
@@ -362,33 +492,24 @@ class GeminiProvider(LLMProvider):
 
             except Exception as exc:
                 last_error = exc
+                status = self._status(exc)
+                classification = self._failure_classification(exc, status)
+                is_retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
-                is_retryable = (
-                    self._status(exc) in _RETRYABLE_CODES
-                    or isinstance(
-                        exc,
-                        (TimeoutError, ConnectionError, OSError),
-                    )
-                )
-
-                if (
-                    self._daily_quota(exc)
-                    or not is_retryable
-                    or attempt == self.max_retries
-                ):
+                if not is_retryable or attempt == self.max_retries:
                     break
 
-                delay = self._retry_after(exc) or min(
-                    2 ** attempt,
-                    30,
-                )
+                base_delay = self._retry_after(exc) or min(2 ** attempt, 30)
+                delay = round(base_delay * random.uniform(0.75, 1.25), 2)
 
                 logger.warning(
-                    "Gemini transient failure for model %s "
-                    "(attempt %d/%d); retrying",
+                    "Gemini transient failure for model %s classification=%s "
+                    "(attempt %d/%d); retrying in %.2fs",
                     model,
+                    classification,
                     attempt,
                     self.max_retries,
+                    delay,
                 )
 
                 self._sleep(delay)
@@ -450,11 +571,8 @@ class GeminiProvider(LLMProvider):
             except Exception as exc:
                 last_error = exc
                 status = self._status(exc)
-
-                classification = self._failure_classification(
-                    exc,
-                    status,
-                )
+                classification = self._failure_classification(exc, status)
+                retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
                 last_diagnostics = {
                     "correlation_id": correlation_id,
@@ -464,6 +582,8 @@ class GeminiProvider(LLMProvider):
                     "failure_message": str(exc)[:1500],
                     "http_status": status,
                     "provider_error_classification": classification,
+                    "retryable": retryable,
+                    "endpoint_host": "generativelanguage.googleapis.com" if classification == "network_or_dns_failure" else None,
                     "structured_output": response_schema is not None,
                     "response_mime_type": response_mime_type,
                 }
@@ -471,12 +591,16 @@ class GeminiProvider(LLMProvider):
                 logger.exception(
                     "Gemini generation failed "
                     "correlation_id=%s model=%s "
-                    "exception_type=%s classification=%s",
+                    "exception_type=%s classification=%s retryable=%s",
                     correlation_id,
                     selected,
                     type(exc).__name__,
                     classification,
+                    retryable,
                 )
+
+                if classification in _NON_FALLBACK_CLASSIFICATIONS:
+                    break
 
         raise ProviderGenerationError(
             "Gemini generation failed for configured models "
@@ -534,32 +658,24 @@ class GeminiProvider(LLMProvider):
                         f"({type(exc).__name__})"
                     ) from exc
 
-                is_retryable = (
-                    self._status(exc) in _RETRYABLE_CODES
-                    or isinstance(
-                        exc,
-                        (TimeoutError, ConnectionError, OSError),
-                    )
-                )
+                status = self._status(exc)
+                classification = self._failure_classification(exc, status)
+                is_retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
-                if (
-                    self._daily_quota(exc)
-                    or not is_retryable
-                    or attempt == self.max_retries
-                ):
+                if not is_retryable or attempt == self.max_retries:
                     break
 
-                delay = self._retry_after(exc) or min(
-                    2 ** attempt,
-                    30,
-                )
+                base_delay = self._retry_after(exc) or min(2 ** attempt, 30)
+                delay = round(base_delay * random.uniform(0.75, 1.25), 2)
 
                 logger.warning(
-                    "Gemini stream transient failure for model %s "
-                    "(attempt %d/%d); retrying",
+                    "Gemini stream transient failure for model %s classification=%s "
+                    "(attempt %d/%d); retrying in %.2fs",
                     model,
+                    classification,
                     attempt,
                     self.max_retries,
+                    delay,
                 )
 
                 self._sleep(delay)
@@ -621,6 +737,7 @@ class GeminiProvider(LLMProvider):
                     exc,
                     status,
                 )
+                retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
                 last_diagnostics = {
                     "correlation_id": correlation_id,
@@ -630,18 +747,22 @@ class GeminiProvider(LLMProvider):
                     "failure_message": str(exc)[:1500],
                     "http_status": status,
                     "provider_error_classification": classification,
+                    "retryable": retryable,
+                    "endpoint_host": "generativelanguage.googleapis.com" if classification == "network_or_dns_failure" else None,
                     "streaming": True,
                 }
 
                 logger.exception(
                     "Gemini streaming failed "
-                    "correlation_id=%s model=%s",
+                    "correlation_id=%s model=%s classification=%s retryable=%s",
                     correlation_id,
                     selected_model,
+                    classification,
+                    retryable,
                 )
 
-                # Do not switch models after sending partial output.
-                if received_text:
+                # Do not switch models after sending partial output or on deterministic schema/auth errors.
+                if received_text or classification in _NON_FALLBACK_CLASSIFICATIONS:
                     break
 
         raise ProviderGenerationError(

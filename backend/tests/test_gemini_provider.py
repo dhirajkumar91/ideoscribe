@@ -75,7 +75,8 @@ def test_gemini_failure_diagnostics_are_safe_and_chained():
     assert caught.value.__cause__ is failure
     assert caught.value.diagnostics["selected_model"] == "primary"
     assert caught.value.diagnostics["http_status"] == 400
-    assert caught.value.diagnostics["provider_error_classification"] == "invalid_request_or_schema"
+    assert caught.value.diagnostics["provider_error_classification"] == "invalid_model_request"
+    assert caught.value.diagnostics["retryable"] is False
     assert caught.value.diagnostics["correlation_id"]
 
 
