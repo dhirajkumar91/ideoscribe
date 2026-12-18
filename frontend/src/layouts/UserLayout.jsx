@@ -6,6 +6,7 @@ import ShareDialog from '../components/ShareDialog'
 import { GuestHeaderActions, GuestSidebarPrompt } from '../components/GuestPrompts'
 import { useAuth } from '../auth/authContext'
 import useDocumentTitle from '../hooks/useDocumentTitle'
+import ThemeToggle from '../components/ThemeToggle'
 import BrandMark, { BrandLockup, BRAND_INK } from '../components/BrandMark'
 import ConfirmDialog from '../components/ConfirmDialog'
 import ChatSearchDialog from '../components/ChatSearchDialog'
@@ -90,6 +91,7 @@ export default function UserLayout() {
   // Icons only on the desktop rail; the mobile drawer is always expanded.
   const isCompact = sidebar.isRail && isDesktop
   const isProjectPage = location.pathname.startsWith('/projects/')
+  const isWorkspacePage = isProjectPage || location.pathname.startsWith('/assistant')
   const isSearchPage = location.pathname === '/' || location.pathname.startsWith('/research/')
 
   // ---- Recents (saved research sessions) ----
@@ -150,11 +152,16 @@ export default function UserLayout() {
   // A chat outside the loaded Recents page reports its own title (openChatTitle).
   const [openChatTitle, setOpenChatTitle] = useState(null)
   const chatId = location.pathname.match(/^\/research\/([^/]+)/)?.[1]
+  const assistantConversationId = location.pathname.match(/^\/assistant\/([^/]+)/)?.[1]
   const projectId = location.pathname.match(/^\/projects\/([^/]+)/)?.[1]
   let pageTitle = TOOL_PAGES.find((page) => location.pathname.startsWith(page.to))?.label
   if (chatId) {
     pageTitle = recents.find((item) => item.id === chatId)?.title
       || (openChatTitle?.id === chatId ? openChatTitle.title : null)
+  } else if (assistantConversationId) {
+    pageTitle = openChatTitle?.id === assistantConversationId ? openChatTitle.title : 'Research Workspace'
+  } else if (location.pathname.startsWith('/assistant')) {
+    pageTitle = 'Research Workspace'
   } else if (projectId) {
     pageTitle = projects.find((project) => project.id === projectId)?.name
   } else if (location.pathname === '/') {
@@ -335,14 +342,12 @@ export default function UserLayout() {
         id="user-sidebar"
         aria-label="User navigation"
         style={{ '--sidebar-width': `${sidebar.width}px` }}
-        className={`fixed inset-y-0 left-0 z-50 flex h-screen h-dvh shrink-0 w-72 flex-col overflow-hidden border-r border-slate-200 bg-slate-50 shadow-xl transition-[width,transform] duration-200 ease-out md:relative md:z-auto md:w-[var(--sidebar-width)] md:translate-x-0 md:shadow-none ${
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full'
-        } ${sidebar.isResizing ? 'md:select-none md:transition-none' : ''}`}
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen h-dvh shrink-0 w-72 flex-col overflow-hidden border-r border-slate-200 bg-slate-50 shadow-xl transition-[width,transform] duration-200 ease-out md:relative md:z-auto md:w-[var(--sidebar-width)] md:translate-x-0 md:shadow-none ${isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+          } ${sidebar.isResizing ? 'md:select-none md:transition-none' : ''}`}
       >
         {/* Pinned top section: brand header with the sidebar open/close control */}
-        <div className={`flex h-14 shrink-0 items-center ${
-          isCompact ? 'justify-center px-2' : 'gap-2 px-3'
-        }`}>
+        <div className={`flex h-14 shrink-0 items-center ${isCompact ? 'justify-center px-2' : 'gap-2 px-3'
+          }`}>
           {isCompact ? (
             // Rail: the logo doubles as the "open sidebar" button; hovering swaps in the panel icon.
             <button
@@ -400,9 +405,8 @@ export default function UserLayout() {
             }}
             title={isCompact ? 'New chat' : undefined}
             aria-label="New chat"
-            className={`flex min-h-11 w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${
-              isCompact ? 'justify-center px-0' : 'gap-3 px-3'
-            }`}
+            className={`flex min-h-11 w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${isCompact ? 'justify-center px-0' : 'gap-3 px-3'
+              }`}
           >
             <SquarePen size={19} className="shrink-0" />
             {!isCompact && <span className="min-w-0 truncate">New chat</span>}
@@ -417,9 +421,8 @@ export default function UserLayout() {
               title={isCompact ? 'Search chats (Ctrl+Shift+K)' : 'Ctrl+Shift+K'}
               aria-label="Search chats"
               aria-keyshortcuts="Control+Shift+K"
-              className={`flex min-h-11 w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${
-                isCompact ? 'justify-center px-0' : 'gap-3 px-3'
-              }`}
+              className={`flex min-h-11 w-full items-center rounded-lg text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${isCompact ? 'justify-center px-0' : 'gap-3 px-3'
+                }`}
             >
               <Search size={19} className="shrink-0" />
               {!isCompact && <span className="min-w-0 truncate">Search chats</span>}
@@ -442,8 +445,7 @@ export default function UserLayout() {
               aria-label={label}
               onClick={() => setIsMobileOpen(false)}
               className={({ isActive }) =>
-                `mt-1 flex min-h-11 items-center rounded-lg text-sm font-medium transition-colors ${
-                  isCompact ? 'justify-center px-0' : 'gap-3 px-3'
+                `mt-1 flex min-h-11 items-center rounded-lg text-sm font-medium transition-colors ${isCompact ? 'justify-center px-0' : 'gap-3 px-3'
                 } ${isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`
               }
             >
@@ -468,150 +470,149 @@ export default function UserLayout() {
           )}
 
           {!isGuest && (<>
-          <div className="mt-6 border-t border-slate-100 pt-4">
-            {isCompact ? (
-              <RailButton label="Projects" Icon={Folder} onClick={() => openSection(setProjectsOpen)} />
-            ) : (
-            <div className="flex items-center justify-between px-2">
-              <button type="button" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen} className="flex min-h-9 items-center gap-2 rounded-lg pr-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
-                {projectsOpen ? <ChevronDown size={16} className="text-slate-400" /> : <ChevronRight size={16} className="text-slate-400" />}
-                <span>Projects</span>
-              </button>
-              <button type="button" onClick={() => openProjectDialog()} title="Create project" aria-label="Create project" className="rounded-lg p-2 text-slate-500 opacity-70 transition hover:bg-indigo-50 hover:text-indigo-700 hover:opacity-100"><Plus size={17} /></button>
-            </div>
-            )}
-            {projectsOpen && !isCompact && <div className="mt-1 space-y-1">
-              {projects.map((project) => <div key={project.id} className={`group relative ${projectMenu === project.id ? 'z-30' : ''}`}>
-                <NavLink to={`/projects/${project.id}`} title={project.name} onClick={() => setIsMobileOpen(false)} className={({ isActive }) => `flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm transition ${isActive ? 'bg-indigo-50 font-medium text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}>
-                  <Folder size={16} className="shrink-0 text-slate-400 group-hover:text-indigo-500" />
-                  <span className="min-w-0 flex-1 truncate pr-14">{project.name}</span>
-                </NavLink>
-                <div className={`absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-slate-100 pl-1 transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 ${projectMenu === project.id ? 'opacity-100' : 'opacity-0'}`}>
-                  <button type="button" title="Create project" aria-label={`Create project from ${project.name}`} onClick={() => openProjectDialog()} className="rounded p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-700"><Plus size={14} /></button>
-                  <button type="button" title="Project options" aria-label={`Options for ${project.name}`} aria-expanded={projectMenu === project.id} onClick={() => setProjectMenu((current) => current === project.id ? null : project.id)} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><MoreHorizontal size={15} /></button>
-                  {projectMenu === project.id && <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
-                    <button type="button" onClick={() => openProjectDialog(project)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50"><Pencil size={14} /> Rename</button>
-                    <button type="button" onClick={() => askToDelete('project', project)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-red-600 hover:bg-red-50"><Trash2 size={14} /> Delete</button>
-                  </div>}
-                </div>
-              </div>)}
-              {!projects.length && <p className="px-3 py-2 text-xs leading-5 text-slate-400">Your research projects will appear here.</p>}
-            </div>}
-          </div>
-
-          {/* Recents: saved research sessions. The rail shows a shortcut that opens the sidebar. */}
-          {isCompact && (
-            <div className="mt-1">
-              <RailButton label="Recents" Icon={History} onClick={() => openSection(setRecentsOpen)} />
-            </div>
-          )}
-          {!isCompact && (
-            <div className="mt-4 border-t border-slate-100 pt-4">
-              <button
-                type="button"
-                onClick={() => setRecentsOpen((open) => !open)}
-                aria-expanded={recentsOpen}
-                className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                {recentsOpen ? <ChevronDown size={16} className="text-slate-400" /> : <ChevronRight size={16} className="text-slate-400" />}
-                <span>Recents</span>
-              </button>
-
-              {recentsOpen && (
-                <div className="mt-1 space-y-0.5">
-                  {recents.map((item) => {
-                    const isRenaming = renamingId === item.id
-                    const menuOpen = recentMenu === item.id
-                    return (
-                      <div key={item.id} className={`group relative ${menuOpen ? 'z-30' : ''}`}>
-                        {isRenaming ? (
-                          <form onSubmit={(event) => { event.preventDefault(); submitRename(item) }}>
-                            <input
-                              autoFocus
-                              maxLength={200}
-                              value={renameValue}
-                              onChange={(event) => setRenameValue(event.target.value)}
-                              onBlur={() => submitRename(item)}
-                              onKeyDown={(event) => { if (event.key === 'Escape') setRenamingId(null) }}
-                              aria-label="Session title"
-                              className="w-full rounded-lg border border-indigo-300 bg-white px-2 py-2 text-sm text-slate-800 outline-none ring-4 ring-indigo-100"
-                            />
-                          </form>
-                        ) : (
-                          <NavLink
-                            to={`/research/${item.id}`}
-                            title={item.title}
-                            onClick={() => setIsMobileOpen(false)}
-                            className={({ isActive }) => `flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm transition ${
-                              isActive ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                            }`}
-                          >
-                            {item.pinned && <Pin size={12} className="shrink-0 text-indigo-500" aria-label="Pinned" />}
-                            <span className="min-w-0 flex-1 truncate pr-6">{item.title}</span>
-                          </NavLink>
-                        )}
-
-                        {!isRenaming && (
-                          <div data-recent-menu className="absolute right-1 top-1/2 -translate-y-1/2">
-                            <button
-                              type="button"
-                              title="Options"
-                              aria-label={`Options for ${item.title}`}
-                              aria-expanded={menuOpen}
-                              onClick={() => setRecentMenu(menuOpen ? null : item.id)}
-                              className={`rounded-md p-1 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${menuOpen ? 'opacity-100' : 'opacity-0'}`}
-                            >
-                              <MoreHorizontal size={15} />
-                            </button>
-                            {menuOpen && (
-                              <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
-                                <button type="button" onClick={() => togglePinRecent(item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
-                                  {item.pinned ? <><PinOff size={14} /> Unpin</> : <><Pin size={14} /> Pin</>}
-                                </button>
-                                <button type="button" onClick={() => { setRecentMenu(null); setShareTarget({ id: item.id, title: item.title }) }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
-                                  <Share2 size={14} /> Share
-                                </button>
-                                <button type="button" onClick={() => startRename(item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
-                                  <Pencil size={14} /> Rename
-                                </button>
-                                <button type="button" onClick={() => askToDelete('recent', item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-red-600 hover:bg-red-50">
-                                  <Trash2 size={14} /> Delete
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-
-                  {recentsLoading && !recents.length && (
-                    <div className="space-y-2 px-2 py-1" aria-label="Loading recents">
-                      {[0, 1, 2].map((index) => <div key={index} className="h-3.5 animate-pulse rounded bg-slate-100" style={{ width: `${85 - index * 15}%` }} />)}
-                    </div>
-                  )}
-                  {!recentsLoading && recentsError && (
-                    <button type="button" onClick={() => loadRecents()} className="px-2 py-1.5 text-left text-xs text-slate-400 hover:text-indigo-600">
-                      Couldn’t load recents. Retry
-                    </button>
-                  )}
-                  {!recentsLoading && !recentsError && !recents.length && (
-                    <p className="px-2 py-1.5 text-xs leading-5 text-slate-400">Your searches will appear here.</p>
-                  )}
-                  {recentsHasMore && (
-                    <button
-                      type="button"
-                      disabled={recentsLoading}
-                      onClick={() => loadRecents({ offset: recents.length })}
-                      className="px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-indigo-600 disabled:opacity-50"
-                    >
-                      {recentsLoading ? 'Loading…' : 'Show more'}
-                    </button>
-                  )}
+            <div className="mt-6 border-t border-slate-100 pt-4">
+              {isCompact ? (
+                <RailButton label="Projects" Icon={Folder} onClick={() => openSection(setProjectsOpen)} />
+              ) : (
+                <div className="flex items-center justify-between px-2">
+                  <button type="button" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen} className="flex min-h-9 items-center gap-2 rounded-lg pr-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+                    {projectsOpen ? <ChevronDown size={16} className="text-slate-400" /> : <ChevronRight size={16} className="text-slate-400" />}
+                    <span>Projects</span>
+                  </button>
+                  <button type="button" onClick={() => openProjectDialog()} title="Create project" aria-label="Create project" className="rounded-lg p-2 text-slate-500 opacity-70 transition hover:bg-indigo-50 hover:text-indigo-700 hover:opacity-100"><Plus size={17} /></button>
                 </div>
               )}
+              {projectsOpen && !isCompact && <div className="mt-1 space-y-1">
+                {projects.map((project) => <div key={project.id} className={`group relative ${projectMenu === project.id ? 'z-30' : ''}`}>
+                  <NavLink to={`/projects/${project.id}`} title={project.name} onClick={() => setIsMobileOpen(false)} className={({ isActive }) => `flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm transition ${isActive ? 'bg-indigo-50 font-medium text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}>
+                    <Folder size={16} className="shrink-0 text-slate-400 group-hover:text-indigo-500" />
+                    <span className="min-w-0 flex-1 truncate pr-14">{project.name}</span>
+                  </NavLink>
+                  <div className={`absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-slate-100 pl-1 transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 ${projectMenu === project.id ? 'opacity-100' : 'opacity-0'}`}>
+                    <button type="button" title="Create project" aria-label={`Create project from ${project.name}`} onClick={() => openProjectDialog()} className="rounded p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-700"><Plus size={14} /></button>
+                    <button type="button" title="Project options" aria-label={`Options for ${project.name}`} aria-expanded={projectMenu === project.id} onClick={() => setProjectMenu((current) => current === project.id ? null : project.id)} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><MoreHorizontal size={15} /></button>
+                    {projectMenu === project.id && <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+                      <button type="button" onClick={() => openProjectDialog(project)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50"><Pencil size={14} /> Rename</button>
+                      <button type="button" onClick={() => askToDelete('project', project)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-red-600 hover:bg-red-50"><Trash2 size={14} /> Delete</button>
+                    </div>}
+                  </div>
+                </div>)}
+                {!projects.length && <p className="px-3 py-2 text-xs leading-5 text-slate-400">Your research projects will appear here.</p>}
+              </div>}
             </div>
-          )}
+
+            {/* Recents: saved research sessions. The rail shows a shortcut that opens the sidebar. */}
+            {isCompact && (
+              <div className="mt-1">
+                <RailButton label="Recents" Icon={History} onClick={() => openSection(setRecentsOpen)} />
+              </div>
+            )}
+            {!isCompact && (
+              <div className="mt-4 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setRecentsOpen((open) => !open)}
+                  aria-expanded={recentsOpen}
+                  className="flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {recentsOpen ? <ChevronDown size={16} className="text-slate-400" /> : <ChevronRight size={16} className="text-slate-400" />}
+                  <span>Recents</span>
+                </button>
+
+                {recentsOpen && (
+                  <div className="mt-1 space-y-0.5">
+                    {recents.map((item) => {
+                      const isRenaming = renamingId === item.id
+                      const menuOpen = recentMenu === item.id
+                      return (
+                        <div key={item.id} className={`group relative ${menuOpen ? 'z-30' : ''}`}>
+                          {isRenaming ? (
+                            <form onSubmit={(event) => { event.preventDefault(); submitRename(item) }}>
+                              <input
+                                autoFocus
+                                maxLength={200}
+                                value={renameValue}
+                                onChange={(event) => setRenameValue(event.target.value)}
+                                onBlur={() => submitRename(item)}
+                                onKeyDown={(event) => { if (event.key === 'Escape') setRenamingId(null) }}
+                                aria-label="Session title"
+                                className="w-full rounded-lg border border-indigo-300 bg-white px-2 py-2 text-sm text-slate-800 outline-none ring-4 ring-indigo-100"
+                              />
+                            </form>
+                          ) : (
+                            <NavLink
+                              to={`/research/${item.id}`}
+                              title={item.title}
+                              onClick={() => setIsMobileOpen(false)}
+                              className={({ isActive }) => `flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm transition ${isActive ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                                }`}
+                            >
+                              {item.pinned && <Pin size={12} className="shrink-0 text-indigo-500" aria-label="Pinned" />}
+                              <span className="min-w-0 flex-1 truncate pr-6">{item.title}</span>
+                            </NavLink>
+                          )}
+
+                          {!isRenaming && (
+                            <div data-recent-menu className="absolute right-1 top-1/2 -translate-y-1/2">
+                              <button
+                                type="button"
+                                title="Options"
+                                aria-label={`Options for ${item.title}`}
+                                aria-expanded={menuOpen}
+                                onClick={() => setRecentMenu(menuOpen ? null : item.id)}
+                                className={`rounded-md p-1 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${menuOpen ? 'opacity-100' : 'opacity-0'}`}
+                              >
+                                <MoreHorizontal size={15} />
+                              </button>
+                              {menuOpen && (
+                                <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+                                  <button type="button" onClick={() => togglePinRecent(item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
+                                    {item.pinned ? <><PinOff size={14} /> Unpin</> : <><Pin size={14} /> Pin</>}
+                                  </button>
+                                  <button type="button" onClick={() => { setRecentMenu(null); setShareTarget({ id: item.id, title: item.title }) }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
+                                    <Share2 size={14} /> Share
+                                  </button>
+                                  <button type="button" onClick={() => startRename(item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
+                                    <Pencil size={14} /> Rename
+                                  </button>
+                                  <button type="button" onClick={() => askToDelete('recent', item)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-red-600 hover:bg-red-50">
+                                    <Trash2 size={14} /> Delete
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+
+                    {recentsLoading && !recents.length && (
+                      <div className="space-y-2 px-2 py-1" aria-label="Loading recents">
+                        {[0, 1, 2].map((index) => <div key={index} className="h-3.5 animate-pulse rounded bg-slate-100" style={{ width: `${85 - index * 15}%` }} />)}
+                      </div>
+                    )}
+                    {!recentsLoading && recentsError && (
+                      <button type="button" onClick={() => loadRecents()} className="px-2 py-1.5 text-left text-xs text-slate-400 hover:text-indigo-600">
+                        Couldn’t load recents. Retry
+                      </button>
+                    )}
+                    {!recentsLoading && !recentsError && !recents.length && (
+                      <p className="px-2 py-1.5 text-xs leading-5 text-slate-400">Your searches will appear here.</p>
+                    )}
+                    {recentsHasMore && (
+                      <button
+                        type="button"
+                        disabled={recentsLoading}
+                        onClick={() => loadRecents({ offset: recents.length })}
+                        className="px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-indigo-600 disabled:opacity-50"
+                      >
+                        {recentsLoading ? 'Loading…' : 'Show more'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </>)}
         </nav>
 
@@ -632,38 +633,45 @@ export default function UserLayout() {
       </aside>
 
       <div className="flex h-screen h-dvh min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Borderless top row: no title bar, just the controls floating over the page */}
-        <header className="flex h-14 shrink-0 items-center justify-between bg-transparent px-4 sm:px-6">
-          <div className="flex min-w-0 items-center">
-            <button
-              type="button"
-              onClick={() => setIsMobileOpen(true)}
-              aria-label="Open navigation menu"
-              aria-expanded={isMobileOpen}
-              aria-controls="user-sidebar"
-              className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 md:hidden"
-            >
-              <Menu size={21} />
-            </button>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {/* An open saved chat can be shared as a read-only link */}
-            {!isGuest && chatId && (
+        {/* Borderless top row for non-workspace pages; ProjectWorkspace renders its own unified header */}
+        {!isWorkspacePage && (
+          <header className="flex h-14 shrink-0 items-center justify-between bg-transparent px-3 sm:px-5">
+            <div className="flex min-w-0 items-center">
               <button
                 type="button"
-                onClick={() => setShareTarget({ id: chatId, title: pageTitle })}
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+                onClick={() => setIsMobileOpen(true)}
+                aria-label="Open navigation menu"
+                aria-expanded={isMobileOpen}
+                aria-controls="user-sidebar"
+                className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 md:hidden"
               >
-                <Share2 size={15} /> Share
+                <Menu size={21} />
               </button>
-            )}
-            {isGuest && <GuestHeaderActions />}
-          </div>
-        </header>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <span className="hidden sm:inline">Research Agent</span>
+              </div>
+              <ThemeToggle />
+              {/* An open saved chat can be shared as a read-only link */}
+              {!isGuest && chatId && (
+                <button
+                  type="button"
+                  onClick={() => setShareTarget({ id: chatId, title: pageTitle })}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+                >
+                  <Share2 size={15} /> Share
+                </button>
+              )}
+              {isGuest && <GuestHeaderActions />}
+            </div>
+          </header>
+        )}
 
-        {/* The search workspace manages its own scroll area and docked composer. */}
-        <main className={`relative min-h-0 min-w-0 flex-1 ${isSearchPage ? 'overflow-clip' : 'overflow-y-auto overscroll-contain'} ${isProjectPage || isSearchPage ? 'p-0' : 'p-4 sm:p-6 lg:p-8'}`}>
-          <Outlet context={{ projects, setProjects, refreshRecents: loadRecents, setOpenChatTitle }} />
+        {/* The search and project workspaces manage their own scroll area and docked composer. */}
+        <main className={`relative min-h-0 min-w-0 flex-1 ${isSearchPage || isWorkspacePage ? 'overflow-clip' : 'overflow-y-auto overscroll-contain'} ${isSearchPage || isWorkspacePage ? 'p-0' : 'p-4 sm:p-6 lg:p-8'}`}>
+          <Outlet context={{ projects, setProjects, refreshRecents: loadRecents, setOpenChatTitle, openMobileMenu: () => setIsMobileOpen(true) }} />
         </main>
       </div>
       {searchOpen && (

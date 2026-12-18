@@ -50,6 +50,7 @@ function App() {
                 <Route path="/paper-analysis" element={<PaperAnalysis />} />
                 <Route path="/paper-gap-analyzer" element={<PaperGapAnalyzer />} />
                 <Route path="/cross-paper-analysis" element={<CrossPaperAnalysis />} />
+                <Route path="/assistant/:conversationId?" element={<ProjectWorkspace />} />
                 <Route path="/projects/:projectId" element={<ProjectWorkspace />} />
               </Route>
             </Route>

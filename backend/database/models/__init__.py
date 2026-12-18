@@ -8,6 +8,11 @@ from database.models.research_session import ResearchSession, ResearchSessionEnt
 from database.models.user import AuthSession, User
 from database.models.email_code import EmailCode
 from database.models.shared_chat import SharedChat
+from database.models.research_workspace import (
+    ResearchProject, ResearchProjectPaper, ResearchProjectReport,
+    ResearchConversation, ResearchChatMessage, ResearchAgentExecution,
+    ResearchNote,
+)
 
 __all__ = [
     "Document",
@@ -18,8 +23,4 @@ __all__ = [
     "AnalysisReport",
     "ResearchSession",
     "ResearchSessionEntry",
-    "User",
-    "AuthSession",
-    "EmailCode",
-    "SharedChat",
 ]

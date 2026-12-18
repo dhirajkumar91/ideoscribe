@@ -4,6 +4,8 @@ import json
 from unittest.mock import patch
 
 import pytest
+import search.search_summarizer as summarizer
+from key_pool import KeyPool
 
 from search.search_summarizer import (
     STATUS_EXTRACTIVE,
@@ -21,6 +23,12 @@ from search.search_summarizer import (
 )
 
 COVID_QUERY = "Impact of covid 19 in India"
+
+
+@pytest.fixture(autouse=True)
+def _disable_live_provider_pacing(monkeypatch):
+    """Unit tests mock provider calls and should not inherit production pacing."""
+    monkeypatch.setattr(summarizer, "_wait_for_generation_slot", lambda: None)
 
 # Full stored chunks simulating a rich COVID-19 India document (all sections,
 # not just the top-2 diversified snippets returned by search).
@@ -394,7 +402,7 @@ def test_summary_strips_uncitable_hallucinations(monkeypatch, model_response, fu
     )
     monkeypatch.setattr(
         "search.search_summarizer._run_with_timeout",
-        lambda client, model, contents: _Response(),
+        lambda client, model, contents: (_Response(), "gemini-3.8-flash"),
     )
 
     summary = build_summary(
@@ -586,6 +594,10 @@ def test_summary_response_shape_matches_schema():
 def test_groq_primary_path_when_key_set(monkeypatch, full_doc_evidence, groq_response):
     """When GROQ_API_KEY is present, Groq is the primary provider and its
     result is used without calling Gemini."""
+    # This unit test mocks the HTTP call, so use a placeholder configuration
+    # key and never make an external request.
+    monkeypatch.setattr(summarizer, "GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setattr(summarizer, "GROQ_KEY_POOL", KeyPool(["test-groq-key"]))
     monkeypatch.setattr(
         "search.search_summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {

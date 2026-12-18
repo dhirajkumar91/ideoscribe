@@ -9,6 +9,13 @@ from database.models import (
     DocumentTable,
     DocumentPage,
     AnalysisReport,
+    ResearchProject,
+    ResearchProjectPaper,
+    ResearchProjectReport,
+    ResearchConversation,
+    ResearchChatMessage,
+    ResearchAgentExecution,
+    ResearchNote,
 )
 from database.session import DATABASE_URL, engine
 

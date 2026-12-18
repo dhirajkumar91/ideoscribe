@@ -229,7 +229,10 @@ def test_search_research_papers_and_api_schema_compatibility(
     assert [t["table_id"] for t in res["relevant_tables"]] == ["t1"]
 
     with patch("api.routes.search.search_research_papers", return_value=res):
-        api_payload = search_endpoint(SearchRequest(query="machine learning healthcare", limit=10))
+        api_payload = search_endpoint(SearchRequest(
+            query="machine learning healthcare", limit=10,
+            include_summaries=False,
+        ))
         validated = SearchResponse.model_validate(api_payload)
         assert validated.total_results == 1
         assert validated.total_tables == 1

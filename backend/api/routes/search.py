@@ -338,18 +338,30 @@ SESSION_FULL_DETAIL = (
 )
 def search_endpoint(
     request: SearchRequest,
-    background_tasks: BackgroundTasks,
+    background_tasks: BackgroundTasks = None,
     client_id: str | None = Depends(optional_client_id),
 ):
+    # FastAPI injects the actual client ID. Direct unit-test calls do not,
+    # so treat the Depends marker as an unauthenticated call.
+    if not isinstance(client_id, str):
+        client_id = None
+
+    if background_tasks is None:
+        background_tasks = BackgroundTasks()
+
     continue_session = bool(client_id and request.session_id)
 
     # Refuse a full chat before running the (expensive) search.
     if continue_session:
         try:
             existing = count_entries(client_id, request.session_id)
-        except Exception as exc:  # noqa: BLE001 - checked again when saving
-            print(f"[RECENTS] Could not count session entries: {type(exc).__name__}: {exc}")
+        except Exception as exc:
+            print(
+                f"[RECENTS] Could not count session entries: "
+                f"{type(exc).__name__}: {exc}"
+            )
             existing = None
+
         if existing is not None and existing >= MAX_ENTRIES_PER_SESSION:
             raise HTTPException(status_code=409, detail=SESSION_FULL_DETAIL)
 
@@ -359,12 +371,18 @@ def search_endpoint(
         return payload
 
     # Save to the caller's Recents. The cached payload is shared between
-    # requests, so ids go on a copy. Saving never fails the search itself,
-    # except that a full chat is reported (the limit is a product rule).
+    # requests, so IDs go on a copy.
     query = payload.get("query") or request.query.strip()
+
     try:
         if continue_session:
-            appended = append_search_entry(client_id, request.session_id, query, payload)
+            appended = append_search_entry(
+                client_id,
+                request.session_id,
+                query,
+                payload,
+            )
+
             if appended is not None:
                 entry_id, entry_count = appended
                 return {
@@ -373,7 +391,8 @@ def search_endpoint(
                     "entry_id": entry_id,
                     "entry_count": entry_count,
                 }
-            # The session was deleted meanwhile: start a new one instead.
+
+            # Session was deleted meanwhile: create a new one.
 
         session_id, entry_id = create_search_session(
             owner_id=client_id,
@@ -381,17 +400,38 @@ def search_endpoint(
             snapshot=payload,
             title=fallback_title(query),
         )
+
     except SessionFullError as exc:
-        raise HTTPException(status_code=409, detail=SESSION_FULL_DETAIL) from exc
-    except Exception as exc:  # noqa: BLE001
-        print(f"[RECENTS] Could not save search: {type(exc).__name__}: {exc}")
+        raise HTTPException(
+            status_code=409,
+            detail=SESSION_FULL_DETAIL,
+        ) from exc
+
+    except Exception as exc:
+        print(
+            f"[RECENTS] Could not save search: "
+            f"{type(exc).__name__}: {exc}"
+        )
         return payload
 
-    paper_titles = [paper.get("title") for paper in payload.get("results", [])]
-    background_tasks.add_task(_store_generated_title, session_id, query, paper_titles)
+    paper_titles = [
+        paper.get("title")
+        for paper in payload.get("results", [])
+    ]
 
-    return {**payload, "session_id": session_id, "entry_id": entry_id, "entry_count": 1}
+    background_tasks.add_task(
+        _store_generated_title,
+        session_id,
+        query,
+        paper_titles,
+    )
 
+    return {
+        **payload,
+        "session_id": session_id,
+        "entry_id": entry_id,
+        "entry_count": 1,
+    }
 
 def _run_search(request: SearchRequest):
     try:

@@ -11,6 +11,12 @@ from search.semantic_search_service import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _disable_environment_configured_figure_search(monkeypatch):
+    """These tests cover text/table retrieval and have no database fixture."""
+    monkeypatch.setattr("search.semantic_search_service.FIGURE_SEARCH_ENABLED", False)
+
+
 def test_empty_query():
     with pytest.raises(ValueError, match="Search query cannot be empty"):
         search_documents("")

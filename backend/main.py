@@ -15,6 +15,7 @@ from api.routes.figures import router as figures_router
 from api.routes.research_gap import router as research_gap_router
 from api.routes.quick_tools import router as quick_tools_router
 from api.routes.activity import router as activity_router
+from api.routes.research_workspace import router as research_workspace_router
 from api.routes.speech import router as speech_router
 from api.routes.auth import router as auth_router
 from api.routes.users import router as users_router
@@ -212,6 +213,13 @@ app.include_router(
     prefix="/api/v1/quick-tools",
     tags=["Quick Tools"],
     dependencies=SIGNED_IN,
+)
+
+# Research-only workspace sync, report, note, and conversation APIs.
+app.include_router(
+    research_workspace_router,
+    prefix="/api/v1/research",
+    tags=["Research Workspace"],
 )
 
 app.include_router(
