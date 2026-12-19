@@ -316,22 +316,6 @@ def create_server(config: MCPConfig | None = None, *, provider: Any | None = Non
             return _public_error(exc)
 
     @app.tool()
-    def defer_gap(owner_id: str, gap_id: str, reason: str = "") -> dict[str, Any]:
-        """Defer a gap for later investigation while preserving its history and conversation."""
-        try:
-            return _gap_service().repo.defer_gap(owner_id, gap_id, reason=reason)
-        except Exception as exc:
-            return _public_error(exc)
-
-    @app.tool()
-    def reject_gap(owner_id: str, gap_id: str, reason: str) -> dict[str, Any]:
-        """Reject an invalid or unsupported gap with an explicit reason."""
-        try:
-            return _gap_service().repo.reject_gap(owner_id, gap_id, reason=reason)
-        except Exception as exc:
-            return _public_error(exc)
-
-    @app.tool()
     def discard_gap(owner_id: str, gap_id: str, reason: str = "") -> dict[str, Any]:
         """Soft-delete a gap from active consideration (preserves full audit trail)."""
         try:
@@ -341,15 +325,23 @@ def create_server(config: MCPConfig | None = None, *, provider: Any | None = Non
 
     @app.tool()
     def restore_gap(owner_id: str, gap_id: str, reason: str = "") -> dict[str, Any]:
-        """Restore a soft-deleted gap back to active investigation."""
+        """Restore a soft-deleted gap back to active status."""
         try:
             return _gap_service().repo.restore_gap(owner_id, gap_id, reason=reason)
         except Exception as exc:
             return _public_error(exc)
 
     @app.tool()
+    def reopen_gap(owner_id: str, gap_id: str, reason: str = "") -> dict[str, Any]:
+        """Reopen a verified gap back into investigating status."""
+        try:
+            return _gap_service().repo.reopen_gap(owner_id, gap_id, reason=reason)
+        except Exception as exc:
+            return _public_error(exc)
+
+    @app.tool()
     def finalize_gap(owner_id: str, gap_id: str, final_notes: str = "", confirmed: bool = True) -> dict[str, Any]:
-        """Create an immutable finalized snapshot eligible for downstream research development."""
+        """Create an immutable approved snapshot and promote gap status to verified for research development."""
         try:
             return _gap_service().repo.finalize_gap(owner_id, gap_id, final_notes=final_notes, confirmed=confirmed)
         except Exception as exc:
@@ -357,7 +349,7 @@ def create_server(config: MCPConfig | None = None, *, provider: Any | None = Non
 
     @app.tool()
     def start_research_development(owner_id: str, gap_id: str, count: int = 2) -> dict[str, Any]:
-        """Handoff a finalized gap snapshot into Phase 1 hypothesis generation and research lifecycle."""
+        """Handoff a verified gap snapshot into Phase 1 hypothesis generation and research lifecycle."""
         try:
             return _gap_service().proceed_to_hypothesis_development(owner_id, gap_id, count=count)
         except Exception as exc:

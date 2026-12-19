@@ -76,7 +76,7 @@ class GapInvestigationService:
         max_web_results: int = 5,
     ) -> dict[str, Any]:
         gap = self.repo.get_gap_detail(owner_id, gap_id)
-        prev_status = self.repo.set_verification_in_progress(owner_id, gap_id)
+        prev_status = self.repo.begin_verification(owner_id, gap_id)
         ctx = OwnershipContext(owner_id=owner_id, project_id=gap["project_id"], scope="project")
         try:
             report_payload = self.verification_modes.verify(
@@ -97,10 +97,10 @@ class GapInvestigationService:
                 previous_status_before_run=prev_status,
             )
         except Exception:
-            # Restore previous non-in-progress state if verification aborts
+            # Restore previous canonical state if verification aborted before saving
             try:
-                if prev_status in {"identified", "selected", "under_investigation", "verification_completed", "refinement_pending"}:
-                    self.repo.reopen_gap(owner_id, gap_id, reason="Verification interrupted; restored to active investigation")
+                if prev_status == "active":
+                    self.repo.return_to_active(owner_id, gap_id, reason="Verification interrupted; restored to active")
             except Exception:
                 pass
             raise
@@ -384,70 +384,34 @@ class GapInvestigationService:
         use_llm: bool = True,
         manual_hypothesis: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Handoff an explicitly finalized gap snapshot into Phase 1 ResearchHypothesis creation."""
-        gap = self.repo.assert_finalized_for_development(owner_id, gap_id)
-        snap = gap.get("finalized_snapshot")
-        if not snap:
-            raise ResearchInputValidationError("Finalized gap snapshot is missing.")
+        """Handoff an explicitly verified & approved immutable snapshot into a GapDevelopmentWorkspace."""
+        from adapters.persistence.postgres_gap_development import PostgresGapDevelopmentRepository
+        from research_core.services.gap_development.service import GapDevelopmentService
 
-        ctx = OwnershipContext(owner_id=owner_id, project_id=gap["project_id"], scope="project")
-        hypothesis_svc = HypothesisService(self.provider)
-        latest_ver = gap["verification_reports"][0] if gap.get("verification_reports") else None
-        ver_model = GapVerificationReportData.model_validate({
-            "project_id": gap["project_id"],
-            "owner_id": owner_id,
-            "gap_id": gap["external_gap_key"],
-            "gap_title": snap["title"],
-            "gap_description": snap["description"],
-            "verification_status": latest_ver["verification_status"] if latest_ver else "inconclusive",
-            "novelty_verdict": latest_ver["novelty_verdict"] if latest_ver else "requires_further_verification",
-            "summary": latest_ver["summary"] if latest_ver else snap.get("final_notes") or snap["description"],
-            "supporting_count": len(snap.get("supporting_evidence") or []),
-            "contradicting_count": len(snap.get("contradicting_evidence") or []),
-        })
+        dev_repo = PostgresGapDevelopmentRepository(session_factory=self.repo._session_factory)
+        dev_service = GapDevelopmentService(dev_repo, provider=self.provider)
+        started = dev_service.start_development(owner_id, gap_id)
+        ws = started["workspace"]
+        bundle = dev_service.eligibility.verify_gap_eligible_for_development(owner_id, gap_id)
 
         saved_hypotheses: list[dict[str, Any]] = []
         if manual_hypothesis:
-            created = hypothesis_svc.create_hypothesis(
-                {
-                    **manual_hypothesis,
-                    "project_id": gap["project_id"],
-                    "source_gap_id": gap["external_gap_key"],
-                    "verification_report_id": latest_ver["id"] if latest_ver else None,
-                    "research_gap_id": gap["id"],
-                    "gap_version_id": snap["gap_version_id"],
-                    "finalized_snapshot_id": snap["id"],
-                },
-                owner_id=owner_id,
-                ownership_context=ctx,
-            )
-            saved_hypotheses.append(self.lifecycle_repo.save_hypothesis(created))
+            res = dev_service.create_hypothesis(owner_id, ws["id"], manual_hypothesis)
+            saved_hypotheses.append(res["hypothesis"])
+            ws = res["workspace"]
         elif use_llm:
-            generated = hypothesis_svc.generate_hypotheses(
-                project_id=gap["project_id"],
-                owner_id=owner_id,
-                source_gap_id=gap["external_gap_key"],
-                gap_title=snap["title"],
-                gap_description=snap["description"],
-                verification_report=ver_model,
-                count=count,
-                ownership_context=ctx,
-            )
-            for hyp in generated:
-                hyp_with_lineage = hyp.model_copy(
-                    update={
-                        "research_gap_id": gap["id"],
-                        "gap_version_id": snap["gap_version_id"],
-                        "finalized_snapshot_id": snap["id"],
-                    }
-                )
-                saved_hypotheses.append(self.lifecycle_repo.save_hypothesis(hyp_with_lineage))
+            res = dev_service.generate_hypotheses(owner_id, ws["id"], count=count)
+            saved_hypotheses.extend(res["hypotheses"])
+            ws = res["workspace"]
 
         return {
             "status": "development_initialized",
-            "gap_id": gap["id"],
-            "finalized_snapshot_id": snap["id"],
-            "gap_version_id": snap["gap_version_id"],
+            "gap_id": bundle.gap_id,
+            "finalized_snapshot_id": bundle.finalized_snapshot_id,
+            "snapshot_digest": bundle.snapshot_digest,
+            "gap_version_id": bundle.gap_version_id,
+            "workspace_id": ws["id"],
+            "workspace": ws,
             "hypotheses": saved_hypotheses,
             "next_steps": [
                 "Review and approve a hypothesis to generate custom/hybrid/pretrained solution designs",

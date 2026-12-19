@@ -40,9 +40,7 @@ class ResearchGap(Base):
         Index("ix_research_gaps_owner_project", "owner_id", "project_id"),
         Index("ix_research_gaps_project_updated", "project_id", "updated_at"),
         CheckConstraint(
-            "status IN ('identified', 'selected', 'under_investigation', "
-            "'verification_in_progress', 'verification_completed', 'refinement_pending', "
-            "'finalized', 'deferred', 'rejected', 'discarded')",
+            "status IN ('active', 'investigating', 'verified', 'discarded')",
             name="ck_research_gaps_valid_status",
         ),
     )
@@ -75,7 +73,7 @@ class ResearchGap(Base):
     known_limitations: Mapped[list] = mapped_column(_JSON_VARIANT, nullable=False, default=list)
     unresolved_assumptions: Mapped[list] = mapped_column(_JSON_VARIANT, nullable=False, default=list)
 
-    status: Mapped[str] = mapped_column(String(40), nullable=False, default="identified", server_default="identified")
+    status: Mapped[str] = mapped_column(String(40), nullable=False, default="active", server_default="active")
     previous_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     current_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)

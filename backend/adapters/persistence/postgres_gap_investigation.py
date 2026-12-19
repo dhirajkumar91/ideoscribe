@@ -40,7 +40,12 @@ from research_core.ownership import (
     ResourceOwnershipRecord,
     authorize_resource_access,
 )
+from research_core.services.gap_development.eligibility import (
+    VerifiedGapEligibilityService,
+    compute_snapshot_checksum,
+)
 from research_core.services.gap_investigation.state_machine import (
+    GAP_LIFECYCLE_STATES,
     allowed_actions_for_state,
     assert_development_eligible,
     validate_state_transition,
@@ -65,8 +70,7 @@ def _utc_now() -> datetime:
 
 
 def _snapshot_checksum(payload: dict[str, Any]) -> str:
-    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return compute_snapshot_checksum(payload)
 
 
 def _authorize_row(owner_id: str, row_owner_id: str, project_id: str, resource_id: str) -> None:
@@ -185,8 +189,36 @@ def _gap_payload(
     sessions: list[dict[str, Any]] | None = None,
     pending_proposals_count: int = 0,
     relationships: list[dict[str, Any]] | None = None,
+    eligibility: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    actions = allowed_actions_for_state(row.status, is_discarded=bool(row.is_discarded))
+    if eligibility is not None:
+        dev_eligible = bool(eligibility["development_eligible"])
+        approved_snapshot_id = eligibility["approved_snapshot_id"]
+        approved_snapshot_version = eligibility["approved_snapshot_version"]
+        eligibility_reason = eligibility["development_eligibility_reason"]
+    else:
+        dev_eligible = bool(
+            row.status == "verified"
+            and not row.is_discarded
+            and row.finalized_snapshot_id is not None
+        )
+        approved_snapshot_id = str(row.finalized_snapshot_id) if (dev_eligible and row.finalized_snapshot_id) else None
+        approved_snapshot_version = row.current_version_number if dev_eligible else None
+        eligibility_reason = (
+            None
+            if dev_eligible
+            else (
+                "Verified research gap is missing an approved immutable snapshot. "
+                "Review verification evidence and complete snapshot approval before starting development."
+                if row.status == "verified" and not row.is_discarded
+                else None
+            )
+        )
+    actions = allowed_actions_for_state(
+        row.status,
+        is_discarded=bool(row.is_discarded),
+        development_eligible=dev_eligible,
+    )
     primary_session = sessions[0] if sessions else None
     return {
         "id": str(row.id),
@@ -214,7 +246,11 @@ def _gap_payload(
         "verification_status": row.last_verification_status,
         "supporting_evidence_count": row.supporting_evidence_count,
         "contradicting_evidence_count": row.contradicting_evidence_count,
-        "finalized": row.status == "finalized" and bool(row.finalized_snapshot_id),
+        "finalized": dev_eligible,
+        "development_eligible": dev_eligible,
+        "approved_snapshot_id": approved_snapshot_id,
+        "approved_snapshot_version": approved_snapshot_version,
+        "development_eligibility_reason": eligibility_reason,
         "finalized_snapshot_id": str(row.finalized_snapshot_id) if row.finalized_snapshot_id else None,
         "finalized_at": row.finalized_at.isoformat() if row.finalized_at else None,
         "finalized_by": row.finalized_by,
@@ -314,6 +350,9 @@ class PostgresGapInvestigationRepository:
         session.flush()
         gap.current_version_id = ver.id
         gap.current_version_number = version_number
+        from research_core.services.chat.context_loader import invalidate_project_context_cache
+
+        invalidate_project_context_cache(str(gap.project_id))
         return ver
 
     def _record_decision(
@@ -343,7 +382,84 @@ class PostgresGapInvestigationRepository:
             metadata_json=metadata or {},
         )
         session.add(decision)
+        from research_core.services.chat.context_loader import invalidate_project_context_cache
+
+        invalidate_project_context_cache(str(gap.project_id))
         return decision
+
+    def _hydrate_snapshot_eligibility_map(self, session, rows: list[ResearchGap]) -> dict[UUID, dict[str, Any]]:
+        """Verify approved snapshots in batch to derive backend development eligibility."""
+        snap_ids = [r.finalized_snapshot_id for r in rows if r.finalized_snapshot_id]
+        snaps_by_id: dict[UUID, GapFinalizedSnapshot] = {}
+        versions_by_id: dict[UUID, ResearchGapVersion] = {}
+        if snap_ids:
+            snap_rows = session.scalars(
+                select(GapFinalizedSnapshot).where(GapFinalizedSnapshot.id.in_(snap_ids))
+            ).all()
+            snaps_by_id = {s.id: s for s in snap_rows}
+            ver_ids = [s.gap_version_id for s in snap_rows if s.gap_version_id]
+            if ver_ids:
+                for vr in session.scalars(
+                    select(ResearchGapVersion).where(ResearchGapVersion.id.in_(ver_ids))
+                ).all():
+                    versions_by_id[vr.id] = vr
+
+        result: dict[UUID, dict[str, Any]] = {}
+        for row in rows:
+            if row.is_discarded or row.status == "discarded":
+                result[row.id] = {
+                    "development_eligible": False,
+                    "approved_snapshot_id": None,
+                    "approved_snapshot_version": None,
+                    "development_eligibility_reason": "Discarded research gaps cannot enter hypothesis and model development.",
+                }
+                continue
+            if row.status != "verified":
+                result[row.id] = {
+                    "development_eligible": False,
+                    "approved_snapshot_id": None,
+                    "approved_snapshot_version": None,
+                    "development_eligibility_reason": (
+                        f"Only verified research gaps with an approved immutable snapshot can enter development "
+                        f"(current status: '{row.status}')."
+                    ),
+                }
+                continue
+            if not row.finalized_snapshot_id:
+                result[row.id] = {
+                    "development_eligible": False,
+                    "approved_snapshot_id": None,
+                    "approved_snapshot_version": None,
+                    "development_eligibility_reason": (
+                        "Verified research gap is missing an approved immutable snapshot. "
+                        "Review verification evidence and complete snapshot approval before starting development."
+                    ),
+                }
+                continue
+            snap = snaps_by_id.get(row.finalized_snapshot_id)
+            try:
+                VerifiedGapEligibilityService.verify_snapshot_integrity(
+                    gap=row,
+                    snapshot=snap,
+                    expected_snapshot_id=str(row.finalized_snapshot_id),
+                )
+            except ResearchInputValidationError as exc:
+                result[row.id] = {
+                    "development_eligible": False,
+                    "approved_snapshot_id": None,
+                    "approved_snapshot_version": None,
+                    "development_eligibility_reason": str(exc),
+                }
+                continue
+            assert snap is not None
+            vr = versions_by_id.get(snap.gap_version_id) if snap.gap_version_id else None
+            result[row.id] = {
+                "development_eligible": True,
+                "approved_snapshot_id": str(snap.id),
+                "approved_snapshot_version": vr.version_number if vr else int(row.current_version_number or 1),
+                "development_eligibility_reason": None,
+            }
+        return result
 
     def _hydrate_gap_extras(self, session, gap_ids: list[UUID]) -> tuple[dict[UUID, list[dict[str, Any]]], dict[UUID, int], dict[UUID, list[dict[str, Any]]]]:
         if not gap_ids:
@@ -456,7 +572,7 @@ class PostgresGapInvestigationRepository:
                     evidence_summary=list(item.get("evidence_summary") or []),
                     known_limitations=list(item.get("known_limitations") or []),
                     unresolved_assumptions=list(item.get("unresolved_assumptions") or []),
-                    status="identified",
+                    status="active",
                 )
                 session.add(gap)
                 session.flush()
@@ -473,7 +589,7 @@ class PostgresGapInvestigationRepository:
                     gap=gap,
                     decision_type="discovered",
                     from_status="none",
-                    to_status="identified",
+                    to_status="active",
                     reason="Initial discovery",
                     notes="",
                     decided_by=owner_id,
@@ -483,18 +599,23 @@ class PostgresGapInvestigationRepository:
                 created_or_matched_ids.append(gap.id)
 
             session.flush()
+            from research_core.services.chat.context_loader import invalidate_project_context_cache
+
+            invalidate_project_context_cache(str(project_uuid))
             rows = session.scalars(
                 select(ResearchGap)
                 .where(ResearchGap.project_id == project_uuid, ResearchGap.owner_id == owner_id)
                 .order_by(desc(ResearchGap.updated_at))
             ).all()
             sessions_map, pending_counts, rels_map = self._hydrate_gap_extras(session, [r.id for r in rows])
+            eligibility_map = self._hydrate_snapshot_eligibility_map(session, rows)
             return [
                 _gap_payload(
                     r,
                     sessions=sessions_map.get(r.id),
                     pending_proposals_count=pending_counts.get(r.id, 0),
                     relationships=rels_map.get(r.id),
+                    eligibility=eligibility_map.get(r.id),
                 )
                 for r in rows
             ]
@@ -518,6 +639,11 @@ class PostgresGapInvestigationRepository:
                 ResearchGap.owner_id == owner_id,
             )
             if status_filter and status_filter != "all":
+                if status_filter not in GAP_LIFECYCLE_STATES:
+                    raise ResearchInputValidationError(
+                        f"Invalid research gap status filter '{status_filter}'. "
+                        f"Allowed values: {', '.join(GAP_LIFECYCLE_STATES)}."
+                    )
                 stmt = stmt.where(ResearchGap.status == status_filter)
             elif not include_discarded:
                 stmt = stmt.where(ResearchGap.is_discarded.is_(False))
@@ -545,12 +671,14 @@ class PostgresGapInvestigationRepository:
                 rows.sort(key=lambda r: r.updated_at.timestamp() if r.updated_at else 0, reverse=True)
 
             sessions_map, pending_counts, rels_map = self._hydrate_gap_extras(session, [r.id for r in rows])
+            eligibility_map = self._hydrate_snapshot_eligibility_map(session, rows)
             return [
                 _gap_payload(
                     r,
                     sessions=sessions_map.get(r.id),
                     pending_proposals_count=pending_counts.get(r.id, 0),
                     relationships=rels_map.get(r.id),
+                    eligibility=eligibility_map.get(r.id),
                 )
                 for r in rows
             ]
@@ -673,11 +801,13 @@ class PostgresGapInvestigationRepository:
             ).all()
 
             sessions_map, pending_counts, rels_map = self._hydrate_gap_extras(session, [gap.id])
+            eligibility_map = self._hydrate_snapshot_eligibility_map(session, [gap])
             payload = _gap_payload(
                 gap,
                 sessions=sessions_map.get(gap.id),
                 pending_proposals_count=pending_counts.get(gap.id, 0),
                 relationships=rels_map.get(gap.id),
+                eligibility=eligibility_map.get(gap.id),
             )
             payload["versions"] = [_gap_version_payload(v) for v in versions]
             payload["decisions"] = [_decision_payload(d) for d in decisions]
@@ -707,23 +837,23 @@ class PostgresGapInvestigationRepository:
         web_search_enabled: bool = False,
         title: str | None = None,
     ) -> dict[str, Any]:
-        """Select gap, transition into under_investigation, and return persistent conversation + context."""
+        """Select gap, transition into investigating when active, and return persistent conversation + context."""
         with self._session_factory.begin() as session:
             gap = self._get_authorized_gap_row(session, owner_id, gap_id)
             if gap.is_discarded or gap.status == "discarded":
                 raise ResearchInputValidationError("Restore a discarded gap before investigating it.")
 
             from_status = gap.status
-            if from_status in {"identified", "selected", "deferred"}:
-                validate_state_transition(from_status, "under_investigation")
+            if from_status == "active":
+                validate_state_transition(from_status, "investigating")
                 gap.previous_status = from_status
-                gap.status = "under_investigation"
+                gap.status = "investigating"
                 self._record_decision(
                     session,
                     gap=gap,
-                    decision_type="start_investigation" if from_status != "deferred" else "resume_deferred",
+                    decision_type="start_investigation",
                     from_status=from_status,
-                    to_status="under_investigation",
+                    to_status="investigating",
                     reason="Opened in interactive gap investigation chat",
                     notes="",
                     decided_by=owner_id,
@@ -874,14 +1004,17 @@ class PostgresGapInvestigationRepository:
             "pending_proposals": [p for p in detail["proposals"] if p["status"] == "pending"][:5],
         }
 
-    def set_verification_in_progress(self, owner_id: str, gap_id: str) -> str:
+    def begin_verification(self, owner_id: str, gap_id: str) -> str:
+        """Ensure an active gap enters 'investigating' before running verification (without auto-verifying)."""
         with self._session_factory.begin() as session:
             gap = self._get_authorized_gap_row(session, owner_id, gap_id)
+            if gap.is_discarded or gap.status == "discarded":
+                raise ResearchInputValidationError("Restore a discarded gap before verifying it.")
             prev = gap.status
-            if prev != "verification_in_progress":
-                validate_state_transition(prev, "verification_in_progress")
+            if prev == "active":
+                validate_state_transition(prev, "investigating")
                 gap.previous_status = prev
-                gap.status = "verification_in_progress"
+                gap.status = "investigating"
                 session.flush()
             return prev
 
@@ -951,13 +1084,12 @@ class PostgresGapInvestigationRepository:
             gap.contradicting_evidence_count = ver_row.contradicting_count + ver_row.potentially_solved_count
 
             from_st = gap.status
-            if from_st == "verification_in_progress":
-                target_st = "verification_completed"
-                validate_state_transition(from_st, target_st)
+            # Verification completion updates the report result only; lifecycle stays 'investigating'
+            # until explicit researcher approval promotes it to 'verified'.
+            if from_st == "active":
+                validate_state_transition(from_st, "investigating")
                 gap.previous_status = previous_status_before_run or from_st
-                gap.status = target_st
-            elif from_st in {"selected", "under_investigation", "refinement_pending"}:
-                gap.status = "verification_completed"
+                gap.status = "investigating"
 
             self._record_decision(
                 session,
@@ -993,10 +1125,10 @@ class PostgresGapInvestigationRepository:
             if gap_id:
                 gap = self._get_authorized_gap_row(session, owner_id, gap_id)
                 gap_uuid = gap.id
-                if gap.status in {"selected", "under_investigation", "verification_completed", "finalized"}:
-                    validate_state_transition(gap.status, "refinement_pending")
-                    gap.previous_status = gap.status
-                    gap.status = "refinement_pending"
+                if gap.status == "active":
+                    validate_state_transition("active", "investigating")
+                    gap.previous_status = "active"
+                    gap.status = "investigating"
             prop = GapProposal(
                 research_gap_id=gap_uuid,
                 project_id=_uuid(project["id"]),
@@ -1057,18 +1189,18 @@ class PostgresGapInvestigationRepository:
                 verification_report_id=gap.latest_verification_report_id,
             )
 
-            # Finalized gaps must re-confirm if edited cleanly in a new version
-            if from_status == "finalized":
-                validate_state_transition("finalized", "under_investigation")
-                gap.previous_status = "finalized"
-                gap.status = "under_investigation"
+            # Verified gaps must re-confirm if edited cleanly in a new version
+            if from_status == "verified":
+                validate_state_transition("verified", "investigating")
+                gap.previous_status = "verified"
+                gap.status = "investigating"
                 gap.finalized_snapshot_id = None
                 gap.finalized_at = None
                 gap.finalized_by = None
-            elif from_status in {"refinement_pending", "selected"}:
-                validate_state_transition(from_status, "under_investigation")
-                gap.previous_status = from_status
-                gap.status = "under_investigation"
+            elif from_status == "active":
+                validate_state_transition("active", "investigating")
+                gap.previous_status = "active"
+                gap.status = "investigating"
 
             if proposal_id:
                 prop = session.get(GapProposal, _maybe_uuid(proposal_id))
@@ -1130,7 +1262,7 @@ class PostgresGapInvestigationRepository:
                     why_it_matters=parent.why_it_matters,
                     originating_papers=list(parent.originating_papers or []),
                     source_paper_ids=list(parent.source_paper_ids or []),
-                    status="identified",
+                    status="active",
                 )
                 session.add(child)
                 session.flush()
@@ -1158,7 +1290,7 @@ class PostgresGapInvestigationRepository:
                     gap=child,
                     decision_type="created_from_split",
                     from_status="none",
-                    to_status="identified",
+                    to_status="active",
                     reason=rationale or "Created from parent split",
                     notes=f"Parent gap: {parent.id}",
                     decided_by=owner_id,
@@ -1166,10 +1298,10 @@ class PostgresGapInvestigationRepository:
                 created_children.append(child.id)
 
             from_status = parent.status
-            if from_status == "refinement_pending":
-                validate_state_transition(from_status, "under_investigation")
-                parent.previous_status = from_status
-                parent.status = "under_investigation"
+            if from_status == "active":
+                validate_state_transition("active", "investigating")
+                parent.previous_status = "active"
+                parent.status = "investigating"
 
             if proposal_id:
                 prop = session.get(GapProposal, _maybe_uuid(proposal_id))
@@ -1228,7 +1360,7 @@ class PostgresGapInvestigationRepository:
                 confidence="medium",
                 originating_papers=list(source_gap.originating_papers or []) if source_gap else [],
                 source_paper_ids=list(source_gap.source_paper_ids or []) if source_gap else [],
-                status="identified",
+                status="active",
             )
             session.add(new_gap)
             session.flush()
@@ -1252,8 +1384,10 @@ class PostgresGapInvestigationRepository:
                         created_by=owner_id,
                     )
                 )
-                if source_gap.status == "refinement_pending":
-                    source_gap.status = "under_investigation"
+                if source_gap.status == "active":
+                    validate_state_transition("active", "investigating")
+                    source_gap.previous_status = "active"
+                    source_gap.status = "investigating"
             if proposal_id:
                 prop = session.get(GapProposal, _maybe_uuid(proposal_id))
                 if prop and prop.owner_id == owner_id:
@@ -1265,7 +1399,7 @@ class PostgresGapInvestigationRepository:
                 gap=new_gap,
                 decision_type="created_related_gap",
                 from_status="none",
-                to_status="identified",
+                to_status="active",
                 reason=rationale or "Created new related gap",
                 notes="",
                 decided_by=owner_id,
@@ -1284,13 +1418,12 @@ class PostgresGapInvestigationRepository:
             prop.resolved_at = _utc_now()
             if prop.research_gap_id:
                 gap = session.get(ResearchGap, prop.research_gap_id)
-                if gap and gap.status == "refinement_pending":
-                    gap.status = gap.previous_status or "under_investigation"
+                if gap:
                     self._record_decision(
                         session,
                         gap=gap,
                         decision_type="proposal_rejected",
-                        from_status="refinement_pending",
+                        from_status=gap.status,
                         to_status=gap.status,
                         reason=reason or "Proposal rejected by researcher",
                         notes=prop.proposal_type,
@@ -1298,22 +1431,21 @@ class PostgresGapInvestigationRepository:
                     )
             return _proposal_payload(prop)
 
-    def defer_gap(self, owner_id: str, gap_id: str, *, reason: str = "", notes: str = "") -> dict[str, Any]:
+    def return_to_active(self, owner_id: str, gap_id: str, *, reason: str = "") -> dict[str, Any]:
         with self._session_factory.begin() as session:
             gap = self._get_authorized_gap_row(session, owner_id, gap_id)
             from_status = gap.status
-            validate_state_transition(from_status, "deferred")
+            validate_state_transition(from_status, "active")
             gap.previous_status = from_status
-            gap.status = "deferred"
-            gap.decision_reason = reason
+            gap.status = "active"
             self._record_decision(
                 session,
                 gap=gap,
-                decision_type="defer",
+                decision_type="return_to_active",
                 from_status=from_status,
-                to_status="deferred",
-                reason=reason or "Deferred for later investigation",
-                notes=notes,
+                to_status="active",
+                reason=reason or "Returned gap to active state",
+                notes="",
                 decided_by=owner_id,
             )
         return self.get_gap_detail(owner_id, gap_id)
@@ -1321,44 +1453,25 @@ class PostgresGapInvestigationRepository:
     def reopen_gap(self, owner_id: str, gap_id: str, *, reason: str = "") -> dict[str, Any]:
         with self._session_factory.begin() as session:
             gap = self._get_authorized_gap_row(session, owner_id, gap_id)
-            if gap.is_discarded:
+            if gap.is_discarded or gap.status == "discarded":
                 raise ResearchInputValidationError("Use restore to recover a discarded gap.")
             from_status = gap.status
-            validate_state_transition(from_status, "under_investigation")
+            validate_state_transition(from_status, "investigating")
             gap.previous_status = from_status
-            gap.status = "under_investigation"
+            gap.status = "investigating"
+            # Reopening requires a fresh approval/snapshot for subsequent development
+            # while leaving existing historical GapFinalizedSnapshot rows intact.
+            gap.finalized_snapshot_id = None
+            gap.finalized_at = None
+            gap.finalized_by = None
             self._record_decision(
                 session,
                 gap=gap,
                 decision_type="reopen",
                 from_status=from_status,
-                to_status="under_investigation",
+                to_status="investigating",
                 reason=reason or "Reopened for investigation",
                 notes="",
-                decided_by=owner_id,
-            )
-        return self.get_gap_detail(owner_id, gap_id)
-
-    def reject_gap(self, owner_id: str, gap_id: str, *, reason: str = "", notes: str = "") -> dict[str, Any]:
-        if not reason.strip():
-            raise ResearchInputValidationError("Provide a clear reason when rejecting a research gap.")
-        with self._session_factory.begin() as session:
-            gap = self._get_authorized_gap_row(session, owner_id, gap_id)
-            from_status = gap.status
-            validate_state_transition(from_status, "rejected")
-            gap.previous_status = from_status
-            gap.status = "rejected"
-            gap.decision_reason = reason.strip()
-            # Clear active finalized lock if previously finalized before rejection
-            gap.finalized_snapshot_id = None
-            self._record_decision(
-                session,
-                gap=gap,
-                decision_type="reject",
-                from_status=from_status,
-                to_status="rejected",
-                reason=reason.strip(),
-                notes=notes,
                 decided_by=owner_id,
             )
         return self.get_gap_detail(owner_id, gap_id)
@@ -1389,15 +1502,12 @@ class PostgresGapInvestigationRepository:
         return self.get_gap_detail(owner_id, gap_id)
 
     def restore_gap(self, owner_id: str, gap_id: str, *, reason: str = "") -> dict[str, Any]:
-        """Restore a soft-deleted gap back to active investigation or its prior non-finalized state."""
+        """Restore a soft-deleted gap back to 'active' while preserving full audit history."""
         with self._session_factory.begin() as session:
             gap = self._get_authorized_gap_row(session, owner_id, gap_id)
             if not gap.is_discarded and gap.status != "discarded":
                 raise ResearchInputValidationError("Research gap is not discarded.")
-            target = gap.previous_status or "under_investigation"
-            if target in {"discarded", "finalized", "rejected"}:
-                target = "under_investigation"
-            validate_state_transition("discarded", target)
+            target = validate_state_transition("discarded", "active")
             gap.is_discarded = False
             gap.status = target
             gap.discard_reason = ""
@@ -1410,7 +1520,7 @@ class PostgresGapInvestigationRepository:
                 decision_type="restore",
                 from_status="discarded",
                 to_status=target,
-                reason=reason or "Restored from soft-deleted archive",
+                reason=reason or "Restored discarded gap to active",
                 notes="",
                 decided_by=owner_id,
             )
@@ -1429,18 +1539,17 @@ class PostgresGapInvestigationRepository:
         final_notes: str = "",
         confirmed: bool = True,
     ) -> dict[str, Any]:
-        """Create an immutable approved gap snapshot eligible for research development."""
+        """Atomically create an immutable approved snapshot and promote gap status to 'verified'."""
         if not confirmed:
-            raise ResearchInputValidationError("Explicit researcher confirmation is required to finalize a gap.")
+            raise ResearchInputValidationError("Explicit researcher confirmation is required to approve a verified gap.")
+        already_finalized = False
         with self._session_factory.begin() as session:
             gap = self._get_authorized_gap_row(session, owner_id, gap_id)
             if gap.is_discarded or gap.status == "discarded":
-                raise ResearchInputValidationError("Cannot finalize a discarded research gap.")
-            if gap.status == "rejected":
-                raise ResearchInputValidationError("Cannot finalize a rejected research gap.")
+                raise ResearchInputValidationError("Restore a discarded research gap before approving it.")
 
             from_status = gap.status
-            validate_state_transition(from_status, "finalized")
+            validate_state_transition(from_status, "verified")
 
             changed = False
             if title is not None and title.strip() and title.strip() != gap.title:
@@ -1452,117 +1561,141 @@ class PostgresGapInvestigationRepository:
             if research_question is not None and research_question.strip() != gap.research_question:
                 gap.research_question = research_question.strip()
                 changed = True
-            if known_limitations is not None:
+            if known_limitations is not None and list(known_limitations) != list(gap.known_limitations or []):
                 gap.known_limitations = list(known_limitations)
                 changed = True
-            if unresolved_assumptions is not None:
+            if unresolved_assumptions is not None and list(unresolved_assumptions) != list(gap.unresolved_assumptions or []):
                 gap.unresolved_assumptions = list(unresolved_assumptions)
                 changed = True
 
-            if changed or gap.current_version_id is None:
-                ver = self._create_version(
-                    session,
-                    gap=gap,
-                    version_number=gap.current_version_number + 1,
-                    change_type="finalization_lock",
-                    change_reason=final_notes or "Finalized approved research gap",
-                    changed_by=owner_id,
-                    verification_report_id=gap.latest_verification_report_id,
-                    is_finalized_snapshot=True,
-                )
-            else:
-                ver = session.get(ResearchGapVersion, gap.current_version_id)
-                if ver:
+            # Idempotent guard: repeated approval on an intact verified+snapshotted gap returns existing snapshot.
+            if from_status == "verified" and gap.finalized_snapshot_id and not changed:
+                existing_snap = session.get(GapFinalizedSnapshot, gap.finalized_snapshot_id)
+                try:
+                    VerifiedGapEligibilityService.verify_snapshot_integrity(
+                        gap=gap,
+                        snapshot=existing_snap,
+                        expected_snapshot_id=str(gap.finalized_snapshot_id),
+                    )
+                    already_finalized = True
+                except ResearchInputValidationError:
+                    # Corrupted or mismatched snapshot; allow creating a repaired approved snapshot.
+                    already_finalized = False
+
+            if not already_finalized:
+                if changed or gap.current_version_id is None:
+                    ver = self._create_version(
+                        session,
+                        gap=gap,
+                        version_number=gap.current_version_number + 1,
+                        change_type="finalization_lock",
+                        change_reason=final_notes or "Finalized approved research gap",
+                        changed_by=owner_id,
+                        verification_report_id=gap.latest_verification_report_id,
+                        is_finalized_snapshot=True,
+                    )
+                else:
+                    ver = session.get(ResearchGapVersion, gap.current_version_id)
+                    if ver is None:
+                        raise ResearchInputValidationError("Cannot approve verified gap without a valid gap version.")
                     ver.is_finalized_snapshot = True
 
-            ver_reports = session.scalars(
-                select(GapVerificationReport)
-                .where(
-                    GapVerificationReport.project_id == gap.project_id,
-                    GapVerificationReport.owner_id == owner_id,
-                    or_(
-                        GapVerificationReport.research_gap_id == gap.id,
-                        GapVerificationReport.gap_id == gap.external_gap_key,
-                    ),
+                ver_reports = session.scalars(
+                    select(GapVerificationReport)
+                    .where(
+                        GapVerificationReport.project_id == gap.project_id,
+                        GapVerificationReport.owner_id == owner_id,
+                        or_(
+                            GapVerificationReport.research_gap_id == gap.id,
+                            GapVerificationReport.gap_id == str(gap.id),
+                            GapVerificationReport.gap_id == gap.external_gap_key,
+                        ),
+                    )
+                    .order_by(desc(GapVerificationReport.created_at))
+                ).all()
+                report_ids = [str(r.id) for r in ver_reports]
+                supporting_evidence: list[dict[str, Any]] = []
+                contradicting_evidence: list[dict[str, Any]] = []
+                if ver_reports:
+                    for ev in session.scalars(
+                        select(GapEvidence).where(GapEvidence.verification_report_id.in_([r.id for r in ver_reports]))
+                    ).all():
+                        entry = {
+                            "source_title": ev.source_title,
+                            "source_identifier_or_url": ev.source_identifier_or_url,
+                            "classification": ev.classification,
+                            "explanation": ev.explanation,
+                        }
+                        if ev.classification == "supporting":
+                            supporting_evidence.append(entry)
+                        elif ev.classification in {"contradicting", "potentially_solved"}:
+                            contradicting_evidence.append(entry)
+
+                snap_core = {
+                    "research_gap_id": str(gap.id),
+                    "gap_version_id": str(ver.id),
+                    "title": gap.title,
+                    "description": gap.description,
+                    "research_question": gap.research_question,
+                    "primary_dimension": gap.primary_dimension,
+                    "originating_papers": list(gap.originating_papers or []),
+                    "supporting_evidence": supporting_evidence or list(gap.evidence_summary or []),
+                    "contradicting_evidence": contradicting_evidence,
+                    "verification_report_ids": report_ids,
+                    "known_limitations": list(gap.known_limitations or []),
+                    "unresolved_assumptions": list(gap.unresolved_assumptions or []),
+                    "final_notes": final_notes,
+                }
+                now = _utc_now()
+                snapshot = GapFinalizedSnapshot(
+                    research_gap_id=gap.id,
+                    gap_version_id=ver.id,
+                    project_id=gap.project_id,
+                    owner_id=owner_id,
+                    title=gap.title,
+                    description=gap.description,
+                    research_question=gap.research_question,
+                    primary_dimension=gap.primary_dimension,
+                    originating_papers=list(gap.originating_papers or []),
+                    supporting_evidence=supporting_evidence or list(gap.evidence_summary or []),
+                    contradicting_evidence=contradicting_evidence,
+                    verification_report_ids=report_ids,
+                    known_limitations=list(gap.known_limitations or []),
+                    unresolved_assumptions=list(gap.unresolved_assumptions or []),
+                    final_notes=final_notes,
+                    approved_by=owner_id,
+                    content_checksum=_snapshot_checksum(snap_core),
+                    immutable_locked=True,
+                    approved_at=now,
                 )
-                .order_by(desc(GapVerificationReport.created_at))
-            ).all()
-            report_ids = [str(r.id) for r in ver_reports]
-            supporting_evidence: list[dict[str, Any]] = []
-            contradicting_evidence: list[dict[str, Any]] = []
-            if ver_reports:
-                for ev in session.scalars(
-                    select(GapEvidence).where(GapEvidence.verification_report_id.in_([r.id for r in ver_reports]))
-                ).all():
-                    entry = {
-                        "source_title": ev.source_title,
-                        "source_identifier_or_url": ev.source_identifier_or_url,
-                        "classification": ev.classification,
-                        "explanation": ev.explanation,
-                    }
-                    if ev.classification == "supporting":
-                        supporting_evidence.append(entry)
-                    elif ev.classification in {"contradicting", "potentially_solved"}:
-                        contradicting_evidence.append(entry)
+                session.add(snapshot)
+                session.flush()
 
-            snap_core = {
-                "research_gap_id": str(gap.id),
-                "gap_version_id": str(ver.id) if ver else None,
-                "title": gap.title,
-                "description": gap.description,
-                "research_question": gap.research_question,
-                "primary_dimension": gap.primary_dimension,
-                "originating_papers": list(gap.originating_papers or []),
-                "supporting_evidence": supporting_evidence or list(gap.evidence_summary or []),
-                "contradicting_evidence": contradicting_evidence,
-                "verification_report_ids": report_ids,
-                "known_limitations": list(gap.known_limitations or []),
-                "unresolved_assumptions": list(gap.unresolved_assumptions or []),
-                "final_notes": final_notes,
-            }
-            now = _utc_now()
-            snapshot = GapFinalizedSnapshot(
-                research_gap_id=gap.id,
-                gap_version_id=ver.id,
-                project_id=gap.project_id,
-                owner_id=owner_id,
-                title=gap.title,
-                description=gap.description,
-                research_question=gap.research_question,
-                primary_dimension=gap.primary_dimension,
-                originating_papers=list(gap.originating_papers or []),
-                supporting_evidence=supporting_evidence or list(gap.evidence_summary or []),
-                contradicting_evidence=contradicting_evidence,
-                verification_report_ids=report_ids,
-                known_limitations=list(gap.known_limitations or []),
-                unresolved_assumptions=list(gap.unresolved_assumptions or []),
-                final_notes=final_notes,
-                approved_by=owner_id,
-                content_checksum=_snapshot_checksum(snap_core),
-                immutable_locked=True,
-                approved_at=now,
-            )
-            session.add(snapshot)
-            session.flush()
+                # Verify immutable snapshot integrity inside the transaction before promoting gap status.
+                VerifiedGapEligibilityService.verify_snapshot_integrity(
+                    gap=gap,
+                    snapshot=snapshot,
+                    expected_snapshot_id=str(snapshot.id),
+                )
 
-            gap.previous_status = from_status
-            gap.status = "finalized"
-            gap.finalized_snapshot_id = snapshot.id
-            gap.finalized_at = now
-            gap.finalized_by = owner_id
-            gap.decision_reason = final_notes or "Finalized by researcher"
+                gap.previous_status = from_status
+                gap.status = "verified"
+                gap.finalized_snapshot_id = snapshot.id
+                gap.finalized_at = now
+                gap.finalized_by = owner_id
+                gap.decision_reason = final_notes or "Verified and approved by researcher"
 
-            self._record_decision(
-                session,
-                gap=gap,
-                decision_type="finalize",
-                from_status=from_status,
-                to_status="finalized",
-                reason=gap.decision_reason,
-                notes=f"Immutable snapshot {snapshot.id}",
-                decided_by=owner_id,
-                metadata={"snapshot_id": str(snapshot.id), "checksum": snapshot.content_checksum},
-            )
+                self._record_decision(
+                    session,
+                    gap=gap,
+                    decision_type="finalize",
+                    from_status=from_status,
+                    to_status="verified",
+                    reason=gap.decision_reason,
+                    notes=f"Immutable snapshot {snapshot.id}",
+                    decided_by=owner_id,
+                    metadata={"snapshot_id": str(snapshot.id), "checksum": snapshot.content_checksum},
+                )
 
         return self.get_gap_detail(owner_id, gap_id)
 
