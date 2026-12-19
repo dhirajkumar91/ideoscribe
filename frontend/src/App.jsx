@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom'
 
 import AuthProvider from './auth/AuthProvider'
-import { GuestOnly, RequireAdmin, RequireAuth, WaitForAuth } from './auth/RouteGuards'
+import { AdminHomeRedirect, GuestOnly, RequireAdmin, RequireAuth, WaitForAuth } from './auth/RouteGuards'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import EmailSignIn from './pages/EmailSignIn'
@@ -43,7 +43,9 @@ function App() {
               saved chats and account-scoped routes require signing in. */}
           <Route element={<WaitForAuth />}>
             <Route element={<UserLayout />}>
-              <Route path="/" element={<SearchWorkspace />} />
+              <Route element={<AdminHomeRedirect />}>
+                <Route path="/" element={<SearchWorkspace />} />
+              </Route>
               <Route element={<RequireAuth />}>
                 {/* A saved search opened from Recents */}
                 <Route path="/research/:sessionId" element={<SearchWorkspace />} />

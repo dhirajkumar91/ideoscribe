@@ -1,22 +1,29 @@
 
+import hashlib
 import json
-import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from pathlib import Path
 from urllib.parse import urlparse
 from typing import Any
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel
 
-from download_service import download_and_register_paper
+from download_service import (
+    DOWNLOAD_DIR,
+    create_filename,
+    download_and_register_paper,
+    move_into_place,
+    temporary_path_for,
+)
 from database.document_repository import save_document_metadata
 
 
 router = APIRouter()
 
-DOWNLOAD_DIR = Path("downloads")
-DOWNLOAD_DIR.mkdir(exist_ok=True)
+# Papers in one request are downloaded in parallel (results keep the
+# request order). Kept small to stay polite to the hosting servers.
+MAX_PARALLEL_DOWNLOADS = 4
 
 
 class DownloadRequest(BaseModel):
@@ -80,11 +87,15 @@ def normalize_source(paper: dict[str, Any]) -> str:
 @router.post("/")
 def download_selected_papers(request: DownloadRequest):
 
-    results = []
+    papers = request.papers
 
-    for paper in request.papers:
-        result = download_and_register_paper(paper)
-        results.append(result)
+    if len(papers) <= 1:
+        results = [download_and_register_paper(paper) for paper in papers]
+    else:
+        with ThreadPoolExecutor(
+            max_workers=min(MAX_PARALLEL_DOWNLOADS, len(papers))
+        ) as executor:
+            results = list(executor.map(download_and_register_paper, papers))
 
     downloaded = sum(
         1 for result in results
@@ -141,60 +152,28 @@ async def manual_pdf_upload(
             detail="Only PDF files are accepted.",
         )
 
-    # Create a safe filename.
-    title = paper.get("title") or "research_paper"
-
-    title = re.sub(
-        r'[<>:"/\\|?*]',
-        "",
-        title,
-    )
-
-    title = re.sub(
-        r"\s+",
-        "_",
-        title.strip(),
-    )
-
-    title = title[:100]
-
-    external_id = paper.get("external_id") or paper.get("doi") or ""
-
-    external_id = re.sub(
-        r'[<>:"/\\|?*]',
-        "",
-        str(external_id),
-    )
-
-    external_id = re.sub(
-        r"\s+",
-        "_",
-        external_id,
-    )
-
-    external_id = external_id[-40:]
-
-    if external_id:
-        filename = f"{title}_{external_id}.pdf"
-    else:
-        filename = f"{title}.pdf"
-
-    file_path = DOWNLOAD_DIR / filename
-    temporary_path = file_path.with_suffix(".part")
+    # Create a safe filename (same naming as automatic downloads).
+    file_path = DOWNLOAD_DIR / create_filename(paper)
+    temporary_path = temporary_path_for(file_path)
 
     try:
 
         # Save the upload temporarily.
+        sha256 = hashlib.sha256()
+
         with open(temporary_path, "wb") as output_file:
 
             while True:
 
-                chunk = await file.read(8192)
+                chunk = await file.read(1024 * 1024)
 
                 if not chunk:
                     break
 
                 output_file.write(chunk)
+                sha256.update(chunk)
+
+        file_hash = sha256.hexdigest()
 
         # Validate PDF signature.
         with open(temporary_path, "rb") as uploaded_file:
@@ -209,8 +188,8 @@ async def manual_pdf_upload(
                 detail="Uploaded file is not a valid PDF.",
             )
 
-        # Move to final location.
-        temporary_path.replace(file_path)
+        # Move to final location (never overwriting a different PDF).
+        file_path = move_into_place(temporary_path, file_path, file_hash)
 
         # Normalize publication date.
         published_date = paper.get("published_date")
@@ -241,6 +220,7 @@ async def manual_pdf_upload(
             source_url=paper.get("source_url"),
             matched_keywords=paper.get("matched_keywords"),
             doi=paper.get("doi"),
+            file_hash=file_hash,
         )
 
         return {
@@ -265,4 +245,5 @@ async def manual_pdf_upload(
         )
 
     finally:
+        temporary_path.unlink(missing_ok=True)
         await file.close()

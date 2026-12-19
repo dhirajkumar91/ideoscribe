@@ -38,6 +38,17 @@ export function RequireAdmin() {
   return <Outlet context={outletContext} />
 }
 
+/** The search home. An admin who opens the site fresh (typed URL, bookmark,
+ * new tab) lands in the admin workspace instead. In-app links such as "User
+ * Search" carry a history key, as does a reload after one, so admins can still
+ * use the search page on purpose. */
+export function AdminHomeRedirect() {
+  const { user } = useAuth()
+  const location = useLocation()
+  if (user?.role === 'admin' && location.key === 'default') return <Navigate to="/admin" replace />
+  return <Outlet />
+}
+
 /** Sign-in and sign-up pages: an already signed-in user is sent home. */
 export function GuestOnly() {
   const { user, status } = useAuth()

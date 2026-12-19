@@ -61,6 +61,9 @@ function formatDate(value) {
 }
 
 
+// Papers downloaded at the same time by "Add to library".
+const PARALLEL_DOWNLOADS = 3;
+
 const hasDirectPdf = (paper) => Boolean(paper?.pdf_url && String(paper.pdf_url).trim());
 
 function getSourceNames(paper) {
@@ -96,7 +99,7 @@ export default function ResearchDiscovery() {
   const hideProgressTimerRef = useRef(null);
   const mountedRef = useRef(true);
 
-  // Leaving the page stops a running download after its current paper.
+  // Leaving the page stops a running download after the papers in progress.
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -198,14 +201,17 @@ export default function ResearchDiscovery() {
     runSearch(suggestion);
   };
 
-  // Papers are sent one request at a time (the backend processes a batch
-  // sequentially anyway), so the progress bar reflects real completed work.
+  // Each paper is its own request, so the progress bar reflects real
+  // completed work. A few run at once (each paper's time is mostly spent
+  // waiting on remote servers), which makes a bulk add several times faster.
   const handleDownloadSelected = async () => {
     if (selectedPapers.length === 0 || downloadLoading) return;
 
     const queue = [...selectedPapers].sort((a, b) => a - b); // relevance order
     const counts = { saved: 0, duplicate: 0, failed: 0 };
     const results = [];
+    const inFlight = new Map(); // index -> title, in start order
+    let nextPosition = 0;
 
     window.clearTimeout(hideProgressTimerRef.current);
     stopRequestedRef.current = false;
@@ -215,28 +221,46 @@ export default function ResearchDiscovery() {
     setDownloadStatuses(Object.fromEntries(queue.map((index) => [index, "queued"])));
     setDownloadProgress({ total: queue.length, done: 0, ...counts, current: null, phase: "running" });
 
-    for (const index of queue) {
-      if (stopRequestedRef.current) break;
-      const paper = papers[index];
+    const currentLabel = () => {
+      const titles = [...inFlight.values()];
+      if (titles.length === 0) return null;
+      return titles.length === 1 ? titles[0] : `${titles[0]} (+${titles.length - 1} more)`;
+    };
 
-      setDownloadStatuses((prev) => ({ ...prev, [index]: "downloading" }));
-      setDownloadProgress((prev) => ({ ...prev, current: paper.title || "Untitled paper" }));
+    const worker = async () => {
+      while (!stopRequestedRef.current && nextPosition < queue.length) {
+        const index = queue[nextPosition++];
+        const paper = papers[index];
 
-      let result;
-      try {
-        const data = await downloadSelectedPapers([paper]);
-        result = data.results?.[0] || { status: "failed", title: paper.title, message: "No result returned." };
-      } catch (err) {
-        result = { status: "failed", title: paper.title, message: err.message || "Request failed." };
+        inFlight.set(index, paper.title || "Untitled paper");
+        setDownloadStatuses((prev) => ({ ...prev, [index]: "downloading" }));
+        setDownloadProgress((prev) => prev && { ...prev, current: currentLabel() });
+
+        let result;
+        try {
+          const data = await downloadSelectedPapers([paper]);
+          result = data.results?.[0] || { status: "failed", title: paper.title, message: "No result returned." };
+        } catch (err) {
+          result = { status: "failed", title: paper.title, message: err.message || "Request failed." };
+        }
+
+        const status = result.status === "saved" || result.status === "duplicate" ? result.status : "failed";
+        counts[status] += 1;
+        results.push({ ...result, status, _order: index });
+        inFlight.delete(index);
+
+        setDownloadStatuses((prev) => ({ ...prev, [index]: status }));
+        setDownloadProgress((prev) => prev && { ...prev, done: results.length, ...counts, current: currentLabel() });
       }
+    };
 
-      const status = result.status === "saved" || result.status === "duplicate" ? result.status : "failed";
-      counts[status] += 1;
-      results.push({ ...result, status });
+    await Promise.all(
+      Array.from({ length: Math.min(PARALLEL_DOWNLOADS, queue.length) }, worker)
+    );
 
-      setDownloadStatuses((prev) => ({ ...prev, [index]: status }));
-      setDownloadProgress((prev) => prev && { ...prev, done: results.length, ...counts });
-    }
+    // Papers finish out of order; the summary lists them in relevance order.
+    results.sort((a, b) => a._order - b._order);
+    results.forEach((result) => delete result._order);
 
     if (!mountedRef.current) return;
 
@@ -980,7 +1004,7 @@ function DownloadProgress({ progress, onStop, onDismiss }) {
   let title;
   if (phase === "done") title = failed === total ? "No papers could be added" : "All selected papers processed";
   else if (phase === "stopped") title = `Stopped after ${done} of ${total} papers`;
-  else if (phase === "stopping") title = "Stopping after the current paper…";
+  else if (phase === "stopping") title = "Stopping after the papers in progress…";
   else title = "Adding papers to your library";
 
   const Icon = finished ? (failed === total ? CircleAlert : CircleCheck) : Loader2;

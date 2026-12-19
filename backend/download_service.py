@@ -1,15 +1,53 @@
+import hashlib
 import re
-from pathlib import Path
+import threading
+import time
+import uuid
 from datetime import date
 from urllib.parse import urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.exceptions import HTTPError as Urllib3HTTPError
+from urllib3.util.retry import Retry
 
-from database.document_repository import save_document_metadata
+from database.document_repository import (
+    DOWNLOADS_DIR,
+    calculate_file_hash,
+    find_existing_document,
+    save_document_metadata,
+)
 
 
-DOWNLOAD_DIR = Path("downloads")
-DOWNLOAD_DIR.mkdir(exist_ok=True)
+# The same folder document_repository resolves stored paths against, so
+# downloads land in backend/downloads whatever directory the server runs from.
+DOWNLOAD_DIR = DOWNLOADS_DIR
+DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+# (connect, read) timeouts: an unreachable host fails fast, while a slow
+# but live server still gets a full minute between bytes.
+PDF_TIMEOUT = (15, 60)
+OPENALEX_TIMEOUT = (10, 20)
+
+# Stall detection. Slow servers (arXiv often serves ~10-20 KB/s per
+# connection) must be allowed to finish, so a download is only abandoned
+# when it has effectively stopped: less than STALL_MIN_BYTES arriving in
+# a STALL_WINDOW_SECONDS window. A connection that sends nothing at all is
+# cut by the socket read timeout in PDF_TIMEOUT.
+STALL_WINDOW_SECONDS = 60
+STALL_MIN_BYTES = 16 * 1024
+
+# Absolute backstop for one PDF transfer, however it is progressing.
+MAX_DOWNLOAD_SECONDS = 30 * 60
+
+PROGRESS_LOG_SECONDS = 30
+
+CHUNK_SIZE = 64 * 1024
+
+# Final file names are chosen under this lock so concurrent downloads of
+# papers with the same file name never overwrite each other.
+_finalize_lock = threading.Lock()
+_thread_local = threading.local()
 
 
 HEADERS = {
@@ -22,19 +60,54 @@ HEADERS = {
 }
 
 
+def _http_session():
+    """
+    One pooled requests session per worker thread (sessions are not
+    thread-safe). Reusing it keeps TCP/TLS connections alive between the
+    original URL, OpenAlex and alternative URLs, and transient failures
+    (connection resets, 429/5xx) are retried briefly instead of failing
+    the paper outright.
+    """
+
+    session = getattr(_thread_local, "session", None)
+
+    if session is None:
+        retry = Retry(
+            total=2,
+            connect=2,
+            read=0,
+            status=2,
+            backoff_factor=0.5,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET"}),
+            respect_retry_after_header=False,
+            raise_on_status=False,
+        )
+        adapter = HTTPAdapter(max_retries=retry, pool_maxsize=10)
+        session = requests.Session()
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        _thread_local.session = session
+
+    return session
+
+
+def _clean_filename_part(value):
+    """Remove characters that are invalid in Windows/Unix file names."""
+
+    value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(value))
+    return re.sub(r"\s+", "_", value.strip())
+
+
 def create_filename(paper):
     """Create a safe filename for a research paper."""
 
     title = paper.get("title") or "research_paper"
     external_id = paper.get("external_id") or paper.get("doi") or ""
 
-    title = re.sub(r'[<>:"/\\|?*]', "", title)
-    title = re.sub(r"\s+", "_", title.strip())
-    title = title[:100]
-
-    external_id = re.sub(r'[<>:"/\\|?*]', "", str(external_id))
-    external_id = re.sub(r"\s+", "_", external_id)
-    external_id = external_id[-40:]
+    # Windows rejects names ending in a dot or space.
+    title = _clean_filename_part(title)[:100].rstrip(". ") or "research_paper"
+    external_id = _clean_filename_part(external_id)[-40:]
 
     if external_id:
         filename = f"{title}_{external_id}.pdf"
@@ -119,6 +192,8 @@ def find_alternative_pdf_urls(paper):
         "User-Agent": "Ideoscribe/1.0",
     }
 
+    session = _http_session()
+
     try:
         work = None
 
@@ -129,11 +204,11 @@ def find_alternative_pdf_urls(paper):
             doi = doi.replace("http://doi.org/", "")
             doi = doi.replace("https://dx.doi.org/", "")
 
-            response = requests.get(
+            response = session.get(
                 "https://api.openalex.org/works/"
                 f"https://doi.org/{doi}",
                 headers=headers,
-                timeout=20,
+                timeout=OPENALEX_TIMEOUT,
             )
 
             if response.status_code == 200:
@@ -141,14 +216,14 @@ def find_alternative_pdf_urls(paper):
 
         # Fallback to title-based lookup
         if not work and title:
-            response = requests.get(
+            response = session.get(
                 "https://api.openalex.org/works",
                 params={
                     "search": title,
                     "per-page": 5,
                 },
                 headers=headers,
-                timeout=20,
+                timeout=OPENALEX_TIMEOUT,
             )
 
             response.raise_for_status()
@@ -170,26 +245,91 @@ def find_alternative_pdf_urls(paper):
             pdf_urls.append(best_pdf_url)
 
         # Collect other OA locations
-        for location in work.get("locations", []):
-            pdf_url = location.get("pdf_url")
+        for location in work.get("locations") or []:
+            pdf_url = (location or {}).get("pdf_url")
             if pdf_url and pdf_url not in pdf_urls:
                 pdf_urls.append(pdf_url)
 
         return pdf_urls
 
-    except requests.RequestException as error:
+    except (requests.RequestException, ValueError) as error:
+        # ValueError: OpenAlex answered with a body that is not JSON.
         print(f"Alternative URL discovery failed: {error}")
         return []
 
 
+class DownloadStalled(Exception):
+    """The server stopped sending data at a usable rate."""
+
+
+def _iter_body(response):
+    """
+    Yield the decoded response body as data arrives, enforcing the stall
+    rules above.
+
+    Uses read1(), which returns after a single socket read, so the checks
+    run every time any data arrives. (iter_content() only returns once a
+    whole chunk has been collected, so a server trickling a few bytes at a
+    time could block it far past every limit.)
+    """
+
+    started = time.monotonic()
+    window_started = started
+    window_bytes = 0
+    total_bytes = 0
+    last_log = started
+
+    while True:
+        chunk = response.raw.read1(CHUNK_SIZE, decode_content=True)
+
+        if not chunk:
+            return
+
+        now = time.monotonic()
+        total_bytes += len(chunk)
+        window_bytes += len(chunk)
+
+        yield chunk
+
+        if now - started > MAX_DOWNLOAD_SECONDS:
+            raise DownloadStalled(
+                f"Download exceeded {MAX_DOWNLOAD_SECONDS // 60} minutes."
+            )
+
+        if now - window_started >= STALL_WINDOW_SECONDS:
+            if window_bytes < STALL_MIN_BYTES:
+                raise DownloadStalled(
+                    f"Download stalled: {window_bytes} bytes in the last "
+                    f"{int(now - window_started)} seconds."
+                )
+            window_started = now
+            window_bytes = 0
+
+        if now - last_log >= PROGRESS_LOG_SECONDS:
+            last_log = now
+            speed = total_bytes / max(now - started, 1e-6) / 1024
+            print(
+                f"Downloading {response.url}: "
+                f"{total_bytes / 1024 / 1024:.1f} MB at {speed:.0f} KB/s"
+            )
+
+
 def download_pdf_to_temp(url, temporary_path):
+    """
+    Stream a PDF to temporary_path.
+
+    Returns the file's SHA-256 hex digest when a valid PDF was saved
+    (computed while streaming, so registration need not re-read the file),
+    or None when the URL failed or did not return a PDF.
+    """
+
     response = None
 
     try:
-        response = requests.get(
+        response = _http_session().get(
             url,
             headers=HEADERS,
-            timeout=60,
+            timeout=PDF_TIMEOUT,
             stream=True,
             allow_redirects=True,
         )
@@ -201,54 +341,102 @@ def download_pdf_to_temp(url, temporary_path):
 
         response.raise_for_status()
 
-        iterator = response.iter_content(chunk_size=8192)
+        iterator = _iter_body(response)
 
-        first_chunk = b""
+        # Collect at least 1024 bytes before validating: the first network
+        # chunk can be shorter than that, which would split or hide the
+        # "%PDF-" header and reject a valid PDF.
+        head = b""
 
         for chunk in iterator:
             if chunk:
-                first_chunk = chunk
-                break
+                head += chunk
+                if len(head) >= 1024:
+                    break
 
-        if not first_chunk:
+        if not head:
             print("Rejected: Empty response.")
-            return False
+            return None
 
         # PDF headers may occur within the first 1024 bytes.
-        header_position = first_chunk[:1024].find(b"%PDF-")
+        header_position = head[:1024].find(b"%PDF-")
 
         if header_position == -1:
             print("Rejected: Response is not a valid PDF.")
-            print(f"Response preview: {first_chunk[:300]!r}")
-            return False
+            print(f"Response preview: {head[:300]!r}")
+            return None
+
+        sha256 = hashlib.sha256(head)
 
         with open(temporary_path, "wb") as file:
-            file.write(first_chunk)
+            file.write(head)
 
             for chunk in iterator:
-                if chunk:
-                    file.write(chunk)
+                file.write(chunk)
+                sha256.update(chunk)
 
         print(f"PDF downloaded successfully: {temporary_path}")
-        return True
+        return sha256.hexdigest()
 
-    except requests.RequestException as exc:
+    except DownloadStalled as exc:
+        print(f"Rejected: {exc}")
+        return None
+
+    except (requests.RequestException, Urllib3HTTPError) as exc:
+        # urllib3 errors come from reading the body directly (read1).
         print(f"PDF request failed: {type(exc).__name__}: {exc}")
 
         if response is not None:
             print(f"HTTP Status: {response.status_code}")
             print(f"Final URL: {response.url}")
 
-        return False
+        return None
 
     except OSError as exc:
         print(f"PDF file writing failed: {exc}")
-        return False
+        return None
 
     finally:
         if response is not None:
             response.close()
 
+
+def temporary_path_for(file_path):
+    """A temporary path unique to this download, next to file_path."""
+
+    return file_path.with_name(
+        f"{file_path.stem}.{uuid.uuid4().hex[:12]}.part"
+    )
+
+
+def move_into_place(temporary_path, file_path, file_hash):
+    """
+    Move a validated temporary file to its final name and return that path.
+
+    A different PDF that already uses the name is never overwritten (it may
+    belong to a registered document); the new file gets a numbered name
+    instead. When the existing file is this same PDF it is reused as is.
+    """
+
+    with _finalize_lock:
+        candidate = file_path
+        number = 1
+
+        while candidate.exists():
+            try:
+                same_file = calculate_file_hash(candidate) == file_hash
+            except OSError:
+                same_file = False
+
+            if same_file:
+                temporary_path.unlink(missing_ok=True)
+                return candidate
+
+            number += 1
+            candidate = file_path.with_name(f"{file_path.stem}_{number}.pdf")
+
+        temporary_path.replace(candidate)
+        return candidate
 
 
 def download_and_register_paper(paper):
@@ -266,6 +454,9 @@ def download_and_register_paper(paper):
 
     original_pdf_url = paper.get("pdf_url")
 
+    if isinstance(original_pdf_url, str):
+        original_pdf_url = original_pdf_url.strip()
+
     if not original_pdf_url:
         return {
             "status": "failed",
@@ -273,22 +464,52 @@ def download_and_register_paper(paper):
             "message": "No PDF URL available.",
         }
 
-    if not original_pdf_url.startswith(("http://", "https://")):
+    if not isinstance(original_pdf_url, str) or not original_pdf_url.startswith(
+        ("http://", "https://")
+    ):
         return {
             "status": "failed",
             "title": paper.get("title"),
             "message": "Invalid PDF URL.",
         }
 
+    # Papers already in the library are reported as duplicates straight
+    # away instead of being downloaded again just to compare file hashes.
+    try:
+        existing = find_existing_document(
+            pdf_url=original_pdf_url,
+            external_id=paper.get("external_id"),
+            title=paper.get("title"),
+        )
+    except Exception as error:
+        # The lookup is only a shortcut; downloading still detects duplicates.
+        print(f"Existing-document lookup failed: {error}")
+        existing = None
+
+    if existing:
+        print(f"Already in library, skipping download: {paper.get('title')}")
+        return {
+            "status": "duplicate",
+            "title": paper.get("title"),
+            "document_id": existing["document_id"],
+            "filename": existing["original_filename"],
+            "source_name": existing["source_name"],
+        }
+
     file_path = DOWNLOAD_DIR / create_filename(paper)
-    temporary_path = file_path.with_suffix(".part")
+    # Unique per download: two papers that map to the same file name can be
+    # downloaded at the same time without writing into one another's file.
+    temporary_path = temporary_path_for(file_path)
     successful_pdf_url = None
+    file_hash = None
 
     try:
         # STEP 1: Attempt the original PDF URL
         print(f"Attempting original PDF URL: {original_pdf_url}")
 
-        if download_pdf_to_temp(original_pdf_url, temporary_path):
+        file_hash = download_pdf_to_temp(original_pdf_url, temporary_path)
+
+        if file_hash:
             successful_pdf_url = original_pdf_url
             print("Original PDF download successful.")
         else:
@@ -320,7 +541,9 @@ def download_and_register_paper(paper):
                 print(f"Trying alternative PDF URL: {alternative_url}")
                 temporary_path.unlink(missing_ok=True)
 
-                if download_pdf_to_temp(alternative_url, temporary_path):
+                file_hash = download_pdf_to_temp(alternative_url, temporary_path)
+
+                if file_hash:
                     successful_pdf_url = alternative_url
                     print("Alternative PDF download successful.")
                     break
@@ -338,7 +561,7 @@ def download_and_register_paper(paper):
                 }
 
         # STEP 4: Move validated PDF to final location
-        temporary_path.replace(file_path)
+        file_path = move_into_place(temporary_path, file_path, file_hash)
 
         # STEP 5: Normalize publication date
         published_date = paper.get("published_date")
@@ -367,6 +590,7 @@ def download_and_register_paper(paper):
             source_url=paper.get("source_url"),
             matched_keywords=paper.get("matched_keywords"),
             doi=paper.get("doi"),
+            file_hash=file_hash,
         )
 
         return {
@@ -378,7 +602,6 @@ def download_and_register_paper(paper):
         }
 
     except Exception as error:
-        temporary_path.unlink(missing_ok=True)
         print(f"Paper processing failed: {error}")
 
         return {

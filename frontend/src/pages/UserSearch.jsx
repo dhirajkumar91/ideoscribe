@@ -374,7 +374,7 @@ function SearchTurn({ turn }) {
       {status === 'stopped' && (
         <div className="flex items-center gap-2 text-sm text-slate-500">
           <span className="h-2 w-2 rounded-[2px] bg-slate-400" aria-hidden="true" />
-          Search stopped. Edit your question below or run it again.
+          Search stopped.
         </div>
       )}
 
@@ -771,18 +771,17 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
   }, [])
 
   // Stop an in-flight search. Bumping the run id makes handleSearch ignore
-  // the response when it arrives; the question goes back into the input.
+  // the response when it arrives. The input stays empty: the stopped question
+  // is still shown above, and is not put back in the search bar.
   const stopSearch = (event) => {
     // Without this the click's default action could submit the form again:
     // the Stop button is replaced by the submit button during the click.
     event?.preventDefault()
     searchRunRef.current += 1
     setLoading(false)
-    const pending = turns.find((turn) => turn.status === 'loading')
     setTurns((prev) =>
       prev.map((turn) => (turn.status === 'loading' ? { ...turn, status: 'stopped' } : turn))
     )
-    if (pending && !query.trim()) setQuery(pending.query)
     requestAnimationFrame(() => inputRef.current?.focus())
   }
 
