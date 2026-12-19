@@ -53,6 +53,10 @@ def _exp_payload(row: ResearchExperiment) -> dict[str, Any]:
         "dataset_version_id": str(row.dataset_version_id),
         "dataset_split_id": str(row.dataset_split_id),
         "environment_id": str(row.environment_id),
+        "research_gap_id": str(row.research_gap_id) if row.research_gap_id else None,
+        "finalized_snapshot_id": str(row.finalized_snapshot_id) if row.finalized_snapshot_id else None,
+        "snapshot_digest": row.snapshot_digest,
+        "development_workspace_id": str(row.development_workspace_id) if row.development_workspace_id else None,
         "name": row.name,
         "description": row.description,
         "research_objective": row.research_objective,
@@ -402,6 +406,11 @@ class PostgresExperimentTrackingRepository:
     ) -> dict[str, Any]:
         with self._session_factory() as session:
             with session.begin():
+                from database.models.research_lifecycle import ResearchHypothesis as _RH
+                from database.models.research_model_design import ModelDesign as _MD
+
+                hyp_row = session.get(_RH, _uuid(experiment_data["hypothesis_id"]))
+                md_row = session.get(_MD, _uuid(experiment_data["model_design_id"]))
                 exp = ResearchExperiment(
                     owner_id=experiment_data["owner_id"],
                     project_id=_uuid(experiment_data["project_id"]),
@@ -412,6 +421,10 @@ class PostgresExperimentTrackingRepository:
                     dataset_version_id=_uuid(experiment_data["dataset_version_id"]),
                     dataset_split_id=_uuid(experiment_data["dataset_split_id"]),
                     environment_id=_uuid(experiment_data["environment_id"]),
+                    research_gap_id=_maybe_uuid(experiment_data.get("research_gap_id")) or (md_row.research_gap_id if md_row else None) or (hyp_row.research_gap_id if hyp_row else None),
+                    finalized_snapshot_id=_maybe_uuid(experiment_data.get("finalized_snapshot_id")) or (md_row.finalized_snapshot_id if md_row else None) or (hyp_row.finalized_snapshot_id if hyp_row else None),
+                    snapshot_digest=experiment_data.get("snapshot_digest") or (md_row.snapshot_digest if md_row else None) or (hyp_row.snapshot_digest if hyp_row else None),
+                    development_workspace_id=_maybe_uuid(experiment_data.get("development_workspace_id")) or (md_row.development_workspace_id if md_row else None) or (hyp_row.development_workspace_id if hyp_row else None),
                     name=experiment_data["name"],
                     description=experiment_data["description"],
                     research_objective=experiment_data["research_objective"],

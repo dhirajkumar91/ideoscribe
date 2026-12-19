@@ -16,8 +16,10 @@ def _in_dim(comp: dict[str, Any]) -> int | None:
     cfg = comp.get("config") or {}
     for k in ("in_features", "in_channels", "input_size", "embed_dim", "d_model", "normalized_shape"):
         v = cfg.get(k)
-        if isinstance(v, int) and v > 0:
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
             return v
+        if isinstance(v, list) and v and isinstance(v[-1], int) and not isinstance(v[-1], bool) and v[-1] > 0:
+            return v[-1]
     return None
 
 
@@ -25,8 +27,10 @@ def _out_dim(comp: dict[str, Any]) -> int | None:
     cfg = comp.get("config") or {}
     for k in ("out_features", "out_channels", "hidden_size", "embedding_dim", "num_classes", "output_dim", "embed_dim", "d_model", "normalized_shape"):
         v = cfg.get(k)
-        if isinstance(v, int) and v > 0:
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
             return v
+        if isinstance(v, list) and v and isinstance(v[-1], int) and not isinstance(v[-1], bool) and v[-1] > 0:
+            return v[-1]
     return None
 
 
@@ -101,6 +105,19 @@ def validate_architecture_specification(
                             "code": "invalid_layer_parameter",
                             "detail": f"Component '{cid}' has invalid integer parameter '{pkey}={val}'.",
                         })
+                elif pschema.get("type") == "integer_or_int_list":
+                    min_val = pschema.get("min", 0)
+                    valid_int = isinstance(val, int) and not isinstance(val, bool) and val >= min_val
+                    valid_list = (
+                        isinstance(val, list)
+                        and len(val) > 0
+                        and all(isinstance(x, int) and not isinstance(x, bool) and x >= min_val for x in val)
+                    )
+                    if not (valid_int or valid_list):
+                        errors.append({
+                            "code": "invalid_layer_parameter",
+                            "detail": f"Component '{cid}' has invalid integer/shape parameter '{pkey}={val}'.",
+                        })
                 elif pschema.get("type") == "number":
                     if not isinstance(val, (int, float)) or isinstance(val, bool) or val < pschema.get("min", 0.0) or val > pschema.get("max", 1e9):
                         errors.append({
@@ -155,6 +172,46 @@ def validate_architecture_specification(
                 "code": "tensor_rank_transition",
                 "detail": f"Edge '{src} -> {dst}' changes tensor rank from {len(src_shape)} to {len(dst_shape)}; verify reshaping.",
             })
+        elif (
+            isinstance(src_shape, list)
+            and isinstance(dst_shape, list)
+            and len(src_shape) >= 2
+            and len(dst_shape) >= 2
+            and dst_comp.get("category") != "feature_fusion"
+        ):
+            # Feature-axis consistency: dense/head layers consume features on axis -1.
+            if dst_comp.get("category") in {"dense", "classification_head", "regression_head"}:
+                dst_last = dst_shape[-1]
+                if isinstance(dst_last, int) and not isinstance(dst_last, bool):
+                    if src_out is not None and dst_last != src_out:
+                        errors.append({
+                            "code": "tensor_shape_incompatible",
+                            "detail": f"Tensor shape mismatch on edge '{src} -> {dst}': source outputs {src_out} features, target input_shape ends with {dst_last}.",
+                        })
+                    elif dst_in is not None and dst_last != dst_in:
+                        errors.append({
+                            "code": "tensor_shape_incompatible",
+                            "detail": f"Component '{dst}' config expects {dst_in} features, incompatible with declared input_shape {dst_shape}.",
+                        })
+            # If both layers share identical spatial/feature ordering (non-conv -> non-conv), verify matching int dims
+            if (
+                src_comp.get("category") != "convolution"
+                and dst_comp.get("category") not in {"convolution", "pooling", "output"}
+                and len(src_shape) == len(dst_shape)
+            ):
+                for dim_idx, (s_dim, d_dim) in enumerate(zip(src_shape, dst_shape)):
+                    if (
+                        isinstance(s_dim, int)
+                        and not isinstance(s_dim, bool)
+                        and isinstance(d_dim, int)
+                        and not isinstance(d_dim, bool)
+                        and s_dim != d_dim
+                    ):
+                        errors.append({
+                            "code": "tensor_shape_incompatible",
+                            "detail": f"Tensor shape mismatch on edge '{src} -> {dst}' at axis {dim_idx}: {src_shape} vs {dst_shape}.",
+                        })
+                        break
 
     if connections and not any(e["code"] in {"invalid_component_connection", "tensor_shape_incompatible"} for e in errors):
         passed.append({"check": "tensor_shape_compatibility", "detail": "Computable component connections and dimensions align cleanly."})

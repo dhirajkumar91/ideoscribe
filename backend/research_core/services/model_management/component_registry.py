@@ -151,7 +151,7 @@ def create_default_component_registry() -> ArchitectureComponentRegistry:
             description="Feature normalization across hidden or channel dimensions.",
             framework_mappings={"pytorch": "torch.nn.LayerNorm", "tensorflow": "tf.keras.layers.LayerNormalization", "jax": "flax.linen.LayerNorm"},
             required_config_keys=["normalized_shape"],
-            config_schema={"normalized_shape": {"type": "integer", "min": 1}},
+            config_schema={"normalized_shape": {"type": "integer_or_int_list", "min": 1}},
         ),
         ComponentDefinition(
             key="activation_gelu",
