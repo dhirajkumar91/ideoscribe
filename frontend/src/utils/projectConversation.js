@@ -63,12 +63,23 @@ export function projectConversationMatchesDraft(conversation, payload) {
     && persistedIds.every((id, index) => id === draftIds[index])
 }
 
-export function buildResearchChatPayload({ message, clientMessageId, webSearchEnabled = false }) {
-  return {
+export function buildResearchChatPayload({
+  message,
+  clientMessageId,
+  webSearchEnabled = false,
+  uiAction = null,
+  selectedExperimentId = null,
+  selectedCodeProjectId = null,
+}) {
+  const payload = {
     message,
     client_message_id: clientMessageId,
     web_search_enabled: Boolean(webSearchEnabled),
   }
+  if (uiAction) payload.ui_action = uiAction
+  if (selectedExperimentId) payload.selected_experiment_id = selectedExperimentId
+  if (selectedCodeProjectId) payload.selected_code_project_id = selectedCodeProjectId
+  return payload
 }
 
 export function restoreConversationWebSearch(conversation) {
@@ -298,5 +309,96 @@ export function createSSEParser(onEvent) {
       }
       if (done && pending.trim()) dispatch(pending)
     },
+  }
+}
+
+export function applyChatStreamEvent(state, event, data = {}) {
+  const nextRoute = data?.route || state.route || null
+  const isOrdinaryChat = nextRoute === 'instant' || nextRoute === 'direct_llm'
+  let streamingStatus = state.streamingStatus ?? ''
+  let executionId = state.executionId ?? null
+  let error = state.error ?? ''
+  let completed = Boolean(state.completed)
+  let failed = Boolean(state.failed)
+  let messages = Array.isArray(state.messages) ? state.messages : []
+
+  const updateLastAssistant = (updater) => {
+    if (!messages.length) return messages
+    const lastIdx = messages.length - 1
+    return messages.map((item, idx) => (idx === lastIdx ? updater(item) : item))
+  }
+
+  if (event === 'message_start') {
+    executionId = data.execution_id ?? executionId
+    if (nextRoute === 'instant') {
+      streamingStatus = ''
+      messages = updateLastAssistant((item) => ({ ...item, status: '' }))
+    } else if (nextRoute === 'direct_llm') {
+      streamingStatus = 'Typing…'
+    }
+  } else if (event === 'agent_status' || event === 'status' || event === 'progress') {
+    const label = data.message || data.stage || data.status || ''
+    if (nextRoute === 'instant') {
+      streamingStatus = ''
+    } else if (nextRoute === 'direct_llm') {
+      streamingStatus = 'Typing…'
+    } else {
+      streamingStatus = label || 'Reviewing the research results.'
+    }
+  } else if (event === 'tool_start') {
+    streamingStatus = data.tool === 'web_search' ? 'Searching the web...' : `Running ${String(data.tool || 'tool').replaceAll('_', ' ')}…`
+  } else if (event === 'tool_result') {
+    if (data.status === 'failed') {
+      streamingStatus = data.error || `${String(data.tool || 'tool').replaceAll('_', ' ')} failed`
+    } else {
+      streamingStatus = data.status === 'no_results' ? 'No external sources found.' : `${String(data.tool || 'tool').replaceAll('_', ' ')} complete`
+      if (Array.isArray(data.sources) && data.sources.length) {
+        messages = updateLastAssistant((item) => ({ ...item, sources: data.sources }))
+      }
+    }
+  } else if (event === 'citation') {
+    const nextSources = Array.isArray(data.sources) ? data.sources : (data.url ? [data] : [])
+    if (nextSources.length) {
+      messages = updateLastAssistant((item) => ({ ...item, sources: nextSources }))
+    }
+  } else if (event === 'message_delta' || event === 'token') {
+    const chunk = data.content || ''
+    if (isOrdinaryChat) streamingStatus = ''
+    messages = updateLastAssistant((item) => ({ ...item, content: `${item.content || ''}${chunk}`, status: '' }))
+  } else if (event === 'message_complete' || event === 'completed') {
+    completed = true
+    executionId = null
+    streamingStatus = ''
+    messages = updateLastAssistant((item) => ({
+      ...item,
+      content: data.content || item.content,
+      status: data.status || 'completed',
+      sources: Array.isArray(data.sources) && data.sources.length ? data.sources : item.sources,
+      metadata: {
+        ...(item.metadata || {}),
+        ...(nextRoute ? { route: nextRoute } : {}),
+        ...(data.metrics ? { metrics: data.metrics } : {}),
+      },
+    }))
+  } else if (event === 'error') {
+    failed = true
+    const detail = data.correlation_id ? ` (ref: ${String(data.correlation_id).slice(0, 8)})` : ''
+    error = `${data.message || 'The research request could not be completed.'}${detail}`
+    streamingStatus = data.retryable ? 'Failed · retryable' : 'Failed'
+    messages = updateLastAssistant((item) => ({
+      ...item,
+      status: data.retryable ? `Failed (${data.error_category || 'retryable'})` : `Failed (${data.error_category || 'error'})`,
+      sources: Array.isArray(data.sources) && data.sources.length ? data.sources : item.sources,
+    }))
+  }
+
+  return {
+    route: nextRoute,
+    streamingStatus,
+    executionId,
+    error,
+    completed,
+    failed,
+    messages,
   }
 }

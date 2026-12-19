@@ -324,15 +324,32 @@ test('Research workspace UI components use semantic neutral-charcoal classes ins
   assert.match(modalHtml, /Training Hyperparameters/)
 })
 
-test('Gap Dashboard renders lifecycle statuses, valid-state-only actions, and interactive investigation modals', async () => {
+test('Gap Dashboard renders only four canonical lifecycle statuses, updated filters, valid actions, and investigation modals', async () => {
   const persistedGaps = [
+    {
+      id: 'gap-uuid-0',
+      external_gap_key: 'GAP-0',
+      title: 'Unexplored clinical recording domain gap',
+      description: 'Newly discovered gap ready for investigation.',
+      primary_dimension: 'dataset',
+      status: 'active',
+      verification_status: 'unverified',
+      supporting_evidence_count: 0,
+      contradicting_evidence_count: 0,
+      current_version_number: 1,
+      finalized: false,
+      is_discarded: false,
+      originating_papers: ['paper-a.pdf'],
+      allowed_actions: ['work_on_gap', 'view_details', 'verify', 'edit', 'split', 'create_related', 'discard'],
+      updated_at: '2026-12-18T00:00:00Z',
+    },
     {
       id: 'gap-uuid-1',
       external_gap_key: 'GAP-1',
       title: 'Severity-invariant dysarthric speech encoder',
       description: 'Models fail on unseen severe dysarthria speakers.',
       primary_dimension: 'generalization',
-      status: 'under_investigation',
+      status: 'investigating',
       verification_status: 'partially_addressed',
       supporting_evidence_count: 2,
       contradicting_evidence_count: 1,
@@ -341,29 +358,32 @@ test('Gap Dashboard renders lifecycle statuses, valid-state-only actions, and in
       is_discarded: false,
       originating_papers: ['paper-a.pdf'],
       investigation_status: 'active',
-      allowed_actions: ['work_on_gap', 'view_details', 'verify', 'edit', 'split', 'create_related', 'defer', 'reject', 'discard', 'finalize'],
+      allowed_actions: ['work_on_gap', 'view_details', 'verify', 'edit', 'split', 'create_related', 'discard', 'finalize'],
       updated_at: '2026-12-18T00:00:00Z',
     },
     {
       id: 'gap-uuid-2',
       external_gap_key: 'GAP-2',
-      title: 'Verified finalized gap ready for hypothesis',
+      title: 'Verified gap ready for hypothesis',
       description: 'Approved snapshot exists.',
       primary_dimension: 'algorithmic',
-      status: 'finalized',
+      status: 'verified',
       verification_status: 'verified_open',
       supporting_evidence_count: 3,
       contradicting_evidence_count: 0,
       current_version_number: 1,
       finalized: true,
+      development_eligible: true,
+      approved_snapshot_id: 'snap-1',
+      approved_snapshot_version: 1,
       finalized_snapshot_id: 'snap-1',
       is_discarded: false,
       originating_papers: ['paper-b.pdf'],
-      allowed_actions: ['work_on_gap', 'view_details', 'proceed_to_development', 'verify', 'edit', 'split', 'create_related', 'defer'],
+      allowed_actions: ['work_on_gap', 'view_details', 'proceed_to_development', 'reopen', 'edit', 'split', 'create_related', 'discard'],
       updated_at: '2026-12-18T00:00:00Z',
     },
   ]
-  const archived = [
+  const discarded = [
     {
       id: 'gap-uuid-3',
       external_gap_key: 'GAP-3',
@@ -379,27 +399,98 @@ test('Gap Dashboard renders lifecycle statuses, valid-state-only actions, and in
     scope: 'project',
     activeTab: 'documents',
     gaps: persistedGaps,
-    archivedGaps: archived,
+    discardedGaps: discarded,
     activeGapId: 'gap-uuid-1',
     onInvestigateGap: () => {},
     onGapAction: () => {},
   })
   assert.match(panelHtml, /Work on this gap/)
-  assert.match(panelHtml, /Under Investigation/)
-  assert.match(panelHtml, /Develop/)
-  assert.match(panelHtml, /1 archived/)
+  assert.match(panelHtml, /Active/)
+  assert.match(panelHtml, /Investigating/)
+  assert.match(panelHtml, /Verified/)
+  assert.match(panelHtml, /Discarded \(1\)/)
+  assert.match(panelHtml, /Proceed to Research Development/)
+  assert.match(panelHtml, /Reopen investigation/)
+  assert.match(panelHtml, /Split/)
+  assert.match(panelHtml, /Related Gap/)
+  assert.match(panelHtml, /Discard/)
+  assert.doesNotMatch(panelHtml, /Finalized/)
+  assert.doesNotMatch(panelHtml, /Identified/)
+  assert.doesNotMatch(panelHtml, /Deferred/)
+  assert.doesNotMatch(panelHtml, /Rejected/)
+  assert.doesNotMatch(panelHtml, /Archive/)
+  assert.doesNotMatch(panelHtml, />Defer</)
+  assert.doesNotMatch(panelHtml, />Reject</)
   assert.doesNotMatch(panelHtml, /Discarded obsolete gap/)
 
-  const { GapVerifyModal, GapEditModal, GapFinalizeModal } = await viteServer.ssrLoadModule('/src/components/GapInvestigationModals.jsx')
-  const verifyHtml = renderToStaticMarkup(React.createElement(GapVerifyModal, { gap: persistedGaps[0], busy: false, onRun: () => {}, onClose: () => {} }))
+  const { GapVerifyModal, GapEditModal, GapDecisionModal, GapFinalizeModal, GapSplitModal } = await viteServer.ssrLoadModule('/src/components/GapInvestigationModals.jsx')
+  const verifyHtml = renderToStaticMarkup(React.createElement(GapVerifyModal, { gap: persistedGaps[1], busy: false, onRun: () => {}, onClose: () => {} }))
   assert.match(verifyHtml, /Mode A: LLM Critical Analysis Only/)
   assert.match(verifyHtml, /Mode B: Web &amp; Literature Search/)
   assert.match(verifyHtml, /Mode C: Combined LLM \+ Web/)
 
-  const editHtml = renderToStaticMarkup(React.createElement(GapEditModal, { gap: persistedGaps[0], busy: false, onProposeLLM: () => {}, onConfirmEdit: () => {}, onClose: () => {} }))
+  const editHtml = renderToStaticMarkup(React.createElement(GapEditModal, { gap: persistedGaps[1], busy: false, onProposeLLM: () => {}, onConfirmEdit: () => {}, onClose: () => {} }))
   assert.match(editHtml, /Before \(v2\)/)
   assert.match(editHtml, /Approve &amp; Save v3/)
 
-  const finalizeHtml = renderToStaticMarkup(React.createElement(GapFinalizeModal, { gap: persistedGaps[0], detail: persistedGaps[0], busy: false, onFinalize: () => {}, onClose: () => {} }))
-  assert.match(finalizeHtml, /Finalize Research Gap Review/)
+  const splitHtml = renderToStaticMarkup(React.createElement(GapSplitModal, { gap: persistedGaps[1], busy: false, onProposeSplit: () => {}, onApproveSplit: () => {}, onClose: () => {} }))
+  assert.match(splitHtml, /active/)
+
+  const discardHtml = renderToStaticMarkup(React.createElement(GapDecisionModal, { mode: 'discard', gap: persistedGaps[1], busy: false, onConfirm: () => {}, onClose: () => {} }))
+  assert.match(discardHtml, /Confirm discard/)
+  assert.doesNotMatch(discardHtml, /Defer|Reject/)
+
+  const approveHtml = renderToStaticMarkup(React.createElement(GapFinalizeModal, { gap: persistedGaps[1], detail: persistedGaps[1], busy: false, onFinalize: () => {}, onClose: () => {} }))
+  assert.match(approveHtml, /Approve Verified Research Gap/)
+  assert.match(approveHtml, /Approve as Verified/)
+
+  const unlinkedVerifiedHtml = renderRightPanel({
+    scope: 'project',
+    activeTab: 'gaps',
+    gaps: [{
+      ...persistedGaps[1],
+      id: 'gap-uuid-legacy-verified',
+      external_gap_key: 'GAP-LEGACY-VER',
+      status: 'verified',
+      verification_status: 'verified',
+      finalized: false,
+      development_eligible: false,
+      approved_snapshot_id: null,
+      approved_snapshot_version: null,
+      finalized_snapshot_id: null,
+      development_eligibility_reason: 'Verified research gap is missing an approved immutable snapshot.',
+      allowed_actions: ['work_on_gap', 'view_details', 'complete_snapshot_approval', 'finalize', 'reopen', 'edit', 'split', 'create_related', 'discard'],
+    }],
+    discardedGaps: [],
+    onInvestigateGap: () => {},
+    onGapAction: () => {},
+  })
+  assert.doesNotMatch(unlinkedVerifiedHtml, /Proceed to Research Development/)
+  assert.match(unlinkedVerifiedHtml, /Snapshot Approval Required Before Research Development/)
+  assert.match(unlinkedVerifiedHtml, /Complete Snapshot Approval/)
+
+  const unlinkedDashboardHtml = renderRightPanel({
+    scope: 'project',
+    activeTab: 'documents',
+    gaps: [{
+      ...persistedGaps[1],
+      id: 'gap-uuid-legacy-verified',
+      external_gap_key: 'GAP-LEGACY-VER',
+      status: 'verified',
+      verification_status: 'verified',
+      finalized: false,
+      development_eligible: false,
+      approved_snapshot_id: null,
+      approved_snapshot_version: null,
+      finalized_snapshot_id: null,
+      development_eligibility_reason: 'Verified research gap is missing an approved immutable snapshot.',
+      allowed_actions: ['work_on_gap', 'view_details', 'complete_snapshot_approval', 'finalize', 'reopen', 'edit', 'split', 'create_related', 'discard'],
+    }],
+    discardedGaps: [],
+    onInvestigateGap: () => {},
+    onGapAction: () => {},
+  })
+  assert.doesNotMatch(unlinkedDashboardHtml, /Proceed to Research Development/)
+  assert.match(unlinkedDashboardHtml, /Missing Approved Immutable Snapshot/)
+  assert.match(unlinkedDashboardHtml, /Complete Snapshot Approval/)
 })

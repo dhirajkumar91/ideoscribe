@@ -37,7 +37,7 @@ export default function WorkspaceRightPanel({
   removePaper,
   onAddPapersClick,
   gaps,
-  archivedGaps = [],
+  discardedGaps = [],
   activeGapId = null,
   gapDetail = null,
   gapBusy = false,
@@ -55,26 +55,22 @@ export default function WorkspaceRightPanel({
   const isGeneralScope = scope === 'general'
   const isSelectedScope = scope === 'selected'
   const selectedPaper = papers.find((paper) => paper.id === selectedPaperId) || papers[0] || null
-  const [gapFilter, setGapFilter] = useState('active')
+  const [gapFilter, setGapFilter] = useState('all')
   const [gapSearch, setGapSearch] = useState('')
   const [gapSort, setGapSort] = useState('updated_at')
 
   const displayedDashboardGaps = useMemo(() => {
-    const pool = gapFilter === 'deferred' || gapFilter === 'rejected' || gapFilter === 'discarded' || gapFilter === 'archive'
-      ? archivedGaps
-      : gapFilter === 'all'
-        ? [...gaps, ...archivedGaps]
-        : gaps
+    const pool = gapFilter === 'discarded' ? discardedGaps : gaps
 
     const needle = gapSearch.trim().toLowerCase()
     const filtered = pool.filter((gap) => {
-      const status = String(gap.status || 'identified')
-      if (gapFilter === 'active') {
-        if (['deferred', 'rejected', 'discarded'].includes(status) || gap.is_discarded) return false
-      } else if (gapFilter === 'archive') {
-        if (!['deferred', 'rejected', 'discarded'].includes(status) && !gap.is_discarded) return false
-      } else if (gapFilter !== 'all') {
-        if (status !== gapFilter) return false
+      const status = String(gap.status || 'active')
+      if (gapFilter === 'discarded') {
+        if (status !== 'discarded' && !gap.is_discarded) return false
+      } else if (gapFilter === 'all') {
+        if (status === 'discarded' || gap.is_discarded) return false
+      } else {
+        if (status !== gapFilter || gap.is_discarded) return false
       }
       if (!needle) return true
       const title = String(gap.title || gap.gap_title || '').toLowerCase()
@@ -90,29 +86,52 @@ export default function WorkspaceRightPanel({
       const rank = { high: 0, medium: 1, low: 2 }
       sorted.sort((a, b) => (rank[String(a.confidence || '').toLowerCase()] ?? 3) - (rank[String(b.confidence || '').toLowerCase()] ?? 3))
     } else if (gapSort === 'status') {
-      sorted.sort((a, b) => String(a.status || 'identified').localeCompare(String(b.status || 'identified')))
+      sorted.sort((a, b) => String(a.status || 'active').localeCompare(String(b.status || 'active')))
     }
     return sorted
-  }, [gaps, archivedGaps, gapFilter, gapSearch, gapSort])
+  }, [gaps, discardedGaps, gapFilter, gapSearch, gapSort])
 
-  const allNavigableGaps = useMemo(() => [...gaps, ...archivedGaps], [gaps, archivedGaps])
+  const allNavigableGaps = useMemo(() => [...gaps, ...discardedGaps], [gaps, discardedGaps])
   const inspectedGap = allNavigableGaps[selectedGapIndex] || gaps[selectedGapIndex] || null
   const activeDetail = (gapDetail && inspectedGap && gapDetail.id === inspectedGap.id) ? gapDetail : inspectedGap
 
   function hasAction(gap, actionName) {
     if (!gap?.id) return false
-    if (!Array.isArray(gap.allowed_actions)) return true
+    if (!Array.isArray(gap.allowed_actions)) return false
     return gap.allowed_actions.includes(actionName)
   }
 
+  function isDevelopmentEligible(gap) {
+    return Boolean(
+      gap?.id &&
+      gap?.status === 'verified' &&
+      !gap?.is_discarded &&
+      gap?.development_eligible === true &&
+      gap?.approved_snapshot_id &&
+      hasAction(gap, 'proceed_to_development')
+    )
+  }
+
+  function needsSnapshotApprovalRecovery(gap) {
+    return Boolean(
+      gap?.id &&
+      gap?.status === 'verified' &&
+      !gap?.is_discarded &&
+      !isDevelopmentEligible(gap)
+    )
+  }
+
   function statusStyle(status) {
-    if (status === 'finalized') return { color: 'var(--ws-success)', borderColor: 'color-mix(in srgb, var(--ws-success) 38%, transparent)', backgroundColor: 'color-mix(in srgb, var(--ws-success) 12%, transparent)' }
-    if (status === 'rejected' || status === 'discarded') return { color: 'var(--ws-error)', borderColor: 'color-mix(in srgb, var(--ws-error) 38%, transparent)', backgroundColor: 'color-mix(in srgb, var(--ws-error) 12%, transparent)' }
-    if (status === 'deferred') return { color: 'var(--ws-warning)', borderColor: 'color-mix(in srgb, var(--ws-warning) 38%, transparent)', backgroundColor: 'color-mix(in srgb, var(--ws-warning) 12%, transparent)' }
-    if (status === 'under_investigation' || status === 'verification_completed' || status === 'verification_in_progress') {
+    if (status === 'verified') {
+      return { color: 'var(--ws-success)', borderColor: 'color-mix(in srgb, var(--ws-success) 38%, transparent)', backgroundColor: 'color-mix(in srgb, var(--ws-success) 12%, transparent)' }
+    }
+    if (status === 'investigating') {
       return { color: 'var(--ws-accent)', borderColor: 'var(--ws-accent-border)', backgroundColor: 'var(--ws-accent-soft)' }
     }
-    return undefined
+    if (status === 'discarded') {
+      return { color: 'var(--ws-text-muted)', borderColor: 'var(--ws-border)', backgroundColor: 'var(--ws-panel)' }
+    }
+    return { color: '#60a5fa', borderColor: 'color-mix(in srgb, #3b82f6 38%, transparent)', backgroundColor: 'color-mix(in srgb, #3b82f6 12%, transparent)' }
   }
 
   return (
@@ -284,7 +303,7 @@ export default function WorkspaceRightPanel({
                 <div>
                   <h2 className="text-xs font-semibold ws-title">Gap Dashboard</h2>
                   <p className="mt-0.5 text-[10px] ws-subtle-text">
-                    {gaps.length} active{archivedGaps.length ? ` · ${archivedGaps.length} archived` : ''}
+                    {gaps.length} gap{gaps.length === 1 ? '' : 's'}{discardedGaps.length ? ` · ${discardedGaps.length} discarded` : ''}
                   </p>
                 </div>
                 <div className="flex items-center gap-1">
@@ -310,7 +329,7 @@ export default function WorkspaceRightPanel({
                 </div>
               </div>
 
-              {(gaps.length > 0 || archivedGaps.length > 0) && (
+              {(gaps.length > 0 || discardedGaps.length > 0) && (
                 <div className="mt-2 shrink-0 space-y-1.5">
                   <div className="flex items-center gap-1.5">
                     <div className="relative min-w-0 flex-1">
@@ -338,16 +357,11 @@ export default function WorkspaceRightPanel({
 
                   <div className="ws-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
                     {[
-                      ['active', 'Active'],
-                      ['identified', 'Identified'],
-                      ['under_investigation', 'Investigating'],
-                      ['verification_completed', 'Verified'],
-                      ['finalized', 'Finalized'],
-                      ['archive', `Archive (${archivedGaps.length})`],
-                      ['deferred', 'Deferred'],
-                      ['rejected', 'Rejected'],
-                      ['discarded', 'Discarded'],
                       ['all', 'All'],
+                      ['active', 'Active'],
+                      ['investigating', 'Investigating'],
+                      ['verified', 'Verified'],
+                      ['discarded', discardedGaps.length ? `Discarded (${discardedGaps.length})` : 'Discarded'],
                     ].map(([key, label]) => (
                       <button
                         key={key}
@@ -370,7 +384,7 @@ export default function WorkspaceRightPanel({
                     const globalIdx = allNavigableGaps.findIndex((g) => (g.id && g.id === gap.id) || (g.gap_id && g.gap_id === gap.gap_id))
                     const targetIndex = globalIdx >= 0 ? globalIdx : index
                     const isActive = Boolean(activeGapId && gap.id === activeGapId)
-                    const lifecycleStatus = gap.status || 'identified'
+                    const lifecycleStatus = gap.status || 'active'
                     const verStatus = gap.verification_status || 'unverified'
                     const suppCount = gap.supporting_evidence_count ?? (gap.evidence?.length || 0)
                     const contraCount = gap.contradicting_evidence_count ?? 0
@@ -404,11 +418,6 @@ export default function WorkspaceRightPanel({
                           {gap.primary_dimension && (
                             <span className="ws-badge-accent rounded px-1.5 py-0.5 font-medium">
                               {titleFor(gap.primary_dimension)}
-                            </span>
-                          )}
-                          {gap.finalized && (
-                            <span className="ws-badge rounded px-1.5 py-0.5 font-medium" style={statusStyle('finalized')}>
-                              <Check size={9} className="mr-0.5 inline" /> Finalized
                             </span>
                           )}
                           {gap.id && (
@@ -453,6 +462,27 @@ export default function WorkspaceRightPanel({
                           >
                             View details
                           </button>
+                          {isDevelopmentEligible(gap) && onGapAction && (
+                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('develop', gap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[10px]">
+                              Proceed to Research Development
+                            </button>
+                          )}
+                          {needsSnapshotApprovalRecovery(gap) && onGapAction && (
+                            <button
+                              type="button"
+                              disabled={gapBusy}
+                              onClick={() => onGapAction('finalize', gap)}
+                              className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[10px]"
+                              style={{ backgroundColor: 'var(--ws-warning)', color: '#111111' }}
+                            >
+                              <ShieldCheck size={10} /> Complete Snapshot Approval
+                            </button>
+                          )}
+                          {hasAction(gap, 'reopen') && onGapAction && (
+                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('reopen', gap)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[10px]">
+                              <RotateCcw size={10} /> Reopen investigation
+                            </button>
+                          )}
                           {hasAction(gap, 'verify') && onGapAction && (
                             <button type="button" disabled={gapBusy} onClick={() => onGapAction('verify', gap)} className="ws-btn-ghost !min-h-6 px-1.5 text-[10px]">
                               <ShieldCheck size={10} /> Verify
@@ -463,14 +493,14 @@ export default function WorkspaceRightPanel({
                               Edit
                             </button>
                           )}
-                          {hasAction(gap, 'defer') && onGapAction && (
-                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('defer', gap)} className="ws-btn-ghost !min-h-6 px-1.5 text-[10px]">
-                              Defer
+                          {hasAction(gap, 'split') && onGapAction && (
+                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('split', gap)} className="ws-btn-ghost !min-h-6 px-1.5 text-[10px]">
+                              Split
                             </button>
                           )}
-                          {hasAction(gap, 'reject') && onGapAction && (
-                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('reject', gap)} className="ws-btn-ghost !min-h-6 px-1.5 text-[10px]">
-                              Reject
+                          {hasAction(gap, 'create_related') && onGapAction && (
+                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('create_related', gap)} className="ws-btn-ghost !min-h-6 px-1.5 text-[10px]">
+                              Related Gap
                             </button>
                           )}
                           {hasAction(gap, 'discard') && onGapAction && (
@@ -478,22 +508,27 @@ export default function WorkspaceRightPanel({
                               Discard
                             </button>
                           )}
-                          {hasAction(gap, 'reopen') && onGapAction && (
-                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('reopen', gap)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[10px]">
-                              <RotateCcw size={10} /> Reopen
-                            </button>
-                          )}
                           {hasAction(gap, 'restore') && onGapAction && (
                             <button type="button" disabled={gapBusy} onClick={() => onGapAction('restore', gap)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[10px]">
                               <RotateCcw size={10} /> Restore
                             </button>
                           )}
-                          {hasAction(gap, 'proceed_to_development') && onGapAction && (
-                            <button type="button" disabled={gapBusy} onClick={() => onGapAction('develop', gap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[10px]">
-                              Develop
-                            </button>
-                          )}
                         </div>
+
+                        {needsSnapshotApprovalRecovery(gap) && (
+                          <div
+                            className="rounded border px-2.5 py-2 text-[10px] leading-4"
+                            style={{ borderColor: 'rgba(245, 158, 11, 0.45)', backgroundColor: 'rgba(245, 158, 11, 0.1)', color: 'var(--ws-text-primary)' }}
+                          >
+                            <p className="font-semibold" style={{ color: 'var(--ws-warning)' }}>
+                              Missing Approved Immutable Snapshot
+                            </p>
+                            <p className="mt-0.5 ws-muted">
+                              {gap.development_eligibility_reason ||
+                                'This verified gap has no approved immutable snapshot yet. Review its verification evidence and click Complete Snapshot Approval before starting development.'}
+                            </p>
+                          </div>
+                        )}
                       </article>
                     )
                   })}
@@ -503,8 +538,8 @@ export default function WorkspaceRightPanel({
                   <p className="text-[11px] leading-5 ws-subtle-text">
                     {gapAttributionMissing
                       ? 'Project gaps without selected-paper attribution are hidden in Selected Papers scope. Run gap analysis on your selected papers to view scoped gaps.'
-                      : gapFilter === 'archive' || gapFilter === 'deferred' || gapFilter === 'rejected' || gapFilter === 'discarded'
-                        ? 'No gaps in this archive bucket.'
+                      : gapFilter === 'discarded'
+                        ? 'No discarded gaps.'
                         : 'Analyze papers to view discovered research gaps here.'}
                   </p>
                 </div>
@@ -655,16 +690,52 @@ export default function WorkspaceRightPanel({
                           <GitFork size={12} /> Split
                         </button>
                       )}
-                      {hasAction(activeDetail, 'finalize') && onGapAction && (
+                      {hasAction(activeDetail, 'finalize') && activeDetail.status !== 'verified' && onGapAction && (
                         <button type="button" disabled={gapBusy} onClick={() => onGapAction('finalize', activeDetail)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
-                          <Check size={12} /> Finalize
+                          <Check size={12} /> Approve as Verified
                         </button>
                       )}
-                      {hasAction(activeDetail, 'proceed_to_development') && onGapAction && (
+                      {needsSnapshotApprovalRecovery(activeDetail) && onGapAction && (
+                        <button
+                          type="button"
+                          disabled={gapBusy}
+                          onClick={() => onGapAction('finalize', activeDetail)}
+                          className="ws-btn-primary !min-h-7 px-2.5 text-[11px]"
+                          style={{ backgroundColor: 'var(--ws-warning)', color: '#111111' }}
+                        >
+                          <ShieldCheck size={12} /> Complete Snapshot Approval
+                        </button>
+                      )}
+                      {hasAction(activeDetail, 'reopen') && onGapAction && (
+                        <button type="button" disabled={gapBusy} onClick={() => onGapAction('reopen', activeDetail)} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
+                          <RotateCcw size={12} /> Reopen investigation
+                        </button>
+                      )}
+                      {isDevelopmentEligible(activeDetail) && onGapAction && (
                         <button type="button" disabled={gapBusy} onClick={() => onGapAction('develop', activeDetail)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
-                          Proceed to Development
+                          Proceed to Research Development
                         </button>
                       )}
+                      {hasAction(activeDetail, 'restore') && onGapAction && (
+                        <button type="button" disabled={gapBusy} onClick={() => onGapAction('restore', activeDetail)} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
+                          <RotateCcw size={12} /> Restore
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {needsSnapshotApprovalRecovery(activeDetail) && (
+                    <div
+                      className="rounded-lg border p-3 text-xs leading-5"
+                      style={{ borderColor: 'rgba(245, 158, 11, 0.45)', backgroundColor: 'rgba(245, 158, 11, 0.1)' }}
+                    >
+                      <p className="font-semibold" style={{ color: 'var(--ws-warning)' }}>
+                        Snapshot Approval Required Before Research Development
+                      </p>
+                      <p className="mt-1 ws-muted">
+                        {activeDetail.development_eligibility_reason ||
+                          'Only verified research gaps with an approved immutable snapshot can enter hypothesis and model development. Review the evidence below and click Complete Snapshot Approval.'}
+                      </p>
                     </div>
                   )}
 

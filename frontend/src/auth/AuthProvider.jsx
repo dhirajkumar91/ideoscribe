@@ -51,8 +51,8 @@ export default function AuthProvider({ children }) {
     if (user && getToken()) setCachedUser(user)
   }, [user])
 
-  // A request was refused with 401 (expired, revoked or deactivated), or
-  // another tab signed out: drop the user so the guards send them to sign in.
+  // If any request gets a 401 while signed in, clear the user so guards send
+  // us back to the sign-in page (also sync across browser tabs).
   useEffect(() => {
     const signedOut = () => setUser(null)
     const onStorage = (event) => {
