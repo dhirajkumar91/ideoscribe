@@ -37,7 +37,7 @@ function subscribe(listener) {
 }
 
 export default function useTheme() {
-  const { preference: current, theme } = useSyncExternalStore(subscribe, () => snapshot)
+  const { preference: current, theme } = useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
   return {
     preference: current,
     theme,

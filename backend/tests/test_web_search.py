@@ -119,7 +119,7 @@ def test_stream_chat_uses_persisted_web_search_setting_not_client_flag(monkeypat
 
     monkeypatch.setattr(agent_service, "build_general_agent", fake_general)
     # Client tries to pass web_search_enabled=True, but persisted conversation is False.
-    response = workspace.stream_chat("conv-1", ChatRequest(message="hello", web_search_enabled=True), "owner-1")
+    response = workspace.stream_chat("conv-1", ChatRequest(message="Search arxiv for transformers", web_search_enabled=True), "owner-1")
     _read_sse(response)
     assert seen["web_search_enabled"] is False
 

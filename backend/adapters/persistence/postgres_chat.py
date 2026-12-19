@@ -339,3 +339,152 @@ class PostgresResearchChatRepository:
             rows = session.scalars(select(ResearchNote).where(
                 ResearchNote.owner_id == owner_id, ResearchNote.project_id == _uuid(project_id)).order_by(ResearchNote.created_at.desc())).all()
             return [{"id": str(row.id), "title": row.title, "content": row.content, "paper_id": str(row.paper_id) if row.paper_id else None} for row in rows]
+
+    def prepare_chat_turn(
+        self,
+        owner_id: str,
+        conversation_id: str,
+        *,
+        message: str,
+        client_message_id: str | None = None,
+        history_limit: int = 12,
+        fetch_history: bool = True,
+        web_search_configured: bool = True,
+    ) -> dict[str, Any]:
+        """Authorize conversation + project, persist user message + execution, and load history in ONE DB transaction."""
+        conv_uuid = _uuid(conversation_id)
+        with SessionLocal.begin() as session:
+            conv_row = session.scalar(
+                select(ResearchConversation).where(
+                    ResearchConversation.owner_id == owner_id,
+                    ResearchConversation.id == conv_uuid,
+                    ResearchConversation.archived_at.is_(None),
+                )
+            )
+            if conv_row is None:
+                return {"found": False}
+
+            conversation = {
+                "id": str(conv_row.id),
+                "project_id": str(conv_row.project_id) if conv_row.project_id else None,
+                "scope": conv_row.scope,
+                "selected_paper_ids": conv_row.selected_paper_ids or [],
+                "title": conv_row.title,
+                "web_search_enabled": conv_row.web_search_enabled,
+                "research_gap_id": str(conv_row.research_gap_id) if conv_row.research_gap_id else None,
+                "gap_version_id": str(conv_row.gap_version_id) if conv_row.gap_version_id else None,
+                "updated_at": conv_row.updated_at.isoformat(),
+            }
+
+            if conv_row.web_search_enabled and not web_search_configured:
+                return {"found": True, "web_search_unconfigured": True, "conversation": conversation}
+
+            project = None
+            if conv_row.scope != "general":
+                if conv_row.project_id is None:
+                    return {"found": True, "conversation": conversation, "project": None}
+                proj_row = session.scalar(
+                    select(ResearchProject).where(
+                        ResearchProject.owner_id == owner_id,
+                        ResearchProject.id == conv_row.project_id,
+                    )
+                )
+                if proj_row is None:
+                    return {"found": True, "conversation": conversation, "project": None}
+                project = _project_payload(proj_row)
+
+            if client_message_id:
+                existing = session.scalar(
+                    select(ResearchChatMessage).where(
+                        ResearchChatMessage.conversation_id == conv_uuid,
+                        ResearchChatMessage.client_message_id == client_message_id,
+                    )
+                )
+                if existing is not None:
+                    return {
+                        "found": True,
+                        "conflict": True,
+                        "conversation": conversation,
+                        "project": project,
+                    }
+
+            user_row = ResearchChatMessage(
+                conversation_id=conv_uuid,
+                role="user",
+                content=message,
+                status="completed",
+                metadata_json={},
+                client_message_id=client_message_id,
+            )
+            session.add(user_row)
+            session.flush()
+
+            exec_row = ResearchAgentExecution(
+                conversation_id=conv_uuid,
+                user_message_id=user_row.id,
+            )
+            session.add(exec_row)
+            session.flush()
+
+            history: list[dict[str, str]] = []
+            queries = 3 + (1 if conv_row.scope != "general" else 0) + (1 if client_message_id else 0)
+            if fetch_history and history_limit > 0:
+                recent_rows = session.scalars(
+                    select(ResearchChatMessage)
+                    .where(
+                        ResearchChatMessage.conversation_id == conv_uuid,
+                        ResearchChatMessage.id != user_row.id,
+                    )
+                    .order_by(desc(ResearchChatMessage.created_at))
+                    .limit(history_limit)
+                ).all()
+                history = [
+                    {"role": row.role, "content": row.content}
+                    for row in reversed(recent_rows)
+                ]
+                queries += 1
+
+            return {
+                "found": True,
+                "conflict": False,
+                "conversation": conversation,
+                "project": project,
+                "user_message": _message_payload(user_row),
+                "execution_id": str(exec_row.id),
+                "history": history,
+                "db_query_count": queries,
+            }
+
+    def complete_chat_turn(
+        self,
+        conversation_id: str,
+        execution_id: str,
+        *,
+        content: str,
+        status: str = "completed",
+        metadata: dict[str, Any] | None = None,
+        error_code: str | None = None,
+        selected_tools: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Persist assistant message and finalize execution record in ONE atomic DB transaction."""
+        conv_uuid = _uuid(conversation_id)
+        exec_uuid = _uuid(execution_id)
+        with SessionLocal.begin() as session:
+            assistant_row = ResearchChatMessage(
+                conversation_id=conv_uuid,
+                role="assistant",
+                content=content,
+                status=status,
+                metadata_json=metadata or {},
+            )
+            session.add(assistant_row)
+            session.flush()
+
+            exec_row = session.get(ResearchAgentExecution, exec_uuid)
+            if exec_row is not None:
+                exec_row.assistant_message_id = assistant_row.id
+                exec_row.status = status
+                exec_row.error_code = error_code
+                exec_row.selected_tools = selected_tools or []
+                exec_row.completed_at = datetime.now(timezone.utc)
+            return {"assistant_message": _message_payload(assistant_row), "db_query_count": 2}

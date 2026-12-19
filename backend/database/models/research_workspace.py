@@ -67,6 +67,12 @@ class ResearchConversation(Base):
             "updated_at",
         ),
         Index("ix_research_conversations_owner_updated", "owner_id", "updated_at"),
+        Index(
+            "ix_research_conversations_owner_archived_updated",
+            "owner_id",
+            "archived_at",
+            "updated_at",
+        ),
         CheckConstraint(
             "(scope = 'general' AND project_id IS NULL AND selected_paper_ids = '[]'::jsonb) "
             "OR (scope IN ('project', 'selected') AND project_id IS NOT NULL)",

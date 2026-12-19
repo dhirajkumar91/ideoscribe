@@ -56,14 +56,23 @@ def build_general_agent(
     from research_core.agents.graph import create_research_agent
     from research_core.agents.runtime import ResearchAgentRuntime
     from research_core.config import PlatformSettings
-    from research_core.providers.llm.gemini import GeminiProvider
+    from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
 
     llm = PlatformSettings.from_env().llm
-    provider = GeminiProvider(
-        model=llm.gemini_model,
-        fallback_model=llm.gemini_fallback_model,
-        max_retries=llm.max_retries,
-        request_interval=llm.min_request_interval,
+    use_fast_lane = not web_search_enabled
+    provider = (
+        GeminiProvider(
+            model=llm.effective_fast_chat_model,
+            fallback_model=llm.effective_fast_chat_fallback_model,
+            max_retries=llm.max_retries,
+            request_interval=llm.fast_chat_min_request_interval,
+            timeout_seconds=llm.timeout_seconds,
+            thinking_budget=llm.fast_chat_thinking_budget,
+            lane="fast_chat",
+            max_concurrency=llm.fast_chat_max_concurrency,
+        )
+        if use_fast_lane
+        else create_research_provider(requires_tool_calling=True)
     )
     toolset: list[ResearchTool] = []
     if web_search_enabled and web_search_is_configured():
@@ -78,10 +87,85 @@ def build_general_agent(
     return ResearchAgentRuntime(graph)
 
 
+def _select_tools_for_intent(toolset: list[ResearchTool], intent_message: str | None) -> list[ResearchTool]:
+    """Filter unused domain tools from the prompt when research intent is focused."""
+    if not intent_message or not intent_message.strip():
+        return toolset
+    text = intent_message.lower()
+    core_names = {
+        "get_project_context",
+        "list_project_papers",
+        "analyze_paper",
+        "analyze_and_discover_gaps",
+        "discover_gaps_for_saved_paper",
+        "get_paper_analysis",
+        "get_research_gap_report",
+        "compare_research_papers",
+        "get_comparison_report",
+        "save_research_note",
+        "get_research_notes",
+        "list_project_research_gaps",
+        "get_research_gap_details",
+        "web_search",
+    }
+    group_keywords: list[tuple[tuple[str, ...], set[str]]] = [
+        (
+            ("compare", "analy", "paper", "pdf", "note", "cross"),
+            core_names,
+        ),
+        (
+            ("gap", "verify", "split", "hypothes", "solution", "methodolog"),
+            {
+                "verify_gap_with_mode",
+                "propose_gap_revision",
+                "propose_gap_split_plan",
+                "verify_research_gap",
+                "propose_hypotheses_for_gap",
+                "propose_solution_designs",
+                "build_methodology_for_approved_solution",
+            },
+        ),
+        (
+            ("architecture", "model", "layer", "tensor", "pytorch", "tensorflow", "jax"),
+            {"list_architecture_components", "propose_model_architectures", "validate_model_architecture", "compare_model_architectures"},
+        ),
+        (
+            ("code", "implement", "script", "source", "repair"),
+            {"generate_model_code", "validate_generated_code", "read_code_file", "edit_code_file", "repair_generated_code", "create_code_version"},
+        ),
+        (
+            ("execut", "run ", "train", "sandbox", "job", "artifact"),
+            {"prepare_model_execution", "submit_model_execution", "get_execution_status", "get_execution_logs", "list_execution_artifacts", "cancel_model_execution"},
+        ),
+        (
+            ("experiment", "lineage", "reproduc", "metric"),
+            {"create_experiment", "start_experiment_run", "log_experiment_metrics", "compare_experiments", "get_experiment_lineage", "get_reproducibility_manifest"},
+        ),
+        (
+            ("evaluat", "statist", "p-value", "ablation", "error", "robustness", "optimiz", "hyperparam", "speaker"),
+            {"evaluate_experiment_run", "get_evaluation_results", "compare_model_evaluations", "run_statistical_analysis", "create_ablation_study", "get_error_analysis", "create_robustness_evaluation", "propose_optimization", "create_optimization_study", "get_optimization_status", "generate_evaluation_report"},
+        ),
+        (
+            ("manuscript", "latex", "paper draft", "citation", "claim", "export", "outline", "abstract", "section"),
+            {"create_manuscript", "retrieve_manuscript_evidence", "generate_manuscript_outline", "generate_manuscript_section", "revise_manuscript_section", "validate_manuscript_citations", "validate_manuscript_claims", "generate_manuscript_figure_or_table", "compare_manuscript_versions", "prepare_manuscript_export"},
+        ),
+    ]
+    selected_names = set(core_names)
+    matched_any = False
+    for keywords, names in group_keywords:
+        if any(kw in text for kw in keywords):
+            selected_names.update(names)
+            matched_any = True
+    if not matched_any:
+        return toolset
+    return [tool for tool in toolset if tool.name in selected_names]
+
+
 def build_project_agent(*, owner_id: str, project: dict[str, Any], scope: str,
                         selected_paper_ids: list[str], web_search_enabled: bool = False,
                         checkpointer: Any | None = None, cancel_event: Any | None = None,
-                        active_gap: dict[str, Any] | None = None):
+                        active_gap: dict[str, Any] | None = None,
+                        intent_message: str | None = None):
     chat_repository = PostgresResearchChatRepository()
     papers = chat_repository.list_paper_records(project["id"])
     available = {paper["id"]: paper for paper in papers}
@@ -1710,11 +1794,16 @@ def build_project_agent(*, owner_id: str, project: dict[str, Any], scope: str,
         ),
         ResearchTool(
             "list_project_research_gaps",
-            "List persistent research gaps in this project with lifecycle status and verification counts",
+            "List persistent research gaps in this project using the four canonical lifecycle statuses (active, investigating, verified, discarded) and verification counts",
             list_project_research_gaps,
             parameters={
                 "type": "object",
-                "properties": {"status_filter": {"type": "string", "description": "Optional lifecycle status filter."}},
+                "properties": {
+                    "status_filter": {
+                        "type": "string",
+                        "description": "Optional canonical lifecycle status filter: active, investigating, verified, or discarded.",
+                    }
+                },
                 "required": [],
             },
         ),
@@ -1772,7 +1861,8 @@ def build_project_agent(*, owner_id: str, project: dict[str, Any], scope: str,
     ]
     if web_search_enabled and web_search_is_configured():
         toolset.append(_build_web_search_tool(cancel_event=cancel_event))
+    filtered_toolset = _select_tools_for_intent(toolset, intent_message)
     from research_core.agents.graph import create_research_agent
     from research_core.agents.runtime import ResearchAgentRuntime
-    graph = create_research_agent(paper_service.provider, ResearchToolRegistry(toolset), max_iterations=5, checkpointer=checkpointer)
+    graph = create_research_agent(paper_service.provider, ResearchToolRegistry(filtered_toolset), max_iterations=5, checkpointer=checkpointer)
     return ResearchAgentRuntime(graph), chat_repository, get_project_context()
