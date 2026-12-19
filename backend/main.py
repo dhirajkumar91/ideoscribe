@@ -17,6 +17,7 @@ from api.routes.quick_tools import router as quick_tools_router
 from api.routes.activity import router as activity_router
 from api.routes.research_workspace import router as research_workspace_router
 from api.routes.gap_investigation import router as gap_investigation_router
+from api.routes.gap_development import router as gap_development_router
 from api.routes.research_lifecycle import router as research_lifecycle_router
 from api.routes.environments import router as environments_router
 from api.routes.datasets import router as datasets_router
@@ -237,6 +238,13 @@ app.include_router(
     gap_investigation_router,
     prefix="/api/v1/research",
     tags=["Research Gap Investigation"],
+)
+
+# Verified research gap 7-stage development workspace APIs.
+app.include_router(
+    gap_development_router,
+    prefix="/api/v1/research",
+    tags=["Gap Research Development"],
 )
 
 # Phase 1 research lifecycle APIs (gap verification, hypotheses, solution designs, methodologies).

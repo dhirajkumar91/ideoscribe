@@ -82,6 +82,7 @@ from database.models.gap_investigation import (
     ResearchGap,
     ResearchGapVersion,
 )
+from database.models.gap_development import GapDevelopmentWorkspace
 
 __all__ = [
     "Document",

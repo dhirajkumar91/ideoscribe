@@ -27,13 +27,14 @@ from research_core.ownership import (
     ResourceOwnershipRecord,
     authorize_resource_access,
 )
-from research_core.providers.llm.gemini import GeminiProvider
+from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
 from research_core.schemas.lifecycle import (
     GapVerificationReportData,
     HypothesisData,
     MethodologyData,
     SolutionDesignData,
 )
+from research_core.services.gap_development import VerifiedGapEligibilityService
 from research_core.services.gap_verification import GapVerificationService
 from research_core.services.hypothesis import HypothesisService
 from research_core.services.methodology import MethodologyService
@@ -47,13 +48,7 @@ def _repository() -> PostgresLifecycleRepository:
 
 
 def _llm_provider() -> GeminiProvider:
-    llm = PlatformSettings.from_env().llm
-    return GeminiProvider(
-        model=llm.gemini_model,
-        fallback_model=llm.gemini_fallback_model,
-        max_retries=llm.max_retries,
-        request_interval=llm.min_request_interval,
-    )
+    return create_research_provider()
 
 
 def _gap_verification_service() -> GapVerificationService:
@@ -166,25 +161,65 @@ def create_project_hypothesis(
     ctx = OwnershipContext(owner_id=owner_id, project_id=project["id"], scope="project")
     service = _hypothesis_service()
     try:
+        eligible = VerifiedGapEligibilityService(
+            session_factory=repo._session_factory
+        ).verify_optional_gap_reference(
+            owner_id,
+            project["id"],
+            research_gap_id=body.research_gap_id,
+            finalized_snapshot_id=body.finalized_snapshot_id,
+            source_gap_id=body.source_gap_id,
+        )
         if body.mode == "generate":
             verification = repo.get_latest_verification_report(owner_id, project["id"], body.source_gap_id)
-            gap_title = body.gap_title or (verification["gap_title"] if verification else body.source_gap_id)
-            gap_desc = body.gap_description or (verification["gap_description"] if verification else "")
+            gap_title = body.gap_title or (
+                eligible.snapshot["title"]
+                if eligible
+                else (verification["gap_title"] if verification else body.source_gap_id)
+            )
+            gap_desc = body.gap_description or (
+                eligible.snapshot["description"]
+                if eligible
+                else (verification["gap_description"] if verification else "")
+            )
             if not gap_desc.strip():
                 raise ResearchInputValidationError(
                     "gap_description is required when no verification report is available for the gap."
                 )
-            verification_model = GapVerificationReportData.model_validate(verification) if verification else None
             generated = service.generate_hypotheses(
                 project_id=project["id"],
                 owner_id=owner_id,
                 source_gap_id=body.source_gap_id,
                 gap_title=gap_title,
                 gap_description=gap_desc,
-                verification_report=verification_model,
+                verification_report=verification,
+                snapshot_context=(
+                    {
+                        "snapshot_id": eligible.finalized_snapshot_id,
+                        "snapshot_digest": eligible.snapshot_digest,
+                        "research_gap_id": eligible.gap_id,
+                        "gap_version_id": eligible.gap_version_id,
+                        **(eligible.snapshot or {}),
+                    }
+                    if eligible
+                    else None
+                ),
                 count=body.count,
                 ownership_context=ctx,
             )
+            if eligible is not None:
+                generated = [
+                    item.model_copy(
+                        update={
+                            "research_gap_id": eligible.gap_id,
+                            "gap_version_id": eligible.gap_version_id,
+                            "finalized_snapshot_id": eligible.finalized_snapshot_id,
+                            "snapshot_digest": eligible.snapshot_digest,
+                            "development_workspace_id": body.development_workspace_id,
+                        }
+                    )
+                    for item in generated
+                ]
             saved = [repo.save_hypothesis(item) for item in generated]
             return {"items": saved}
 
@@ -192,6 +227,11 @@ def create_project_hypothesis(
             {
                 "project_id": project["id"],
                 "source_gap_id": body.source_gap_id,
+                "research_gap_id": eligible.gap_id if eligible else body.research_gap_id,
+                "gap_version_id": eligible.gap_version_id if eligible else body.gap_version_id,
+                "finalized_snapshot_id": eligible.finalized_snapshot_id if eligible else body.finalized_snapshot_id,
+                "snapshot_digest": eligible.snapshot_digest if eligible else None,
+                "development_workspace_id": body.development_workspace_id,
                 "verification_report_id": body.verification_report_id,
                 "title": body.title,
                 "problem_statement": body.problem_statement,

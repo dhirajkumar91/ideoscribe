@@ -93,6 +93,8 @@ def _hypothesis_payload(row: ResearchHypothesis) -> dict[str, Any]:
         "research_gap_id": str(row.research_gap_id) if row.research_gap_id else None,
         "gap_version_id": str(row.gap_version_id) if row.gap_version_id else None,
         "finalized_snapshot_id": str(row.finalized_snapshot_id) if row.finalized_snapshot_id else None,
+        "snapshot_digest": row.snapshot_digest,
+        "development_workspace_id": str(row.development_workspace_id) if row.development_workspace_id else None,
         "verification_report_id": str(row.verification_report_id) if row.verification_report_id else None,
         "title": row.title,
         "problem_statement": row.problem_statement,
@@ -114,6 +116,10 @@ def _solution_payload(row: SolutionDesign) -> dict[str, Any]:
         "project_id": str(row.project_id),
         "owner_id": row.owner_id,
         "hypothesis_id": str(row.hypothesis_id),
+        "research_gap_id": str(row.research_gap_id) if row.research_gap_id else None,
+        "finalized_snapshot_id": str(row.finalized_snapshot_id) if row.finalized_snapshot_id else None,
+        "snapshot_digest": row.snapshot_digest,
+        "development_workspace_id": str(row.development_workspace_id) if row.development_workspace_id else None,
         "title": row.title,
         "model_strategy": row.model_strategy,
         "pretrained_justification": row.pretrained_justification,
@@ -141,6 +147,10 @@ def _methodology_payload(row: ResearchMethodology) -> dict[str, Any]:
         "project_id": str(row.project_id),
         "owner_id": row.owner_id,
         "solution_design_id": str(row.solution_design_id),
+        "research_gap_id": str(row.research_gap_id) if row.research_gap_id else None,
+        "finalized_snapshot_id": str(row.finalized_snapshot_id) if row.finalized_snapshot_id else None,
+        "snapshot_digest": row.snapshot_digest,
+        "development_workspace_id": str(row.development_workspace_id) if row.development_workspace_id else None,
         "title": row.title,
         "version": row.version,
         "architecture_description": row.architecture_description,
@@ -282,6 +292,8 @@ class PostgresLifecycleRepository:
                     research_gap_id=_maybe_uuid(hypothesis.research_gap_id),
                     gap_version_id=_maybe_uuid(hypothesis.gap_version_id),
                     finalized_snapshot_id=_maybe_uuid(hypothesis.finalized_snapshot_id),
+                    snapshot_digest=hypothesis.snapshot_digest,
+                    development_workspace_id=_maybe_uuid(hypothesis.development_workspace_id),
                     verification_report_id=_maybe_uuid(hypothesis.verification_report_id),
                     title=hypothesis.title,
                     problem_statement=hypothesis.problem_statement,
@@ -351,10 +363,20 @@ class PostgresLifecycleRepository:
     def save_solution_design(self, design: SolutionDesignData) -> dict[str, Any]:
         with self._session_factory() as session:
             with session.begin():
+                hyp_uuid = _uuid(design.hypothesis_id)
+                hyp_row = session.get(ResearchHypothesis, hyp_uuid)
+                gap_uuid = _maybe_uuid(design.research_gap_id) or (hyp_row.research_gap_id if hyp_row else None)
+                snap_uuid = _maybe_uuid(design.finalized_snapshot_id) or (hyp_row.finalized_snapshot_id if hyp_row else None)
+                digest = design.snapshot_digest or (hyp_row.snapshot_digest if hyp_row else None)
+                dev_ws_uuid = _maybe_uuid(design.development_workspace_id) or (hyp_row.development_workspace_id if hyp_row else None)
                 row = SolutionDesign(
                     project_id=_uuid(design.project_id),
                     owner_id=design.owner_id,
-                    hypothesis_id=_uuid(design.hypothesis_id),
+                    hypothesis_id=hyp_uuid,
+                    research_gap_id=gap_uuid,
+                    finalized_snapshot_id=snap_uuid,
+                    snapshot_digest=digest,
+                    development_workspace_id=dev_ws_uuid,
                     title=design.title,
                     model_strategy=design.model_strategy,
                     pretrained_justification=design.pretrained_justification,
@@ -490,6 +512,10 @@ class PostgresLifecycleRepository:
                     project_id=_uuid(methodology.project_id),
                     owner_id=methodology.owner_id,
                     solution_design_id=sol_uuid,
+                    research_gap_id=_maybe_uuid(methodology.research_gap_id) or (sol_row.research_gap_id if (sol_row := session.get(SolutionDesign, sol_uuid)) else None),
+                    finalized_snapshot_id=_maybe_uuid(methodology.finalized_snapshot_id) or (sol_row.finalized_snapshot_id if sol_row else None),
+                    snapshot_digest=methodology.snapshot_digest or (sol_row.snapshot_digest if sol_row else None),
+                    development_workspace_id=_maybe_uuid(methodology.development_workspace_id) or (sol_row.development_workspace_id if sol_row else None),
                     title=methodology.title,
                     version=methodology.version,
                     architecture_description=methodology.architecture_description,

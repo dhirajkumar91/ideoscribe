@@ -28,6 +28,10 @@ class GapVerifyRequest(BaseModel):
 class HypothesisCreateRequest(BaseModel):
     mode: Literal["manual", "generate"] = "manual"
     source_gap_id: str = Field(min_length=1, max_length=200)
+    research_gap_id: str | None = None
+    gap_version_id: str | None = None
+    finalized_snapshot_id: str | None = None
+    development_workspace_id: str | None = None
     verification_report_id: str | None = None
     # Generation inputs
     gap_title: str | None = Field(default=None, max_length=400)

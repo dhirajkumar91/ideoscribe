@@ -137,6 +137,8 @@ class ResearchHypothesis(Base):
     research_gap_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     gap_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     finalized_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    development_workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     verification_report_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("gap_verification_reports.id", ondelete="SET NULL"),
@@ -183,6 +185,10 @@ class SolutionDesign(Base):
         ForeignKey("research_hypotheses.id", ondelete="CASCADE"),
         nullable=False,
     )
+    research_gap_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    finalized_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    development_workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     model_strategy: Mapped[str] = mapped_column(String(40), nullable=False)
     pretrained_justification: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
@@ -227,6 +233,10 @@ class ResearchMethodology(Base):
         ForeignKey("solution_designs.id", ondelete="CASCADE"),
         nullable=False,
     )
+    research_gap_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    finalized_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    development_workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     architecture_description: Mapped[str] = mapped_column(Text, nullable=False)

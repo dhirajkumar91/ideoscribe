@@ -27,9 +27,48 @@ from research_core.schemas.lifecycle import (
 )
 from research_core.utils.json_parser import parse_json_response
 
+_VALID_VAR_ROLES = {"independent", "dependent", "control", "mediating", "other"}
+
+
+class _GeminiHypothesisVariableSchema(BaseModel):
+    """Compact branch-free variable schema for Gemini structured output."""
+
+    name: str
+    role: str
+    metric: str
+    description: str
+
+
+class _GeminiHypothesisItemSchema(BaseModel):
+    """Compact branch-free candidate hypothesis schema for Gemini structured output."""
+
+    title: str
+    problem_statement: str
+    hypothesis_statement: str
+    expected_outcome: str
+    rationale: str
+    research_question: str
+    measurable_variables: list[_GeminiHypothesisVariableSchema]
+    assumptions: list[str]
+    validation_criteria: list[str]
+    falsifiable_predictions: list[str]
+    limitations: list[str]
+
+
+class _GeminiHypothesisEnvelopeSchema(BaseModel):
+    hypotheses: list[_GeminiHypothesisItemSchema] = Field(min_length=1, max_length=6)
+
 
 class _GeneratedHypothesisList(BaseModel):
     hypotheses: list[dict[str, Any]] = Field(min_length=1, max_length=6)
+
+
+def _normalize_var_role(raw_role: Any) -> str:
+    cleaned = str(raw_role or "other").strip().lower()
+    for candidate in ("independent", "dependent", "control", "mediating", "other"):
+        if cleaned == candidate or cleaned.startswith(candidate):
+            return candidate
+    return "other"
 
 
 def _normalize_variables(raw: list[Any]) -> list[dict[str, Any]]:
@@ -38,7 +77,19 @@ def _normalize_variables(raw: list[Any]) -> list[dict[str, Any]]:
         if isinstance(item, HypothesisVariable):
             normalized.append(item.model_dump())
         elif isinstance(item, dict):
-            normalized.append(HypothesisVariable.model_validate(item).model_dump())
+            name = str(item.get("name") or "").strip()[:120]
+            if not name:
+                continue
+            normalized.append(
+                HypothesisVariable.model_validate(
+                    {
+                        "name": name,
+                        "role": _normalize_var_role(item.get("role")),
+                        "metric": str(item.get("metric") or "")[:300],
+                        "description": str(item.get("description") or "")[:1000],
+                    }
+                ).model_dump()
+            )
         elif isinstance(item, str) and item.strip():
             normalized.append(HypothesisVariable(name=item.strip()[:120]).model_dump())
     return normalized
@@ -88,6 +139,8 @@ class HypothesisService:
             research_gap_id=data.research_gap_id,
             gap_version_id=data.gap_version_id,
             finalized_snapshot_id=data.finalized_snapshot_id,
+            snapshot_digest=data.snapshot_digest,
+            development_workspace_id=data.development_workspace_id,
             verification_report_id=data.verification_report_id,
             title=data.title.strip(),
             problem_statement=data.problem_statement.strip(),
@@ -108,6 +161,7 @@ class HypothesisService:
         gap_title: str,
         gap_description: str,
         verification_report: GapVerificationReportData | dict[str, Any] | None = None,
+        snapshot_context: dict[str, Any] | None = None,
         count: int = 2,
         ownership_context: OwnershipContext | None = None,
         model: str | None = None,
@@ -122,20 +176,29 @@ class HypothesisService:
             if isinstance(verification_report, GapVerificationReportData)
             else (verification_report or {})
         )
+        snapshot_block = ""
+        if snapshot_context:
+            snapshot_block = (
+                "\nAPPROVED IMMUTABLE SNAPSHOT CONTEXT:\n"
+                + json.dumps(snapshot_context, ensure_ascii=False, default=str)[:4000]
+                + "\n"
+            )
 
         prompt = (
             "You are assisting a scientist in formulating falsifiable, testable research hypotheses "
-            "grounded in a verified research gap.\n"
+            "grounded strictly in the approved immutable research gap snapshot.\n"
             f"Produce between 1 and {target_count} distinct hypotheses.\n"
-            "Do NOT claim findings are proven; specify explicit measurable variables, assumptions, "
-            "and validation criteria that can falsify or confirm each hypothesis.\n\n"
-            f"GAP:\n- source_gap_id: {source_gap_id}\n- title: {gap_title}\n- description: {gap_description}\n\n"
+            "Do NOT claim findings are proven; specify explicit measurable independent and dependent variables, "
+            "rationale, falsifiable predictions, assumptions, limitations, and validation criteria.\n\n"
+            f"GAP:\n- source_gap_id: {source_gap_id}\n- title: {gap_title}\n- description: {gap_description}\n"
+            f"{snapshot_block}\n"
             "GAP VERIFICATION SUMMARY:\n"
             + json.dumps(verification_payload, ensure_ascii=False, default=str)[:4000]
             + "\n\nReturn a single JSON object with key `hypotheses` (list of objects having: "
-            "`title`, `problem_statement`, `hypothesis_statement`, `expected_outcome`, "
-            "`measurable_variables` (list of {name, role, metric, description}), "
-            "`assumptions` (list of strings), `validation_criteria` (non-empty list of strings))."
+            "`title`, `problem_statement`, `hypothesis_statement`, `expected_outcome`, `rationale`, `research_question`, "
+            "`measurable_variables` (list of {name, role (independent|dependent|control|mediating|other), metric, description}), "
+            "`assumptions` (list of strings), `validation_criteria` (non-empty list of strings), "
+            "`falsifiable_predictions` (list of strings), `limitations` (list of strings))."
         )
 
         raw = self.provider.generate(
@@ -143,6 +206,7 @@ class HypothesisService:
             model=model,
             temperature=0.2,
             response_mime_type="application/json",
+            response_schema=_GeminiHypothesisEnvelopeSchema,
         )
         try:
             parsed = parse_json_response(raw.text)
@@ -157,25 +221,69 @@ class HypothesisService:
             else (verification_payload.get("id") if isinstance(verification_payload, dict) else None)
         )
         for item in generated.hypotheses[:target_count]:
-            results.append(
-                self.create_hypothesis(
-                    {
-                        "project_id": project_id,
-                        "source_gap_id": source_gap_id,
-                        "verification_report_id": str(verification_id) if verification_id else None,
-                        "title": item.get("title") or gap_title,
-                        "problem_statement": item.get("problem_statement") or gap_description,
-                        "hypothesis_statement": item.get("hypothesis_statement") or "",
-                        "expected_outcome": item.get("expected_outcome") or "",
-                        "measurable_variables": item.get("measurable_variables") or [],
-                        "assumptions": item.get("assumptions") or [],
-                        "validation_criteria": item.get("validation_criteria") or ["Empirical ablation comparison against baseline"],
-                        "status": "proposed",
-                    },
-                    owner_id=owner_id,
-                    ownership_context=ownership_context,
+            if not isinstance(item, dict):
+                raise AnalysisParsingError("Generated hypothesis entry must be a JSON object.")
+            title_val = str(item.get("title") or gap_title).strip()[:300]
+            problem_parts = [str(item.get("problem_statement") or gap_description).strip()]
+            rationale_val = str(item.get("rationale") or "").strip()
+            rq_val = str(item.get("research_question") or "").strip()
+            if rq_val:
+                problem_parts.append(f"Research Question: {rq_val}")
+            if rationale_val:
+                problem_parts.append(f"Rationale: {rationale_val}")
+            problem_val = "\n\n".join(p for p in problem_parts if p).strip()[:4000]
+
+            hyp_stmt = str(item.get("hypothesis_statement") or "").strip()[:4000]
+            exp_out = str(item.get("expected_outcome") or "").strip()[:4000]
+            if not hyp_stmt or not exp_out:
+                raise AnalysisParsingError(
+                    "Generated hypothesis omitted required 'hypothesis_statement' or 'expected_outcome'."
                 )
-            )
+
+            assumptions = [str(a).strip() for a in (item.get("assumptions") or []) if str(a).strip()]
+            for lim in item.get("limitations") or []:
+                lim_text = str(lim).strip()
+                if lim_text:
+                    assumptions.append(f"Limitation: {lim_text}")
+
+            criteria = [str(c).strip() for c in (item.get("validation_criteria") or []) if str(c).strip()]
+            for pred in item.get("falsifiable_predictions") or []:
+                pred_text = str(pred).strip()
+                if pred_text:
+                    criteria.append(f"Falsifiable prediction: {pred_text}")
+            if not criteria:
+                criteria = ["Empirical comparison and ablation against approved baseline"]
+
+            try:
+                results.append(
+                    self.create_hypothesis(
+                        {
+                            "project_id": project_id,
+                            "source_gap_id": source_gap_id,
+                            "research_gap_id": snapshot_context.get("research_gap_id") if snapshot_context else None,
+                            "gap_version_id": snapshot_context.get("gap_version_id") if snapshot_context else None,
+                            "finalized_snapshot_id": snapshot_context.get("snapshot_id") if snapshot_context else None,
+                            "snapshot_digest": snapshot_context.get("snapshot_digest") if snapshot_context else None,
+                            "development_workspace_id": snapshot_context.get("development_workspace_id") if snapshot_context else None,
+                            "verification_report_id": str(verification_id) if verification_id else None,
+                            "title": title_val,
+                            "problem_statement": problem_val,
+                            "hypothesis_statement": hyp_stmt,
+                            "expected_outcome": exp_out,
+                            "measurable_variables": item.get("measurable_variables") or [],
+                            "assumptions": assumptions,
+                            "validation_criteria": criteria,
+                            "status": "proposed",
+                        },
+                        owner_id=owner_id,
+                        ownership_context=ownership_context,
+                    )
+                )
+            except ResearchInputValidationError as exc:
+                raise AnalysisParsingError(
+                    f"Generated hypotheses failed internal schema validation: {exc}",
+                    validation_errors=getattr(exc, "validation_errors", None),
+                ) from exc
         return results
 
     @staticmethod
