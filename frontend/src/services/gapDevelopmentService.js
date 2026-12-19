@@ -1,8 +1,7 @@
 import API_BASE_URL from './api'
 import { authFetch } from './http'
 
-async function researchJson(path, options = {}) {
-  const response = await authFetch(`${API_BASE_URL}/api/v1/research${path}`, options)
+async function parseApiResponse(response) {
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
     const detail = Array.isArray(data.detail)
@@ -13,6 +12,16 @@ async function researchJson(path, options = {}) {
     throw err
   }
   return data
+}
+
+async function researchJson(path, options = {}) {
+  const response = await authFetch(`${API_BASE_URL}/api/v1/research${path}`, options)
+  return parseApiResponse(response)
+}
+
+async function platformJson(path, options = {}) {
+  const response = await authFetch(`${API_BASE_URL}/api${path}`, options)
+  return parseApiResponse(response)
 }
 
 const jsonHeaders = { 'Content-Type': 'application/json' }
@@ -163,3 +172,148 @@ export const evaluateWorkspaceRun = (workspaceId, runId, payload) =>
       body: JSON.stringify(payload),
     },
   )
+
+// ---- Stage 4: Model Architecture Extended APIs ----
+export const listArchitectureComponents = (category = null) => {
+  const q = category ? `?category=${encodeURIComponent(category)}` : ''
+  return platformJson(`/model-components${q}`)
+}
+
+export const patchModelDesign = (modelDesignId, architectureSpec, changeSummary = 'Edited architecture specification') =>
+  platformJson(`/model-designs/${encodeURIComponent(modelDesignId)}`, {
+    method: 'PATCH',
+    headers: jsonHeaders,
+    body: JSON.stringify({ architecture_spec: architectureSpec, change_summary: changeSummary }),
+  })
+
+export const validateModelDesign = (modelDesignId) =>
+  platformJson(`/model-designs/${encodeURIComponent(modelDesignId)}/validate`, { method: 'POST' })
+
+export const compareModelDesigns = (modelDesignId, otherModelDesignIds) =>
+  platformJson(`/model-designs/${encodeURIComponent(modelDesignId)}/compare`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({
+      other_model_design_ids: Array.isArray(otherModelDesignIds) ? otherModelDesignIds : [otherModelDesignIds],
+    }),
+  })
+
+// ---- Stage 5: Datasets, Splits & Environments ----
+export const uploadProjectDataset = (projectId, formData) =>
+  platformJson(`/projects/${encodeURIComponent(projectId)}/datasets`, {
+    method: 'POST',
+    body: formData,
+  })
+
+export const inspectDataset = (datasetId, payload = {}) =>
+  platformJson(`/datasets/${encodeURIComponent(datasetId)}/inspect`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify(payload),
+  })
+
+export const getDatasetInspection = (datasetId) =>
+  platformJson(`/datasets/${encodeURIComponent(datasetId)}/inspection`)
+
+export const validateDatasetVersion = (versionId, targetColumn = null) =>
+  platformJson(`/dataset-versions/${encodeURIComponent(versionId)}/validate`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ target_column: targetColumn || null }),
+  })
+
+export const createDatasetSplit = (versionId, payload) =>
+  platformJson(`/dataset-versions/${encodeURIComponent(versionId)}/splits`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify(payload),
+  })
+
+export const approveDatasetSplit = (splitId) =>
+  platformJson(`/dataset-splits/${encodeURIComponent(splitId)}/approve`, { method: 'POST' })
+
+export const checkMethodologyDatasetCompatibility = (methodologyId, versionId, payload = {}) =>
+  platformJson(
+    `/methodologies/${encodeURIComponent(methodologyId)}/datasets/${encodeURIComponent(versionId)}/compatibility`,
+    {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    },
+  )
+
+export const detectEnvironment = (payload = {}) =>
+  platformJson('/environments/detect', {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify(payload),
+  })
+
+export const createEnvironmentRecord = (payload) =>
+  platformJson('/environments', {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify(payload),
+  })
+
+export const validateEnvironment = (environmentId) =>
+  platformJson(`/environments/${encodeURIComponent(environmentId)}/validate`, { method: 'POST' })
+
+// ---- Stage 6: Code Files, Validation, Versions & Sandbox Execution ----
+export const listCodeFiles = (codeProjectId) =>
+  platformJson(`/code-projects/${encodeURIComponent(codeProjectId)}/files`)
+
+export const readCodeFile = (codeProjectId, filePath) =>
+  platformJson(`/code-projects/${encodeURIComponent(codeProjectId)}/files/${filePath.split('/').map(encodeURIComponent).join('/')}`)
+
+export const saveCodeFile = (codeProjectId, filePath, content, changeSummary = 'Manual edit from Stage 6 workspace') =>
+  platformJson(`/code-projects/${encodeURIComponent(codeProjectId)}/files/${filePath.split('/').map(encodeURIComponent).join('/')}`, {
+    method: 'PUT',
+    headers: jsonHeaders,
+    body: JSON.stringify({ content, change_summary: changeSummary }),
+  })
+
+export const validateCodeProject = (codeProjectId) =>
+  platformJson(`/code-projects/${encodeURIComponent(codeProjectId)}/validate`, { method: 'POST' })
+
+export const proposeCodeRepair = (codeProjectId) =>
+  platformJson(`/code-projects/${encodeURIComponent(codeProjectId)}/repair-proposal`, { method: 'POST' })
+
+export const listCodeVersions = (codeProjectId) =>
+  platformJson(`/code-projects/${encodeURIComponent(codeProjectId)}/versions`)
+
+export const compareCodeVersions = (codeProjectId, baseVersionId, targetVersionId) =>
+  platformJson(
+    `/code-projects/${encodeURIComponent(codeProjectId)}/versions/${encodeURIComponent(baseVersionId)}/compare?target_version_id=${encodeURIComponent(targetVersionId)}`,
+  )
+
+export const restoreCodeVersion = (codeProjectId, versionId) =>
+  platformJson(
+    `/code-projects/${encodeURIComponent(codeProjectId)}/versions/${encodeURIComponent(versionId)}/restore`,
+    { method: 'POST' },
+  )
+
+export const getExecutionCapabilities = () => platformJson('/execution-capabilities')
+
+export const submitCodeExecution = (codeProjectId, payload) =>
+  platformJson(`/code-projects/${encodeURIComponent(codeProjectId)}/executions`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify(payload),
+  })
+
+export const getExecutionStatus = (executionId) =>
+  platformJson(`/executions/${encodeURIComponent(executionId)}`)
+
+export const listExecutionLogs = (executionId, afterSeq = 0, limit = 150) =>
+  platformJson(`/executions/${encodeURIComponent(executionId)}/logs?after_seq=${afterSeq}&limit=${limit}`)
+
+export const listExecutionArtifacts = (executionId) =>
+  platformJson(`/executions/${encodeURIComponent(executionId)}/artifacts`)
+
+export const cancelExecutionJob = (executionId, reason = 'Cancelled by researcher') =>
+  platformJson(`/executions/${encodeURIComponent(executionId)}/cancel`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ reason }),
+  })

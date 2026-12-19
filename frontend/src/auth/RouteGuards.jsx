@@ -43,10 +43,11 @@ export function RequireAdmin() {
  * Search" carry a history key, as does a reload after one, so admins can still
  * use the search page on purpose. */
 export function AdminHomeRedirect() {
+  const outletContext = useOutletContext()
   const { user } = useAuth()
   const location = useLocation()
   if (user?.role === 'admin' && location.key === 'default') return <Navigate to="/admin" replace />
-  return <Outlet />
+  return <Outlet context={outletContext} />
 }
 
 /** Sign-in and sign-up pages: an already signed-in user is sent home. */

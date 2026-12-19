@@ -488,24 +488,33 @@ html:has(> body.dark) {
 .project-workspace {
   --ws-bg: #f8fafc;
   --ws-sidebar: #f8fafc;
+  --ws-content: #f8fafc;
   --ws-header: #ffffff;
   --ws-panel: #f1f5f9;
   --ws-card: #ffffff;
   --ws-card-inset: #f8fafc;
+  --ws-card-hover: #f1f5f9;
   --ws-input: #ffffff;
   --ws-input-hover: #f8fafc;
   --ws-border: #cbd5e1;
   --ws-border-subtle: #e2e8f0;
+  --ws-border-active: #94a3b8;
+  --ws-divider: #e2e8f0;
   --ws-text: #0f172a;
   --ws-text-secondary: #475569;
   --ws-text-muted: #64748b;
+  --ws-text-disabled: #94a3b8;
   --ws-accent: #9333ea;
   --ws-accent-hover: #7e22ce;
   --ws-accent-soft: rgb(147 51 234 / 10%);
   --ws-accent-border: rgb(147 51 234 / 35%);
-  --ws-success: #16a34a;
-  --ws-warning: #d97706;
-  --ws-error: #dc2626;
+  --ws-indigo: #4f46e5;
+  --ws-info: #2563eb;
+  --ws-cyan: #0891b2;
+  --ws-success: #10b981;
+  --ws-warning: #d6a84f;
+  --ws-error: #ef4444;
+  --ws-neutral: #64748b;
 
   /* Compatibility aliases preserved for existing workspace styles */
   --project-bg: var(--ws-bg);
@@ -523,26 +532,35 @@ html:has(> body.dark) {
 
 .dark .research-shell,
 .dark .project-workspace {
-  --ws-bg: #171717;
-  --ws-sidebar: #141414;
-  --ws-header: #171717;
-  --ws-panel: #1d1d1d;
-  --ws-card: #202020;
-  --ws-card-inset: #191919;
-  --ws-input: #242424;
-  --ws-input-hover: #292929;
-  --ws-border: #333333;
-  --ws-border-subtle: #2b2b2b;
+  --ws-bg: #111111;
+  --ws-sidebar: #101010;
+  --ws-content: #141414;
+  --ws-header: #141414;
+  --ws-panel: #191919;
+  --ws-card: #1b1b1b;
+  --ws-card-inset: #202020;
+  --ws-card-hover: #292929;
+  --ws-input: #111111;
+  --ws-input-hover: #1c1c1c;
+  --ws-border: #303030;
+  --ws-border-subtle: #252525;
+  --ws-border-active: #484848;
+  --ws-divider: #262626;
   --ws-text: #f5f5f5;
   --ws-text-secondary: #a3a3a3;
-  --ws-text-muted: #777777;
-  --ws-accent: #a855f7;
-  --ws-accent-hover: #9333ea;
-  --ws-accent-soft: rgb(168 85 247 / 14%);
-  --ws-accent-border: rgb(168 85 247 / 42%);
-  --ws-success: #22c55e;
-  --ws-warning: #f59e0b;
+  --ws-text-muted: #737373;
+  --ws-text-disabled: #525252;
+  --ws-accent: #9333ea;
+  --ws-accent-hover: #7e22ce;
+  --ws-accent-soft: rgb(147 51 234 / 14%);
+  --ws-accent-border: rgb(147 51 234 / 42%);
+  --ws-indigo: #6366f1;
+  --ws-info: #3b82f6;
+  --ws-cyan: #06b6d4;
+  --ws-success: #10b981;
+  --ws-warning: #d6a84f;
   --ws-error: #ef4444;
+  --ws-neutral: #737373;
 }
 
 .ws-shell {
@@ -719,9 +737,58 @@ html:has(> body.dark) {
 }
 
 .ws-btn-ghost:hover:not(:disabled) {
-  background-color: var(--ws-input);
+  background-color: var(--ws-card-hover);
   color: var(--ws-text);
   border-color: var(--ws-border);
+}
+
+.ws-btn-success {
+  background-color: color-mix(in srgb, var(--ws-success) 16%, var(--ws-card-inset));
+  color: #34d399;
+  border: 1px solid color-mix(in srgb, var(--ws-success) 42%, transparent);
+  border-radius: 0.5rem;
+  min-height: 34px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.ws-btn-success:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--ws-success) 24%, var(--ws-card-inset));
+  border-color: var(--ws-success);
+}
+
+.ws-btn-success:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-btn-danger {
+  background-color: color-mix(in srgb, var(--ws-error) 14%, var(--ws-card-inset));
+  color: #fca5a5;
+  border: 1px solid color-mix(in srgb, var(--ws-error) 38%, transparent);
+  border-radius: 0.5rem;
+  min-height: 34px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.ws-btn-danger:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--ws-error) 22%, var(--ws-card-inset));
+  border-color: var(--ws-error);
+}
+
+.ws-btn-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-btn-primary:focus-visible,
+.ws-btn-secondary:focus-visible,
+.ws-btn-ghost:focus-visible,
+.ws-btn-success:focus-visible,
+.ws-btn-danger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ws-accent) 45%, transparent);
 }
 
 .ws-nav-pill {
