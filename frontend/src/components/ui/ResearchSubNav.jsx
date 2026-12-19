@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 
 const NAV_ITEMS = [
   { key: 'workspace', label: 'Workspace', suffix: '' },
+  { key: 'development', label: 'Development', suffix: '/development' },
   { key: 'experiments', label: 'Experiments', suffix: '/experiments' },
   { key: 'evaluations', label: 'Evaluation', suffix: '/evaluations' },
   { key: 'manuscripts', label: 'Manuscripts', suffix: '/manuscripts' },

@@ -128,15 +128,7 @@ export const rejectGapProposal = (proposalId, reason = '') => request(`/gap-prop
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
 })
 
-export const deferGap = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/defer`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-})
-
 export const reopenGap = (gapId, body = {}) => request(`/gaps/${encodeURIComponent(gapId)}/reopen`, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-})
-
-export const rejectGap = (gapId, body) => request(`/gaps/${encodeURIComponent(gapId)}/reject`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
 

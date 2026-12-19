@@ -61,6 +61,10 @@ class ResearchCodeProject(Base):
         ForeignKey("research_methodologies.id", ondelete="CASCADE"),
         nullable=False,
     )
+    research_gap_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    finalized_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    development_workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     framework: Mapped[str] = mapped_column(String(40), nullable=False)
     storage_uri: Mapped[str] = mapped_column(String(1000), nullable=False)

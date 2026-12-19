@@ -104,6 +104,11 @@ class ModelDesignService:
         methodology = self.repository.get_methodology(owner_id, methodology_id)
         if not methodology or methodology["project_id"] != project_id:
             raise AnalysisNotFoundError("Methodology was not found in this project.")
+        meth_sol_id = str(methodology.get("solution_design_id") or "").strip()
+        if meth_sol_id and meth_sol_id != str(solution["id"]):
+            raise ResearchInputValidationError(
+                "Methodology does not belong to the selected solution design."
+            )
 
         if require_approvals:
             if hypothesis.get("status") != "approved":
@@ -220,10 +225,12 @@ class ModelDesignService:
         methodology_id: str | None = None,
         dataset_version_id: str | None = None,
         environment_id: str | None = None,
+        snapshot_context: dict[str, Any] | None = None,
         domain_id: str = "general",
         framework: str = "pytorch",
         strategies: list[str] | None = None,
         count: int = 2,
+        strict_validation: bool = False,
     ) -> list[dict[str, Any]]:
         if self.provider is None:
             raise ResearchInputValidationError("LLMProvider is required to generate architecture candidates.")
@@ -264,6 +271,7 @@ class ModelDesignService:
             methodology=methodology,
             dataset_inspection=ctx_bundle["dataset_inspection"],
             environment=ctx_bundle["environment"],
+            snapshot_context=snapshot_context,
             domain_id=domain_id,
             framework=framework,
             requested_strategies=strategies,
@@ -271,18 +279,73 @@ class ModelDesignService:
             registry=self.component_registry,
         )
 
-        saved_items: list[dict[str, Any]] = []
+        # Pre-validate ALL candidates before persisting anything so failed generation
+        # never writes partial/broken architecture records to PostgreSQL.
+        prepared: list[tuple[ArchitectureCandidateBundle, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
         for cand in candidates:
-            spec_payload = cand.architecture_spec.model_dump(mode="json")
-            saved = self.create_model_design(
-                owner_id=owner_id,
-                project_id=solution["project_id"],
-                spec_data=spec_payload,
-                dataset_version_id=dataset_version_id,
-                environment_id=environment_id,
-                review_status="proposed",
-                require_approvals=True,
+            spec_dict = cand.architecture_spec.model_copy(
+                update={
+                    "dataset_version_id": dataset_version_id or cand.architecture_spec.dataset_version_id,
+                    "environment_id": environment_id or cand.architecture_spec.environment_id,
+                }
+            ).model_dump(mode="json")
+            validation = validate_architecture_specification(
+                spec_dict,
+                registry=self.component_registry,
+                dataset_inspection=ctx_bundle["dataset_inspection"],
+                methodology=methodology,
+                environment=ctx_bundle["environment"],
             )
+            if strict_validation and not validation.get("valid", False):
+                err_msgs = "; ".join(
+                    f"{e.get('code')}: {e.get('detail')}" for e in (validation.get("errors") or [])[:5]
+                )
+                raise ResearchInputValidationError(
+                    f"Generated architecture '{cand.architecture_spec.model_name}' failed static validation: {err_msgs}"
+                )
+            estimates = validation.get("estimated_resources") or estimate_model_resources(
+                spec_dict,
+                environment=ctx_bundle["environment"],
+            )
+            prepared.append((cand, spec_dict, validation, estimates))
+
+        batch_items = [
+            {
+                "id": str(uuid4()),
+                "owner_id": owner_id,
+                "project_id": solution["project_id"],
+                "hypothesis_id": cand.architecture_spec.research_hypothesis_id,
+                "solution_design_id": cand.architecture_spec.solution_design_id,
+                "methodology_id": cand.architecture_spec.methodology_id,
+                "dataset_version_id": spec_dict.get("dataset_version_id"),
+                "environment_id": spec_dict.get("environment_id"),
+                "model_name": cand.architecture_spec.model_name.strip(),
+                "strategy": cand.architecture_spec.model_strategy,
+                "framework": cand.architecture_spec.framework,
+                "architecture_spec": spec_dict,
+                "validation_report": validation,
+                "estimated_resources": estimates,
+                "review_status": "proposed",
+            }
+            for cand, spec_dict, validation, estimates in prepared
+        ]
+
+        if hasattr(self.repository, "create_model_designs_batch"):
+            persisted = self.repository.create_model_designs_batch(
+                items=batch_items,
+                change_summary="Initial proposed architecture specification v1",
+            )
+        else:
+            persisted = [
+                self.repository.create_model_design_with_version(
+                    design_data=item,
+                    change_summary="Initial proposed architecture specification v1",
+                )
+                for item in batch_items
+            ]
+
+        saved_items: list[dict[str, Any]] = []
+        for saved, (cand, _spec, _val, _est) in zip(persisted, prepared):
             saved_items.append({
                 **saved,
                 "candidate_summary": {

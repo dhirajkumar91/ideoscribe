@@ -20,6 +20,7 @@ import ProjectWorkspace from './pages/ProjectWorkspace'
 import ExperimentDashboard from './components/experiments/ExperimentDashboard'
 import EvaluationDashboard from './components/evaluation/EvaluationDashboard'
 import ManuscriptDashboard from './components/manuscript/ManuscriptDashboard'
+import GapDevelopmentWorkspace from './components/development/GapDevelopmentWorkspace'
 
 function App() {
   return (
@@ -53,6 +54,7 @@ function App() {
                 <Route path="/cross-paper-analysis" element={<CrossPaperAnalysis />} />
                 <Route path="/assistant/:conversationId?" element={<ProjectWorkspace />} />
                 <Route path="/projects/:projectId" element={<ProjectWorkspace />} />
+                <Route path="/projects/:projectId/development/:workspaceId?" element={<GapDevelopmentWorkspace />} />
                 <Route path="/projects/:projectId/experiments" element={<ExperimentDashboard />} />
                 <Route path="/projects/:projectId/evaluations" element={<EvaluationDashboard />} />
                 <Route path="/projects/:projectId/manuscripts" element={<ManuscriptDashboard />} />

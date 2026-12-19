@@ -213,7 +213,7 @@ def test_general_chat_stream_never_loads_project_context(monkeypatch):
     import api.services.research_agent as agent_service
     monkeypatch.setattr(agent_service, "build_general_agent", lambda **kwargs: Runtime())
 
-    response = workspace.stream_chat("general-id", ChatRequest(message="Explain databases"), "client-12345678")
+    response = workspace.stream_chat("general-id", ChatRequest(message="Compare recent database papers"), "client-12345678")
     async def read_body():
         return "".join([
             part.decode() if isinstance(part, bytes) else part

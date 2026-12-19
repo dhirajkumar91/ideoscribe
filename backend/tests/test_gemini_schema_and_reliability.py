@@ -315,7 +315,7 @@ def test_sse_stream_emits_structured_safe_error_event_on_provider_failure(monkey
 
     monkeypatch.setattr(agent_service, "build_general_agent", lambda **kwargs: FailingRuntime())
 
-    response = workspace_routes.stream_chat("conv-dns", ChatRequest(message="Hi"), "owner-1")
+    response = workspace_routes.stream_chat("conv-dns", ChatRequest(message="Compare recent transformer papers"), "owner-1")
     import asyncio
 
     async def _collect():

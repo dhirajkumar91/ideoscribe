@@ -10,6 +10,7 @@ import random
 import re
 import threading
 import time
+from dataclasses import asdict, dataclass
 from typing import Any
 from uuid import uuid4
 
@@ -21,8 +22,286 @@ from .base import LLMProvider, LLMResponse
 
 logger = logging.getLogger(__name__)
 
-_PACE_LOCK = threading.Lock()
-_LAST_REQUEST = 0.0
+_PACE_LOCKS_GUARD = threading.Lock()
+_PACE_LOCKS: dict[str, threading.Lock] = {}
+_LAST_REQUEST_BY_LANE: dict[str, float] = {}
+_SEMAPHORE_GUARD = threading.Lock()
+_LANE_SEMAPHORES: dict[tuple[str, int], threading.BoundedSemaphore] = {}
+_MODEL_SEMAPHORES: dict[tuple[str, int], threading.BoundedSemaphore] = {}
+_CLIENT_LOCK = threading.Lock()
+_SHARED_CLIENTS: dict[tuple[str, str, str, str, int], Any] = {}
+_HEALTH_LOCK = threading.Lock()
+_MODEL_HEALTH: dict[str, dict[str, Any]] = {}
+
+
+@dataclass(frozen=True)
+class ModelCapabilities:
+    """Verified capability profile for model selection and fallback validation."""
+
+    streaming: bool = True
+    structured_output: bool = True
+    tool_calling: bool = True
+    context_window: int = 128000
+    verified: bool = False
+
+
+_CAPABILITIES_LOCK = threading.Lock()
+_MODEL_CAPABILITIES: dict[str, ModelCapabilities] = {
+    "gemini-3.8-flash": ModelCapabilities(True, True, True, 1_048_576, True),
+    "gemini-2.5-flash": ModelCapabilities(True, True, True, 1_048_576, True),
+    "gemini-2.5-flash-lite": ModelCapabilities(True, True, True, 1_048_576, True),
+    "gemini-2.5-pro": ModelCapabilities(True, True, True, 2_097_152, True),
+    "gemini-2.0-flash": ModelCapabilities(True, True, True, 1_048_576, True),
+}
+
+
+def register_model_capabilities(model: str, capabilities: ModelCapabilities) -> None:
+    """Register capability guarantees for a configured model identifier."""
+    with _CAPABILITIES_LOCK:
+        _MODEL_CAPABILITIES[model.strip()] = capabilities
+
+
+def get_model_capabilities(model: str) -> ModelCapabilities:
+    key = (model or "").strip()
+    with _CAPABILITIES_LOCK:
+        if key in _MODEL_CAPABILITIES:
+            return _MODEL_CAPABILITIES[key]
+    return ModelCapabilities(
+        streaming=True,
+        structured_output=True,
+        tool_calling=True,
+        context_window=128000,
+        verified=False,
+    )
+
+
+def verify_fallback_compatibility(
+    model: str,
+    *,
+    require_streaming: bool = False,
+    require_structured_output: bool = False,
+    require_tool_calling: bool = False,
+    min_context_window: int = 0,
+) -> tuple[bool, str]:
+    """Validate that a fallback model satisfies the workflow's technical requirements."""
+    caps = get_model_capabilities(model)
+    if require_streaming and not caps.streaming:
+        return False, f"Model '{model}' does not support streaming"
+    if require_structured_output and not caps.structured_output:
+        return False, f"Model '{model}' does not support structured output schemas"
+    if require_tool_calling and not caps.tool_calling:
+        return False, f"Model '{model}' does not support tool calling"
+    if min_context_window > 0 and caps.context_window < min_context_window:
+        return False, f"Model '{model}' context window ({caps.context_window}) below required ({min_context_window})"
+    return True, "ok"
+
+
+def _get_model_semaphore(model: str, max_concurrency: int) -> threading.BoundedSemaphore:
+    key = ((model or "default").strip(), max(1, int(max_concurrency)))
+    with _SEMAPHORE_GUARD:
+        sem = _MODEL_SEMAPHORES.get(key)
+        if sem is None:
+            sem = threading.BoundedSemaphore(key[1])
+            _MODEL_SEMAPHORES[key] = sem
+        return sem
+
+
+def _circuit_entry(model: str) -> dict[str, Any]:
+    entry = _MODEL_HEALTH.get(model)
+    if entry is None:
+        entry = {
+            "model": model,
+            "state": "closed",
+            "consecutive_transient_failures": 0,
+            "success_count": 0,
+            "failure_count": 0,
+            "last_error_classification": None,
+            "last_latency_ms": None,
+            "opened_until": 0.0,
+        }
+        _MODEL_HEALTH[model] = entry
+    return entry
+
+
+def is_model_circuit_available(model: str) -> bool:
+    """Return False if the model circuit breaker is currently open within cooldown."""
+    now = time.monotonic()
+    with _HEALTH_LOCK:
+        entry = _MODEL_HEALTH.get(model)
+        if entry is None or entry["state"] == "closed":
+            return True
+        if entry["state"] == "open":
+            if now >= entry["opened_until"]:
+                entry["state"] = "half_open"
+                return True
+            return False
+        return True
+
+
+def record_model_success(model: str, latency_ms: float | None = None) -> None:
+    with _HEALTH_LOCK:
+        entry = _circuit_entry(model)
+        entry["state"] = "closed"
+        entry["consecutive_transient_failures"] = 0
+        entry["success_count"] += 1
+        entry["opened_until"] = 0.0
+        if latency_ms is not None:
+            entry["last_latency_ms"] = latency_ms
+
+
+def record_model_transient_failure(
+    model: str,
+    classification: str,
+    *,
+    failure_threshold: int = 4,
+    cooldown_seconds: float = 20.0,
+) -> bool:
+    """Record transient error; return True if circuit transitioned to open."""
+    with _HEALTH_LOCK:
+        entry = _circuit_entry(model)
+        entry["failure_count"] += 1
+        entry["last_error_classification"] = classification
+        entry["consecutive_transient_failures"] += 1
+        if entry["consecutive_transient_failures"] >= max(1, failure_threshold):
+            entry["state"] = "open"
+            entry["opened_until"] = time.monotonic() + max(1.0, cooldown_seconds)
+            logger.warning(
+                "Circuit breaker opened for model=%s failures=%d cooldown_s=%.1f",
+                model,
+                entry["consecutive_transient_failures"],
+                cooldown_seconds,
+            )
+            return True
+        return False
+
+
+def get_provider_health_snapshot() -> dict[str, dict[str, Any]]:
+    """Return thread-safe snapshot of tracked provider model health and circuit states."""
+    now = time.monotonic()
+    with _HEALTH_LOCK:
+        snapshot: dict[str, dict[str, Any]] = {}
+        for model, entry in _MODEL_HEALTH.items():
+            caps = asdict(get_model_capabilities(model))
+            cooldown_remaining = round(max(0.0, entry["opened_until"] - now), 2) if entry["state"] == "open" else 0.0
+            snapshot[model] = {
+                **entry,
+                "cooldown_remaining_s": cooldown_remaining,
+                "capabilities": caps,
+            }
+        return snapshot
+
+
+def reset_provider_health() -> None:
+    """Reset provider circuit-breaker and health state (intended for tests)."""
+    with _HEALTH_LOCK:
+        _MODEL_HEALTH.clear()
+
+
+def _get_lane_lock(lane: str) -> threading.Lock:
+    with _PACE_LOCKS_GUARD:
+        lock = _PACE_LOCKS.get(lane)
+        if lock is None:
+            lock = threading.Lock()
+            _PACE_LOCKS[lane] = lock
+        return lock
+
+
+def _get_lane_semaphore(lane: str, max_concurrency: int) -> threading.BoundedSemaphore:
+    key = (lane, max(1, int(max_concurrency)))
+    with _SEMAPHORE_GUARD:
+        sem = _LANE_SEMAPHORES.get(key)
+        if sem is None:
+            sem = threading.BoundedSemaphore(key[1])
+            _LANE_SEMAPHORES[key] = sem
+        return sem
+
+
+def reset_provider_rate_limiters() -> None:
+    """Reset per-lane timestamps and semaphores (intended for testing)."""
+    with _PACE_LOCKS_GUARD:
+        _LAST_REQUEST_BY_LANE.clear()
+        _PACE_LOCKS.clear()
+    with _SEMAPHORE_GUARD:
+        _LANE_SEMAPHORES.clear()
+        _MODEL_SEMAPHORES.clear()
+
+
+def clear_gemini_client_cache() -> None:
+    """Clear pooled Gemini HTTP clients (intended for test isolation)."""
+    with _CLIENT_LOCK:
+        _SHARED_CLIENTS.clear()
+
+
+def _get_or_create_shared_client(
+    *,
+    api_mode: str,
+    api_key: str | None,
+    project: str | None,
+    location: str | None,
+    timeout_seconds: float,
+) -> Any:
+    try:
+        from google import genai
+    except ImportError as exc:
+        raise ProviderConfigurationError(
+            "Install google-genai to use GeminiProvider: "
+            "python -m pip install -r requirements.txt"
+        ) from exc
+
+    timeout_ms = max(1000, int(round(timeout_seconds * 1000)))
+    cache_key = (
+        api_mode,
+        api_key or "",
+        project or "",
+        location or "",
+        timeout_ms,
+    )
+    with _CLIENT_LOCK:
+        cached = _SHARED_CLIENTS.get(cache_key)
+        if cached is not None:
+            return cached
+
+        http_options = None
+        try:
+            from google.genai import types as genai_types
+
+            http_options = genai_types.HttpOptions(timeout=timeout_ms)
+        except Exception:
+            http_options = None
+
+        if api_mode == "developer":
+            try:
+                client = (
+                    genai.Client(api_key=api_key, http_options=http_options)
+                    if http_options is not None
+                    else genai.Client(api_key=api_key)
+                )
+            except TypeError:
+                client = genai.Client(api_key=api_key)
+        else:
+            try:
+                kwargs: dict[str, Any] = {
+                    "enterprise": True,
+                    "project": project,
+                    "location": location,
+                }
+                if http_options is not None:
+                    kwargs["http_options"] = http_options
+                try:
+                    client = genai.Client(**kwargs)
+                except TypeError:
+                    kwargs.pop("http_options", None)
+                    client = genai.Client(**kwargs)
+            except TypeError as exc:
+                raise ProviderConfigurationError(
+                    "The installed google-genai SDK does not support "
+                    "enterprise mode. Upgrade it with: "
+                    "python -m pip install --upgrade "
+                    "'google-genai>=2.34.0'"
+                ) from exc
+
+        _SHARED_CLIENTS[cache_key] = client
+        return client
 
 _RETRYABLE_CODES = {408, 429, 500, 502, 503, 504}
 _RETRYABLE_CLASSIFICATIONS = {
@@ -35,6 +314,7 @@ _NON_FALLBACK_CLASSIFICATIONS = {
     "invalid_structured_output_schema",
     "invalid_model_request",
     "authentication_failed",
+    "unsupported_model",
 }
 
 MAX_SCHEMA_OPTIONAL_PROPERTIES = 24
@@ -185,6 +465,15 @@ class GeminiProvider(LLMProvider):
         fallback_model: str | None = None,
         max_retries: int | None = None,
         request_interval: float | None = None,
+        timeout_seconds: float | None = None,
+        max_output_tokens: int | None = None,
+        thinking_budget: int | None = None,
+        system_instruction: str | None = None,
+        lane: str = "research",
+        max_concurrency: int | None = None,
+        cb_failure_threshold: int | None = None,
+        cb_cooldown_seconds: float | None = None,
+        requires_tool_calling: bool = False,
         client: Any | None = None,
         sleep=time.sleep,
         api_mode: str | None = None,
@@ -259,48 +548,63 @@ class GeminiProvider(LLMProvider):
             ),
         )
 
+        self.timeout_seconds = max(
+            5.0,
+            float(
+                timeout_seconds
+                if timeout_seconds is not None
+                else os.getenv("LLM_TIMEOUT_SECONDS", "60")
+            ),
+        )
+        self.max_output_tokens = max_output_tokens
+        self.thinking_budget = thinking_budget
+        self.system_instruction = system_instruction
+        self.requires_tool_calling = requires_tool_calling
+        self.lane = (lane or "research").strip().lower() or "research"
+        default_conc = (
+            os.getenv("FAST_CHAT_MAX_CONCURRENCY", "16")
+            if self.lane == "fast_chat"
+            else os.getenv("RESEARCH_MAX_CONCURRENCY", "4")
+        )
+        self.max_concurrency = max(
+            1,
+            int(max_concurrency if max_concurrency is not None else default_conc),
+        )
+        self.cb_failure_threshold = max(
+            1,
+            int(cb_failure_threshold if cb_failure_threshold is not None else os.getenv("PROVIDER_CB_FAILURE_THRESHOLD", "4")),
+        )
+        self.cb_cooldown_seconds = max(
+            1.0,
+            float(cb_cooldown_seconds if cb_cooldown_seconds is not None else os.getenv("PROVIDER_CB_COOLDOWN_SECONDS", "20")),
+        )
+        self.last_call_metrics: dict[str, Any] = {}
+        self._shared_client = client is None
+
         self._sleep = sleep
+        client_started = time.perf_counter()
 
         if client is None:
-            try:
-                from google import genai
-            except ImportError as exc:
+            if self.api_mode == "developer" and not self.api_key:
                 raise ProviderConfigurationError(
-                    "Install google-genai to use GeminiProvider: "
-                    "python -m pip install -r requirements.txt"
-                ) from exc
-
-            if self.api_mode == "developer":
-                if not self.api_key:
-                    raise ProviderConfigurationError(
-                        "GEMINI_API_KEY is required when "
-                        "GEMINI_API_MODE=developer"
-                    )
-
-                client = genai.Client(api_key=self.api_key)
-
-            else:
-                if not self.project:
-                    raise ProviderConfigurationError(
-                        "GOOGLE_CLOUD_PROJECT is required when "
-                        "GEMINI_API_MODE=agent_platform"
-                    )
-
-                try:
-                    client = genai.Client(
-                        enterprise=True,
-                        project=self.project,
-                        location=self.location,
-                    )
-                except TypeError as exc:
-                    raise ProviderConfigurationError(
-                        "The installed google-genai SDK does not support "
-                        "enterprise mode. Upgrade it with: "
-                        "python -m pip install --upgrade "
-                        "'google-genai>=2.34.0'"
-                    ) from exc
+                    "GEMINI_API_KEY is required when "
+                    "GEMINI_API_MODE=developer"
+                )
+            if self.api_mode != "developer" and not self.project:
+                raise ProviderConfigurationError(
+                    "GOOGLE_CLOUD_PROJECT is required when "
+                    "GEMINI_API_MODE=agent_platform"
+                )
+            client = _get_or_create_shared_client(
+                api_mode=self.api_mode,
+                api_key=self.api_key,
+                project=self.project,
+                location=self.location,
+                timeout_seconds=self.timeout_seconds,
+            )
 
         self.client = client
+        self.client_setup_ms = round((time.perf_counter() - client_started) * 1000.0, 3)
 
     @staticmethod
     def _status(error: Exception) -> int | None:
@@ -326,6 +630,8 @@ class GeminiProvider(LLMProvider):
             for token in (
                 "too much branching",
                 "constraint that has too much branching",
+                "too many states",
+                "specified schema produces",
                 "response_schema",
                 "response_json_schema",
                 "invalid schema",
@@ -386,6 +692,12 @@ class GeminiProvider(LLMProvider):
         if status in {408, 500, 502, 503, 504}:
             return "transient_server_error"
 
+        if status == 404 or (
+            ("model" in str(error).lower() or "not supported for generatecontent" in str(error).lower())
+            and any(tok in str(error).lower() for tok in ("not found", "not supported", "unsupported model", "unknown model"))
+        ):
+            return "unsupported_model"
+
         if status is not None and 400 <= status < 500:
             return "invalid_model_request"
 
@@ -440,17 +752,16 @@ class GeminiProvider(LLMProvider):
         )
 
     def _pace(self) -> None:
-        global _LAST_REQUEST
+        if self.request_interval <= 0:
+            return
 
-        with _PACE_LOCK:
-            wait = self.request_interval - (
-                time.monotonic() - _LAST_REQUEST
-            )
-
+        lane_lock = _get_lane_lock(self.lane)
+        with lane_lock:
+            last_req = _LAST_REQUEST_BY_LANE.get(self.lane, 0.0)
+            wait = self.request_interval - (time.monotonic() - last_req)
             if wait > 0:
                 self._sleep(wait)
-
-            _LAST_REQUEST = time.monotonic()
+            _LAST_REQUEST_BY_LANE[self.lane] = time.monotonic()
 
     def _generate_one(
         self,
@@ -459,7 +770,8 @@ class GeminiProvider(LLMProvider):
         temperature: float,
         response_mime_type: str | None,
         response_schema: Any | None,
-    ) -> Any:
+        max_output_tokens: int | None = None,
+    ) -> tuple[Any, int]:
         compiled_schema: dict[str, Any] | None = None
         if response_schema is not None:
             compiled_schema = _to_gemini_schema(
@@ -469,6 +781,7 @@ class GeminiProvider(LLMProvider):
             validate_gemini_schema_complexity(compiled_schema)
 
         last_error: Exception | None = None
+        effective_max_tokens = max_output_tokens if max_output_tokens is not None else self.max_output_tokens
 
         for attempt in range(1, self.max_retries + 1):
             try:
@@ -478,21 +791,58 @@ class GeminiProvider(LLMProvider):
                     "temperature": temperature,
                 }
 
+                if effective_max_tokens is not None:
+                    config["max_output_tokens"] = effective_max_tokens
+
+                if self.thinking_budget is not None:
+                    config["thinking_config"] = {"thinking_budget": self.thinking_budget}
+
+                if self.system_instruction:
+                    config["system_instruction"] = self.system_instruction
+
                 if response_mime_type:
                     config["response_mime_type"] = response_mime_type
 
                 if compiled_schema is not None:
                     config["response_json_schema"] = compiled_schema
 
-                return self.client.models.generate_content(
-                    model=model,
-                    contents=contents,
-                    config=config,
+                return (
+                    self._call_with_concurrency(
+                        lambda: self.client.models.generate_content(
+                            model=model,
+                            contents=contents,
+                            config=config,
+                        ),
+                        model=model,
+                    ),
+                    attempt - 1,
                 )
 
             except Exception as exc:
                 last_error = exc
                 status = self._status(exc)
+                if (
+                    "thinking_config" in config
+                    and (status == 400 or status is None)
+                    and "thinking" in str(exc).lower()
+                ):
+                    config.pop("thinking_config", None)
+                    try:
+                        return (
+                            self._call_with_concurrency(
+                                lambda: self.client.models.generate_content(
+                                    model=model,
+                                    contents=contents,
+                                    config=config,
+                                ),
+                                model=model,
+                            ),
+                            attempt - 1,
+                        )
+                    except Exception as retry_exc:  # noqa: BLE001
+                        last_error = retry_exc
+                        status = self._status(retry_exc)
+                        exc = retry_exc
                 classification = self._failure_classification(exc, status)
                 is_retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
@@ -517,6 +867,46 @@ class GeminiProvider(LLMProvider):
         assert last_error is not None
         raise last_error
 
+    def _circuit_key(self, model_name: str) -> str:
+        return model_name if self._shared_client else f"{model_name}#{id(self.client)}"
+
+    def _candidate_models(
+        self,
+        primary_override: str | None,
+        *,
+        require_streaming: bool,
+        require_structured_output: bool,
+        require_tool_calling: bool,
+    ) -> list[str]:
+        candidates = [primary_override or self.model]
+        if self.fallback_model and self.fallback_model not in candidates:
+            compatible, reason = verify_fallback_compatibility(
+                self.fallback_model,
+                require_streaming=require_streaming,
+                require_structured_output=require_structured_output,
+                require_tool_calling=require_tool_calling,
+            )
+            if compatible:
+                candidates.append(self.fallback_model)
+            else:
+                logger.warning(
+                    "Skipping incompatible fallback_model=%s reason=%s",
+                    self.fallback_model,
+                    reason,
+                )
+        healthy = [m for m in candidates if is_model_circuit_available(self._circuit_key(m))]
+        if not healthy:
+            raise ProviderGenerationError(
+                "Provider circuit breaker is open after repeated transient failures",
+                diagnostics={
+                    "selected_model": candidates[0],
+                    "fallback_model": self.fallback_model or None,
+                    "provider_error_classification": "circuit_breaker_open",
+                    "retryable": True,
+                },
+            )
+        return healthy
+
     def generate(
         self,
         prompt: str | list[Any],
@@ -525,13 +915,20 @@ class GeminiProvider(LLMProvider):
         temperature: float = 0.2,
         response_mime_type: str | None = None,
         response_schema: Any | None = None,
+        max_output_tokens: int | None = None,
+        requires_tool_calling: bool | None = None,
     ) -> LLMResponse:
-        models = [model or self.model]
-
-        if self.fallback_model and self.fallback_model not in models:
-            models.append(self.fallback_model)
+        models = self._candidate_models(
+            model,
+            require_streaming=False,
+            require_structured_output=response_schema is not None,
+            require_tool_calling=(
+                self.requires_tool_calling if requires_tool_calling is None else requires_tool_calling
+            ),
+        )
 
         correlation_id = str(uuid4())
+        started_at = time.perf_counter()
 
         logger.info(
             "Gemini generation started correlation_id=%s "
@@ -547,12 +944,13 @@ class GeminiProvider(LLMProvider):
 
         for selected in models:
             try:
-                response = self._generate_one(
+                response, retries_used = self._generate_one(
                     prompt,
                     selected,
                     temperature,
                     response_mime_type,
                     response_schema,
+                    max_output_tokens=max_output_tokens,
                 )
 
                 response_text = getattr(response, "text", None)
@@ -560,11 +958,31 @@ class GeminiProvider(LLMProvider):
                 if not response_text:
                     raise ValueError("Gemini returned an empty response")
 
+                usage = _usage_dict(response)
+                latency_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+                record_model_success(self._circuit_key(selected), latency_ms)
+                self.last_call_metrics = {
+                    "model": selected,
+                    "llm_latency_ms": latency_ms,
+                    "ttft_ms": latency_ms,
+                    "retry_count": retries_used,
+                    "input_tokens": int((usage or {}).get("input_tokens") or 0),
+                    "output_tokens": int((usage or {}).get("output_tokens") or 0),
+                    "streaming": False,
+                }
+                logger.info(
+                    "Gemini generation completed correlation_id=%s model=%s latency_ms=%.2f retries=%d",
+                    correlation_id,
+                    selected,
+                    latency_ms,
+                    retries_used,
+                )
+
                 return LLMResponse(
                     text=response_text,
                     model=selected,
                     provider="gemini",
-                    usage=_usage_dict(response),
+                    usage=usage,
                     raw_response=response,
                 )
 
@@ -573,6 +991,13 @@ class GeminiProvider(LLMProvider):
                 status = self._status(exc)
                 classification = self._failure_classification(exc, status)
                 retryable = classification in _RETRYABLE_CLASSIFICATIONS
+                if classification in _RETRYABLE_CLASSIFICATIONS or classification == "daily_quota_exceeded":
+                    record_model_transient_failure(
+                        self._circuit_key(selected),
+                        classification,
+                        failure_threshold=self.cb_failure_threshold,
+                        cooldown_seconds=self.cb_cooldown_seconds,
+                    )
 
                 last_diagnostics = {
                     "correlation_id": correlation_id,
@@ -608,11 +1033,19 @@ class GeminiProvider(LLMProvider):
             diagnostics=last_diagnostics,
         ) from last_error
 
+    def _call_with_concurrency(self, fn, *, model: str | None = None):
+        lane_sem = _get_lane_semaphore(self.lane, self.max_concurrency)
+        model_sem = _get_model_semaphore(model or self.model, self.max_concurrency)
+        with lane_sem:
+            with model_sem:
+                return fn()
+
     def _stream_one(
         self,
         contents: Any,
         model: str,
         temperature: float,
+        max_output_tokens: int | None = None,
     ):
         """
         Stream native Gemini response chunks.
@@ -621,6 +1054,7 @@ class GeminiProvider(LLMProvider):
         Retrying after partial output could duplicate generated text.
         """
         last_error: Exception | None = None
+        effective_max_tokens = max_output_tokens if max_output_tokens is not None else self.max_output_tokens
 
         for attempt in range(1, self.max_retries + 1):
             received_text = False
@@ -628,25 +1062,42 @@ class GeminiProvider(LLMProvider):
             try:
                 self._pace()
 
-                config = {
+                config: dict[str, Any] = {
                     "temperature": temperature,
                 }
+                if effective_max_tokens is not None:
+                    config["max_output_tokens"] = effective_max_tokens
+                if self.thinking_budget is not None:
+                    config["thinking_config"] = {"thinking_budget": self.thinking_budget}
+                if self.system_instruction:
+                    config["system_instruction"] = self.system_instruction
 
-                stream = self.client.models.generate_content_stream(
-                    model=model,
-                    contents=contents,
-                    config=config,
-                )
+                lane_sem = _get_lane_semaphore(self.lane, self.max_concurrency)
+                model_sem = _get_model_semaphore(model, self.max_concurrency)
+                last_usage: dict[str, Any] | None = None
+                with lane_sem:
+                    with model_sem:
+                        stream = self.client.models.generate_content_stream(
+                            model=model,
+                            contents=contents,
+                            config=config,
+                        )
+                        for chunk in stream:
+                            chunk_usage = _usage_dict(chunk)
+                            if chunk_usage:
+                                last_usage = chunk_usage
+                            chunk_text = getattr(chunk, "text", None)
 
-                for chunk in stream:
-                    chunk_text = getattr(chunk, "text", None)
+                            if not chunk_text:
+                                continue
 
-                    if not chunk_text:
-                        continue
+                            received_text = True
+                            yield chunk_text
 
-                    received_text = True
-                    yield chunk_text
-
+                if last_usage:
+                    self.last_call_metrics["input_tokens"] = int(last_usage.get("input_tokens") or 0)
+                    self.last_call_metrics["output_tokens"] = int(last_usage.get("output_tokens") or 0)
+                self.last_call_metrics["retry_count"] = attempt - 1
                 return
 
             except Exception as exc:
@@ -659,6 +1110,13 @@ class GeminiProvider(LLMProvider):
                     ) from exc
 
                 status = self._status(exc)
+                if (
+                    "thinking_config" in config
+                    and (status == 400 or status is None)
+                    and "thinking" in str(exc).lower()
+                ):
+                    config.pop("thinking_config", None)
+                    continue
                 classification = self._failure_classification(exc, status)
                 is_retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
@@ -689,6 +1147,7 @@ class GeminiProvider(LLMProvider):
         *,
         model: str | None = None,
         temperature: float = 0.2,
+        max_output_tokens: int | None = None,
     ):
         """
         Generate native Gemini text chunks.
@@ -696,17 +1155,28 @@ class GeminiProvider(LLMProvider):
         The fallback model is used only if the primary model fails
         before returning any text.
         """
-        models = [model or self.model]
-
-        if self.fallback_model and self.fallback_model not in models:
-            models.append(self.fallback_model)
+        models = self._candidate_models(
+            model,
+            require_streaming=True,
+            require_structured_output=False,
+            require_tool_calling=False,
+        )
 
         correlation_id = str(uuid4())
         last_error: Exception | None = None
         last_diagnostics: dict[str, Any] = {}
+        started_at = time.perf_counter()
 
         for selected_model in models:
             received_text = False
+            first_token_ms: float | None = None
+            self.last_call_metrics = {
+                "model": selected_model,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "retry_count": 0,
+                "streaming": True,
+            }
 
             try:
                 logger.info(
@@ -720,13 +1190,27 @@ class GeminiProvider(LLMProvider):
                     prompt,
                     selected_model,
                     temperature,
+                    max_output_tokens=max_output_tokens,
                 ):
+                    if not received_text:
+                        first_token_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+                        self.last_call_metrics["ttft_ms"] = first_token_ms
                     received_text = True
                     yield chunk_text
 
                 if not received_text:
                     raise ValueError("Gemini returned an empty stream")
 
+                total_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+                self.last_call_metrics["llm_latency_ms"] = total_ms
+                record_model_success(self._circuit_key(selected_model), total_ms)
+                logger.info(
+                    "Gemini streaming completed correlation_id=%s model=%s ttft_ms=%.2f latency_ms=%.2f",
+                    correlation_id,
+                    selected_model,
+                    first_token_ms or total_ms,
+                    total_ms,
+                )
                 return
 
             except Exception as exc:
@@ -738,6 +1222,13 @@ class GeminiProvider(LLMProvider):
                     status,
                 )
                 retryable = classification in _RETRYABLE_CLASSIFICATIONS
+                if classification in _RETRYABLE_CLASSIFICATIONS or classification == "daily_quota_exceeded":
+                    record_model_transient_failure(
+                        self._circuit_key(selected_model),
+                        classification,
+                        failure_threshold=self.cb_failure_threshold,
+                        cooldown_seconds=self.cb_cooldown_seconds,
+                    )
 
                 last_diagnostics = {
                     "correlation_id": correlation_id,
@@ -792,3 +1283,40 @@ class GeminiProvider(LLMProvider):
                     "Gemini remote document cleanup failed (%s)",
                     type(exc).__name__,
                 )
+
+
+def create_research_provider(
+    *,
+    model_override: str | None = None,
+    fallback_override: str | None = None,
+    reasoning: bool = False,
+    requires_tool_calling: bool = False,
+) -> GeminiProvider:
+    """Create or reuse a pooled GeminiProvider configured for research workflows."""
+    from research_core.config import PlatformSettings
+
+    llm = PlatformSettings.from_env().llm
+    selected_model = model_override or (
+        llm.effective_reasoning_model if reasoning else llm.effective_research_model
+    )
+    selected_fallback = (
+        fallback_override
+        if fallback_override is not None
+        else (
+            llm.effective_reasoning_fallback_model
+            if reasoning
+            else llm.effective_research_fallback_model
+        )
+    )
+    return GeminiProvider(
+        model=selected_model,
+        fallback_model=selected_fallback,
+        max_retries=llm.max_retries,
+        request_interval=llm.min_request_interval,
+        timeout_seconds=llm.timeout_seconds,
+        lane="reasoning" if reasoning else "research",
+        max_concurrency=llm.research_max_concurrency,
+        cb_failure_threshold=llm.provider_cb_failure_threshold,
+        cb_cooldown_seconds=llm.provider_cb_cooldown_seconds,
+        requires_tool_calling=requires_tool_calling,
+    )

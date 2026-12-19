@@ -43,6 +43,10 @@ def _code_project_payload(row: ResearchCodeProject) -> dict[str, Any]:
         "architecture_version_id": str(row.architecture_version_id) if row.architecture_version_id else None,
         "dataset_version_id": str(row.dataset_version_id) if row.dataset_version_id else None,
         "methodology_id": str(row.methodology_id),
+        "research_gap_id": str(row.research_gap_id) if row.research_gap_id else None,
+        "finalized_snapshot_id": str(row.finalized_snapshot_id) if row.finalized_snapshot_id else None,
+        "snapshot_digest": row.snapshot_digest,
+        "development_workspace_id": str(row.development_workspace_id) if row.development_workspace_id else None,
         "name": row.name,
         "framework": row.framework,
         "storage_uri": row.storage_uri,
@@ -239,6 +243,9 @@ class PostgresCodeWorkspaceRepository:
     ) -> dict[str, Any]:
         with self._session_factory() as session:
             with session.begin():
+                from database.models.research_model_design import ModelDesign as _MD
+
+                md_row = session.get(_MD, _uuid(project_data["model_design_id"]))
                 cp = ResearchCodeProject(
                     id=_uuid(project_data["id"]),
                     owner_id=project_data["owner_id"],
@@ -247,6 +254,10 @@ class PostgresCodeWorkspaceRepository:
                     architecture_version_id=_maybe_uuid(project_data.get("architecture_version_id")),
                     dataset_version_id=_maybe_uuid(project_data.get("dataset_version_id")),
                     methodology_id=_uuid(project_data["methodology_id"]),
+                    research_gap_id=_maybe_uuid(project_data.get("research_gap_id")) or (md_row.research_gap_id if md_row else None),
+                    finalized_snapshot_id=_maybe_uuid(project_data.get("finalized_snapshot_id")) or (md_row.finalized_snapshot_id if md_row else None),
+                    snapshot_digest=project_data.get("snapshot_digest") or (md_row.snapshot_digest if md_row else None),
+                    development_workspace_id=_maybe_uuid(project_data.get("development_workspace_id")) or (md_row.development_workspace_id if md_row else None),
                     name=project_data["name"],
                     framework=project_data["framework"],
                     storage_uri=project_data["storage_uri"],

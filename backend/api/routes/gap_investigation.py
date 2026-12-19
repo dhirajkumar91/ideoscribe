@@ -18,7 +18,7 @@ from research_core.exceptions import (
     ResearchInputValidationError,
 )
 from research_core.ownership import OwnershipViolationError
-from research_core.providers.llm.gemini import GeminiProvider
+from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
 from research_core.schemas.gap_investigation import (
     GapDecisionRequest,
     GapDevelopHypothesesRequest,
@@ -31,6 +31,7 @@ from research_core.schemas.gap_investigation import (
     RelatedGapProposalRequest,
 )
 from research_core.services.gap_investigation.service import GapInvestigationService
+from research_core.services.gap_investigation.state_machine import GAP_LIFECYCLE_STATES
 
 router = APIRouter()
 
@@ -54,13 +55,7 @@ def _repo() -> PostgresGapInvestigationRepository:
 
 
 def _llm_provider() -> GeminiProvider:
-    llm = PlatformSettings.from_env().llm
-    return GeminiProvider(
-        model=llm.gemini_model,
-        fallback_model=llm.gemini_fallback_model,
-        max_retries=llm.max_retries,
-        request_interval=llm.min_request_interval,
-    )
+    return create_research_provider()
 
 
 def _service(*, with_llm: bool = True) -> GapInvestigationService:
@@ -173,7 +168,7 @@ def list_project_gaps(
             sort_by=sort_by,
         )
         all_items = repo.list_project_gaps(owner_id, project_ref, include_discarded=True)
-        counts: dict[str, int] = {}
+        counts: dict[str, int] = {status_name: 0 for status_name in GAP_LIFECYCLE_STATES}
         for g in all_items:
             counts[g["status"]] = counts.get(g["status"], 0) + 1
         return {"items": items, "counts_by_status": counts}
@@ -365,19 +360,6 @@ def reject_gap_proposal(
         raise _handle_error(exc) from exc
 
 
-@router.post("/gaps/{gap_id}/defer")
-def defer_gap(
-    gap_id: str,
-    body: GapDecisionRequest | None = None,
-    owner_id: str = Depends(required_client_id),
-):
-    req = body or GapDecisionRequest()
-    try:
-        return _repo().defer_gap(owner_id, gap_id, reason=req.reason, notes=req.notes)
-    except Exception as exc:
-        raise _handle_error(exc) from exc
-
-
 @router.post("/gaps/{gap_id}/reopen")
 def reopen_gap(
     gap_id: str,
@@ -387,18 +369,6 @@ def reopen_gap(
     req = body or GapDecisionRequest()
     try:
         return _repo().reopen_gap(owner_id, gap_id, reason=req.reason)
-    except Exception as exc:
-        raise _handle_error(exc) from exc
-
-
-@router.post("/gaps/{gap_id}/reject")
-def reject_gap(
-    gap_id: str,
-    body: GapDecisionRequest,
-    owner_id: str = Depends(required_client_id),
-):
-    try:
-        return _repo().reject_gap(owner_id, gap_id, reason=body.reason, notes=body.notes)
     except Exception as exc:
         raise _handle_error(exc) from exc
 

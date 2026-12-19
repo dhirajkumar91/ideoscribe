@@ -34,6 +34,7 @@ from adapters.persistence.postgres_gap_investigation import PostgresGapInvestiga
 from adapters.persistence.postgres_lifecycle import PostgresLifecycleRepository
 from adapters.persistence.postgres_manuscript import PostgresManuscriptRepository
 from database.models.analysis_report import AnalysisReport
+from database.models.gap_development import GapDevelopmentWorkspace
 from database.models.gap_investigation import (
     GapDecisionRecord,
     GapFinalizedSnapshot,
@@ -60,6 +61,8 @@ from research_core.ownership import OwnershipViolationError
 from research_core.providers.llm.base import LLMProvider, LLMResponse
 from research_core.services.gap_investigation.service import GapInvestigationService
 from research_core.services.gap_investigation.state_machine import (
+    ALLOWED_TRANSITIONS,
+    GAP_LIFECYCLE_STATES,
     allowed_actions_for_state,
     assert_development_eligible,
     validate_state_transition,
@@ -110,6 +113,7 @@ def _sqlite_session_factory():
         GapRelationship.__table__,
         GapDecisionRecord.__table__,
         GapProposal.__table__,
+        GapDevelopmentWorkspace.__table__,
         GapVerificationReport.__table__,
         GapEvidence.__table__,
         ResearchHypothesis.__table__,
@@ -140,29 +144,94 @@ def _seed_project(factory, owner_id: str = "user-a", external_id: str = "proj-ex
         return {"id": str(proj.id), "external_id": external_id, "owner_id": owner_id}
 
 
-def test_state_machine_enforces_valid_transitions_and_development_gate():
-    assert validate_state_transition("identified", "under_investigation") == "under_investigation"
-    assert validate_state_transition("deferred", "under_investigation") == "under_investigation"
+def test_state_machine_enforces_four_canonical_statuses_and_development_gate():
+    assert GAP_LIFECYCLE_STATES == ("active", "investigating", "verified", "discarded")
+    assert set(ALLOWED_TRANSITIONS.keys()) == {"active", "investigating", "verified", "discarded"}
 
-    with pytest.raises(ResearchInputValidationError):
-        validate_state_transition("rejected", "finalized")
+    # Allowed canonical transitions
+    assert validate_state_transition("active", "investigating") == "investigating"
+    assert validate_state_transition("investigating", "active") == "active"
+    assert validate_state_transition("investigating", "verified") == "verified"
+    assert validate_state_transition("verified", "investigating") == "investigating"
+    assert validate_state_transition("active", "discarded") == "discarded"
+    assert validate_state_transition("investigating", "discarded") == "discarded"
+    assert validate_state_transition("verified", "discarded") == "discarded"
+    assert validate_state_transition("discarded", "active") == "active"
 
+    # Disallowed jumps & legacy states rejected
     with pytest.raises(ResearchInputValidationError):
-        validate_state_transition("identified", "finalized")
+        validate_state_transition("active", "verified")
+    with pytest.raises(ResearchInputValidationError):
+        validate_state_transition("discarded", "verified")
+    with pytest.raises(ResearchInputValidationError):
+        validate_state_transition("discarded", "investigating")
+    for legacy in ("identified", "selected", "under_investigation", "verification_in_progress", "verification_completed", "refinement_pending", "finalized", "deferred", "rejected"):
+        with pytest.raises(ResearchInputValidationError):
+            validate_state_transition(legacy, "active")
 
+    # Development eligibility requires status == "verified" + snapshot + non-discarded
     with pytest.raises(ResearchInputValidationError):
-        assert_development_eligible({"status": "under_investigation", "finalized_snapshot_id": None})
+        assert_development_eligible({"status": "active", "finalized_snapshot_id": "snap-1"})
     with pytest.raises(ResearchInputValidationError):
-        assert_development_eligible({"status": "rejected", "finalized_snapshot_id": "snap-1"})
+        assert_development_eligible({"status": "investigating", "finalized_snapshot_id": None})
     with pytest.raises(ResearchInputValidationError):
-        assert_development_eligible({"status": "finalized", "is_discarded": True, "finalized_snapshot_id": "snap-1"})
+        assert_development_eligible({"status": "verified", "finalized_snapshot_id": None})
+    with pytest.raises(ResearchInputValidationError):
+        assert_development_eligible({"status": "verified", "is_discarded": True, "finalized_snapshot_id": "snap-1"})
 
-    assert_development_eligible({"status": "finalized", "is_discarded": False, "finalized_snapshot_id": "snap-1"})
+    assert_development_eligible({"status": "verified", "is_discarded": False, "finalized_snapshot_id": "snap-1"})
+
+    # Allowed actions by canonical status
+    assert "defer" not in allowed_actions_for_state("active")
+    assert "reject" not in allowed_actions_for_state("investigating")
     assert "restore" in allowed_actions_for_state("discarded", is_discarded=True)
-    assert "proceed_to_development" in allowed_actions_for_state("finalized")
+    assert "proceed_to_development" in allowed_actions_for_state("verified")
+    assert "reopen" in allowed_actions_for_state("verified")
 
 
-def test_gap_sync_investigate_switch_contexts_edit_split_defer_discard_restore_finalize_and_develop():
+def test_migration_mapping_handles_all_legacy_and_deferred_rejected_statuses():
+    import importlib.util
+
+    mig_path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "c7e2a9b41d05_simplify_gap_lifecycle_four_statuses.py"
+    spec = importlib.util.spec_from_file_location("mig_c7e2a9b41d05", mig_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    resolve = mod.resolve_migrated_gap_status
+
+    assert resolve(status="identified") == "active"
+    assert resolve(status="selected") == "active"
+    assert resolve(status="under_investigation") == "investigating"
+    assert resolve(status="verification_in_progress") == "investigating"
+    assert resolve(status="refinement_pending") == "investigating"
+    assert resolve(status="verification_completed") == "investigating"
+    assert resolve(status="verification_completed", finalized_snapshot_id="snap-1") == "verified"
+    assert resolve(status="finalized", finalized_snapshot_id="snap-1") == "verified"
+    assert resolve(status="discarded", is_discarded=True) == "discarded"
+
+    # Deferred / rejected recovery via previous_status, decisions, sessions, or fallback
+    assert resolve(status="deferred", previous_status="identified") == "active"
+    assert resolve(status="deferred", previous_status="under_investigation") == "investigating"
+    assert resolve(status="deferred", previous_status="finalized", finalized_snapshot_id="snap-1") == "verified"
+    assert resolve(status="rejected", previous_status="finalized", finalized_snapshot_id=None) == "investigating"
+    assert resolve(
+        status="rejected",
+        previous_status=None,
+        finalized_snapshot_id="snap-1",
+        decision_history=[("reject", "verification_completed", "rejected")],
+    ) == "verified"
+    assert resolve(
+        status="rejected",
+        previous_status=None,
+        finalized_snapshot_id=None,
+        decision_history=[("reject", "verification_completed", "rejected")],
+    ) == "investigating"
+    assert resolve(status="deferred", previous_status=None, decision_history=[], has_investigation_session=True) == "investigating"
+    assert resolve(status="deferred", previous_status=None, decision_history=[], has_investigation_session=False, version_number=1) == "active"
+    assert resolve(status="rejected", previous_status=None, decision_history=[], has_investigation_session=False, version_number=1) == "active"
+
+
+def test_gap_sync_investigate_switch_contexts_edit_split_discard_restore_finalize_and_develop():
     factory = _sqlite_session_factory()
     repo = PostgresGapInvestigationRepository(session_factory=factory)
     lifecycle_repo = PostgresLifecycleRepository(session_factory=factory)
@@ -192,12 +261,13 @@ def test_gap_sync_investigate_switch_contexts_edit_split_defer_discard_restore_f
         ],
     )
     assert len(synced) == 2
+    assert all(g["status"] == "active" for g in synced)
     gap1 = next(g for g in synced if g["external_gap_key"] == "GAP-1")
     gap2 = next(g for g in synced if g["external_gap_key"] == "GAP-2")
 
-    # Work on Gap 1 creates investigation session & conversation with intro message
+    # Work on Gap 1 creates investigation session & transitions active -> investigating
     inv1 = repo.start_or_restore_investigation("owner-1", gap1["id"])
-    assert inv1["gap"]["status"] == "under_investigation"
+    assert inv1["gap"]["status"] == "investigating"
     conv1_id = inv1["conversation"]["id"]
     ctx1 = repo.get_active_gap_context_for_conversation("owner-1", conv1_id)
     assert ctx1 is not None and ctx1["id"] == gap1["id"]
@@ -214,29 +284,25 @@ def test_gap_sync_investigate_switch_contexts_edit_split_defer_discard_restore_f
     assert restored_inv1["conversation"]["id"] == conv1_id
     assert restored_inv1["is_new_conversation"] is False
 
-    # Defer and reopen Gap 2 preserves investigation history
-    deferred = repo.defer_gap("owner-1", gap2["id"], reason="Wait for noisy corpus")
-    assert deferred["status"] == "deferred"
-    reopened = repo.reopen_gap("owner-1", gap2["id"], reason="Corpus ready")
-    assert reopened["status"] == "under_investigation"
+    # Defer and reject methods are removed
+    assert not hasattr(repo, "defer_gap")
+    assert not hasattr(repo, "reject_gap")
 
-    # Reject Gap 2 requires reason & blocks development
-    with pytest.raises(ResearchInputValidationError):
-        repo.reject_gap("owner-1", gap2["id"], reason="   ")
-    rejected = repo.reject_gap("owner-1", gap2["id"], reason="Solved in 2025 paper")
-    assert rejected["status"] == "rejected"
+    # Soft delete (discard) & restore -> active (blocks development while discarded)
+    discarded = repo.discard_gap("owner-1", gap2["id"], reason="Out of scope")
+    assert discarded["status"] == "discarded"
+    assert discarded["is_discarded"] is True
     with pytest.raises(ResearchInputValidationError):
         repo.assert_finalized_for_development("owner-1", gap2["id"])
-
-    # Soft delete (discard) & restore
-    discarded = repo.discard_gap("owner-1", gap2["id"], reason="Out of scope")
-    assert discarded["is_discarded"] is True
     active_list = repo.list_project_gaps("owner-1", proj["id"])
     assert all(g["id"] != gap2["id"] for g in active_list)
+    discarded_only = repo.list_project_gaps("owner-1", proj["id"], status_filter="discarded")
+    assert any(g["id"] == gap2["id"] for g in discarded_only)
     all_including = repo.list_project_gaps("owner-1", proj["id"], include_discarded=True)
     assert any(g["id"] == gap2["id"] for g in all_including)
     restored = repo.restore_gap("owner-1", gap2["id"])
     assert restored["is_discarded"] is False
+    assert restored["status"] == "active"
 
     # Edit Gap 1 creates immutable v2 preserving v1 and sync idempotency never overwrites it
     edited = repo.apply_gap_edit(
@@ -246,6 +312,7 @@ def test_gap_sync_investigate_switch_contexts_edit_split_defer_discard_restore_f
         research_question="Can DSS invariance reduce severe-speaker WER variance?",
         change_reason="Narrowed to DSS feature invariance",
     )
+    assert edited["status"] == "investigating"
     assert edited["current_version_number"] == 2
     assert len(edited["versions"]) == 2
     assert edited["versions"][1]["title"] == "Speaker-independent dysarthric ASR degradation"
@@ -256,7 +323,7 @@ def test_gap_sync_investigate_switch_contexts_edit_split_defer_discard_restore_f
     )
     assert next(g for g in resynced if g["id"] == gap1["id"])["title"] == "Speaker-independent & severity-robust dysarthric ASR"
 
-    # Split proposal -> approval creates linked child gaps while preserving parent
+    # Split proposal -> approval creates linked active child gaps while preserving parent
     svc = GapInvestigationService(repository=repo, lifecycle_repository=lifecycle_repo)
     split_prop = svc.propose_split(
         "owner-1",
@@ -270,18 +337,30 @@ def test_gap_sync_investigate_switch_contexts_edit_split_defer_discard_restore_f
     assert split_prop["status"] == "pending"
     split_result = svc.approve_proposal("owner-1", split_prop["id"])
     assert len(split_result["children"]) == 2
+    assert all(ch["status"] == "active" for ch in split_result["children"])
     assert len(split_result["parent"]["relationships"]) == 2
 
-    # Finalize Gap 1 creates immutable snapshot & hands off into Phase 1 ResearchHypothesis + Manuscript evidence
-    finalized = repo.finalize_gap(
+    # Approval/finalization creates immutable snapshot, sets canonical status == 'verified', and enables development
+    verified_gap = repo.finalize_gap(
         "owner-1",
         gap1["id"],
         final_notes="Verified open; proceeding to DSS hypothesis.",
         confirmed=True,
     )
-    assert finalized["status"] == "finalized"
-    assert finalized["finalized_snapshot_id"] is not None
-    assert finalized["finalized_snapshot"]["immutable_locked"] is True
+    assert verified_gap["status"] == "verified"
+    assert verified_gap["finalized_snapshot_id"] is not None
+    assert verified_gap["finalized_snapshot"]["immutable_locked"] is True
+
+    # Editing a verified gap returns it to 'investigating' and clears active snapshot until re-approved
+    re_edited = repo.apply_gap_edit("owner-1", gap1["id"], description="Refined verified scope", change_reason="Tighten metric")
+    assert re_edited["status"] == "investigating"
+    assert re_edited["finalized_snapshot_id"] is None
+    with pytest.raises(ResearchInputValidationError):
+        repo.assert_finalized_for_development("owner-1", gap1["id"])
+
+    # Re-approve into verified -> Phase 1 hypothesis + Phase 9 Manuscript evidence
+    re_verified = repo.finalize_gap("owner-1", gap1["id"], final_notes="Re-approved after edit.", confirmed=True)
+    assert re_verified["status"] == "verified"
 
     handoff = svc.proceed_to_hypothesis_development(
         "owner-1",
@@ -298,16 +377,20 @@ def test_gap_sync_investigate_switch_contexts_edit_split_defer_discard_restore_f
     assert handoff["status"] == "development_initialized"
     hyp = handoff["hypotheses"][0]
     assert hyp["research_gap_id"] == gap1["id"]
-    assert hyp["finalized_snapshot_id"] == finalized["finalized_snapshot_id"]
+    assert hyp["finalized_snapshot_id"] == re_verified["finalized_snapshot_id"]
 
-    # Manuscript EvidenceAggregator automatically picks up the finalized gap snapshot
+    # Explicitly reopening a verified gap moves it back to investigating
+    reopened = repo.reopen_gap("owner-1", gap1["id"], reason="Check new baseline")
+    assert reopened["status"] == "investigating"
+
+    # Manuscript EvidenceAggregator picks up immutable approved gap snapshots
     manuscript_repo = PostgresManuscriptRepository(session_factory=factory)
     evidence_bundle = EvidenceAggregatorService(manuscript_repo).aggregate_project_evidence(
         owner_id="owner-1",
         project_id=proj["id"],
     )
     fg_records = [r for r in evidence_bundle["records"] if r["evidence_id"].startswith("fgap:")]
-    assert len(fg_records) == 1
+    assert len(fg_records) >= 1
     assert fg_records[0]["verification_status"] == "verified"
 
     # Cross-owner access is strictly blocked
@@ -392,15 +475,17 @@ def test_three_verification_modes_provenance_and_inconclusive_zero_results():
         def search(self, query: str, max_results: int = 5):
             return {"results": []}
 
-    # Mode A: LLM-only critique
+    # Mode A: LLM-only critique updates verification report but keeps lifecycle in investigating (not auto-verified!)
     modes_a = GapVerificationModesService(llm)
     svc_a = GapInvestigationService(repository=repo, provider=llm, verification_modes=modes_a)
     res_a = svc_a.run_verification("owner-v", gap["id"], mode="llm")
     assert res_a["verification_report"]["verification_mode"] == "llm"
     assert res_a["verification_report"]["verification_status"] == "inconclusive"
     assert res_a["verification_report"]["novelty_verdict"] == "requires_further_verification"
+    assert res_a["gap"]["status"] == "investigating"
+    assert res_a["gap"]["verification_status"] == "inconclusive"
 
-    # Zero-result Mode B returns inconclusive & never proves novelty
+    # Zero-result Mode B returns inconclusive, never proves novelty, and remains investigating
     modes_zero = GapVerificationModesService(
         llm,
         literature_search_fn=lambda topic, n: {"papers": []},
@@ -410,6 +495,7 @@ def test_three_verification_modes_provenance_and_inconclusive_zero_results():
     res_zero = svc_zero.run_verification("owner-v", gap["id"], mode="web")
     assert res_zero["verification_report"]["verification_status"] == "inconclusive"
     assert res_zero["verification_report"]["novelty_verdict"] == "insufficient_search_evidence"
+    assert res_zero["gap"]["status"] == "investigating"
 
     # Mode C combined rejects fabricated source and preserves real retrieved source provenance
     modes_c = GapVerificationModesService(
@@ -434,6 +520,7 @@ def test_three_verification_modes_provenance_and_inconclusive_zero_results():
     assert vr_c["evidence"][0]["source_identifier_or_url"] == "https://arxiv.org/abs/2501.00001"
     assert vr_c["contradicting_count"] == 1
     assert res_c["gap"]["contradicting_evidence_count"] == 1
+    assert res_c["gap"]["status"] == "investigating"
 
 
 def test_gap_investigation_api_and_langgraph_workflow_and_alembic(monkeypatch):
@@ -470,17 +557,29 @@ def test_gap_investigation_api_and_langgraph_workflow_and_alembic(monkeypatch):
 
         inv_resp = client.post(f"/api/v1/research/gaps/{gap_id}/investigate", json={})
         assert inv_resp.status_code == 200
-        assert inv_resp.json()["gap"]["status"] == "under_investigation"
+        assert inv_resp.json()["gap"]["status"] == "investigating"
 
-        # Cannot develop before finalization (422)
+        # Status filter supports only the 4 canonical statuses
+        list_resp = client.get("/api/v1/research/projects/ext-api-1/gaps?status=investigating")
+        assert list_resp.status_code == 200
+        assert len(list_resp.json()["items"]) == 1
+        assert set(list_resp.json()["counts_by_status"].keys()) == {"active", "investigating", "verified", "discarded"}
+        assert client.get("/api/v1/research/projects/ext-api-1/gaps?status=deferred").status_code == 422
+
+        # Defer & Reject endpoints removed
+        assert client.post(f"/api/v1/research/gaps/{gap_id}/defer", json={}).status_code in {404, 405}
+        assert client.post(f"/api/v1/research/gaps/{gap_id}/reject", json={"reason": "no"}).status_code in {404, 405}
+
+        # Cannot develop before approval (422)
         assert client.post(f"/api/v1/research/gaps/{gap_id}/develop", json={"use_llm": False}).status_code == 422
 
-        # Finalize and then develop
+        # Approve/finalize promotes status to 'verified' with immutable snapshot
         fin_resp = client.post(
             f"/api/v1/research/gaps/{gap_id}/finalize",
             json={"final_notes": "Confirmed ready", "confirmed": True},
         )
         assert fin_resp.status_code == 200
+        assert fin_resp.json()["status"] == "verified"
         assert fin_resp.json()["finalized"] is True
 
         # Verify LangGraph gap investigation workflow conditional routing & approval gates
@@ -505,6 +604,8 @@ def test_gap_investigation_api_and_langgraph_workflow_and_alembic(monkeypatch):
         backend_dir = Path(__file__).resolve().parents[1]
         res = subprocess.run([sys.executable, "-m", "alembic", "heads"], cwd=str(backend_dir), capture_output=True, text=True, check=True)
         heads = [line.strip() for line in res.stdout.splitlines() if "(head)" in line]
-        assert len(heads) == 1 and heads[0].startswith("a8d4e9f21c30")
+        assert len(heads) == 1
+        hist = subprocess.run([sys.executable, "-m", "alembic", "history"], cwd=str(backend_dir), capture_output=True, text=True, check=True)
+        assert "c7e2a9b41d05" in hist.stdout
     finally:
         app.dependency_overrides.clear()

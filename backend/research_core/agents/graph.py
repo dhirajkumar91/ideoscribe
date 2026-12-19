@@ -100,30 +100,33 @@ class AgentDecision(BaseModel):
         return payload
 
 
+_COMPACT_DECISION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "title": "AgentDecision",
+    "properties": {
+        "action": {"type": "string", "enum": ["tool", "final"], "title": "Action"},
+        "tool_name": {
+            "type": "string",
+            "title": "Tool Name",
+            "description": "Registered tool name from AVAILABLE TOOLS, or '' when action is 'final'.",
+        },
+        "arguments_json": {
+            "type": "string",
+            "title": "Arguments Json",
+            "description": "Valid JSON object string containing ONLY declared parameters for tool_name, or '{}' when action is 'final'.",
+        },
+        "response": {"type": "string", "title": "Response"},
+        "user_status": {"type": "string", "title": "User Status"},
+    },
+    "required": ["action", "tool_name", "arguments_json", "response", "user_status"],
+    "additionalProperties": False,
+}
+
+
 def build_agent_decision_schema(registry: ResearchToolRegistry) -> dict[str, Any]:
     """Build a compact Gemini-compatible JSON Schema avoiding branching explosion."""
     _ = registry
-    return {
-        "type": "object",
-        "title": "AgentDecision",
-        "properties": {
-            "action": {"type": "string", "enum": ["tool", "final"], "title": "Action"},
-            "tool_name": {
-                "type": "string",
-                "title": "Tool Name",
-                "description": "Registered tool name from AVAILABLE TOOLS, or '' when action is 'final'.",
-            },
-            "arguments_json": {
-                "type": "string",
-                "title": "Arguments Json",
-                "description": "Valid JSON object string containing ONLY declared parameters for tool_name, or '{}' when action is 'final'.",
-            },
-            "response": {"type": "string", "title": "Response"},
-            "user_status": {"type": "string", "title": "User Status"},
-        },
-        "required": ["action", "tool_name", "arguments_json", "response", "user_status"],
-        "additionalProperties": False,
-    }
+    return _COMPACT_DECISION_SCHEMA
 
 
 def _matches_json_type(value: Any, expected_type: str | None) -> bool:
@@ -321,6 +324,11 @@ def _context_prompt(
             "You are TopicDoc Finder's research gap investigation assistant. "
             "Focus on the `active_gap` inside AUTHORIZED CONTEXT (its version, lifecycle status, "
             "originating papers, supporting/contradicting evidence, verification reports, and decision history). "
+            "Use ONLY the four canonical gap lifecycle statuses: "
+            "`active` (discovered gap available for investigation), "
+            "`investigating` (gap undergoing evidence collection, verification, refinement, or review), "
+            "`verified` (gap that completed required verification and explicit researcher approval with an immutable snapshot), "
+            "and `discarded` (soft-deleted gap with history preserved). Never generate legacy statuses. "
             "Answer questions clearly using retrieved evidence, distinguish internal critique from external verification, "
             "recommend refinements or splits via proposal tools instead of silently altering persisted gaps, "
             "and never claim novelty without verified external evidence."
@@ -466,15 +474,44 @@ def create_research_agent(
                 "iterations": iterations,
             }
 
+        prompt = _context_prompt(state, registry)
+        result = None
+        for node_attempt in range(2):
+            try:
+                result = provider.generate(
+                    prompt,
+                    response_mime_type="application/json",
+                    response_schema=decision_schema,
+                )
+                break
+            except (ValidationError, ValueError) as exc:
+                logger.warning(
+                    "Invalid agent decision: %s",
+                    type(exc).__name__,
+                )
+                return {
+                    "action": "final",
+                    "answer": (
+                        "I couldn't safely interpret the response. "
+                        "Please try again."
+                    ),
+                    "status": "invalid_model_response",
+                    "iterations": iterations + 1,
+                }
+            except Exception as exc:
+                diag = getattr(exc, "diagnostics", None)
+                is_transient = isinstance(diag, dict) and bool(diag.get("retryable"))
+                if is_transient and node_attempt == 0 and not (cancel_event is not None and cancel_event.is_set()):
+                    logger.warning(
+                        "agent_node transient failure classification=%s; retrying single node without restarting prior nodes",
+                        diag.get("provider_error_classification") if isinstance(diag, dict) else type(exc).__name__,
+                    )
+                    continue
+                raise
+
         try:
-            result = provider.generate(
-                _context_prompt(state, registry),
-                response_mime_type="application/json",
-                response_schema=decision_schema,
-            )
-
+            assert result is not None
             decision = AgentDecision.model_validate_json(result.text)
-
         except (ValidationError, ValueError) as exc:
             logger.warning(
                 "Invalid agent decision: %s",
@@ -541,9 +578,15 @@ def create_research_agent(
                 ],
             }
 
+        # Avoid a redundant second LLM call when the agent already produced a direct final answer without tool observations.
+        direct_final_answer = (
+            decision.response
+            if (not callable(getattr(provider, "generate_stream", None)) or (not observations and decision.response.strip()))
+            else ""
+        )
         return {
             "action": "final",
-            "answer": decision.response if not callable(getattr(provider, "generate_stream", None)) else "",
+            "answer": direct_final_answer,
             "status": "completed",
             "iterations": iterations + 1,
         }

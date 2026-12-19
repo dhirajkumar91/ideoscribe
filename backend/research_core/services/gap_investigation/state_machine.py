@@ -7,110 +7,43 @@ from typing import Literal
 from research_core.exceptions import ResearchInputValidationError
 
 GapLifecycleState = Literal[
-    "identified",
-    "selected",
-    "under_investigation",
-    "verification_in_progress",
-    "verification_completed",
-    "refinement_pending",
-    "finalized",
-    "deferred",
-    "rejected",
+    "active",
+    "investigating",
+    "verified",
     "discarded",
 ]
 
 GAP_LIFECYCLE_STATES: tuple[str, ...] = (
-    "identified",
-    "selected",
-    "under_investigation",
-    "verification_in_progress",
-    "verification_completed",
-    "refinement_pending",
-    "finalized",
-    "deferred",
-    "rejected",
+    "active",
+    "investigating",
+    "verified",
     "discarded",
 )
 
 # Explicit directional transition graph preserving researcher authority.
 # Notice:
-# - Rejected / discarded gaps can NEVER jump directly to finalized or development.
-# - Finalized gaps cannot be silently edited; future edits enter refinement_pending
-#   or under_investigation via an explicit new version.
+# - Discarded gaps can NEVER jump directly to verified or enter development;
+#   they must be restored to active first.
+# - Verified gaps with approved snapshots cannot be silently edited; edits or
+#   explicit reopen actions move the gap back to investigating.
 ALLOWED_TRANSITIONS: dict[str, tuple[str, ...]] = {
-    "identified": (
-        "selected",
-        "under_investigation",
-        "verification_in_progress",
-        "deferred",
-        "rejected",
+    "active": (
+        "investigating",
         "discarded",
     ),
-    "selected": (
-        "under_investigation",
-        "verification_in_progress",
-        "refinement_pending",
-        "deferred",
-        "rejected",
+    "investigating": (
+        "active",
+        "verified",
         "discarded",
     ),
-    "under_investigation": (
-        "verification_in_progress",
-        "refinement_pending",
-        "finalized",
-        "deferred",
-        "rejected",
-        "discarded",
-    ),
-    "verification_in_progress": (
-        "verification_completed",
-        "under_investigation",
-        "refinement_pending",
-        "deferred",
-    ),
-    "verification_completed": (
-        "under_investigation",
-        "verification_in_progress",
-        "refinement_pending",
-        "finalized",
-        "deferred",
-        "rejected",
-        "discarded",
-    ),
-    "refinement_pending": (
-        "under_investigation",
-        "verification_in_progress",
-        "verification_completed",
-        "finalized",
-        "deferred",
-        "rejected",
-        "discarded",
-    ),
-    "finalized": (
-        "refinement_pending",
-        "under_investigation",
-        "deferred",
-    ),
-    "deferred": (
-        "selected",
-        "under_investigation",
-        "rejected",
-        "discarded",
-    ),
-    "rejected": (
-        "under_investigation",
+    "verified": (
+        "investigating",
         "discarded",
     ),
     "discarded": (
-        "identified",
-        "selected",
-        "under_investigation",
-        "verification_completed",
-        "deferred",
+        "active",
     ),
 }
-
-INACTIVE_ARCHIVE_STATES: frozenset[str] = frozenset({"deferred", "rejected", "discarded"})
 
 
 def validate_state_transition(current_state: str, target_state: str) -> str:
@@ -130,60 +63,68 @@ def validate_state_transition(current_state: str, target_state: str) -> str:
     return target_state
 
 
-def allowed_actions_for_state(status: str, *, is_discarded: bool = False) -> list[str]:
-    """Return UI/API-allowed researcher actions for the current gap state."""
+def allowed_actions_for_state(
+    status: str,
+    *,
+    is_discarded: bool = False,
+    development_eligible: bool | None = None,
+) -> list[str]:
+    """Return UI/API-allowed researcher actions for the current canonical gap state."""
     if is_discarded or status == "discarded":
         return ["view_details", "restore"]
 
-    if status == "rejected":
-        return ["view_details", "reopen", "discard"]
+    if status == "verified":
+        can_develop = True if development_eligible is None else bool(development_eligible)
+        actions = [
+            "work_on_gap",
+            "view_details",
+        ]
+        if can_develop:
+            actions.append("proceed_to_development")
+        else:
+            actions.extend(["complete_snapshot_approval", "finalize"])
+        actions.extend([
+            "reopen",
+            "edit",
+            "split",
+            "create_related",
+            "discard",
+        ])
+        return actions
 
-    if status == "deferred":
-        return ["work_on_gap", "view_details", "reopen", "reject", "discard"]
-
-    if status == "finalized":
+    if status == "investigating":
         return [
             "work_on_gap",
             "view_details",
-            "proceed_to_development",
             "verify",
             "edit",
             "split",
             "create_related",
-            "defer",
+            "discard",
+            "finalize",
         ]
 
-    if status == "verification_in_progress":
-        return ["work_on_gap", "view_details", "defer"]
-
-    # identified, selected, under_investigation, verification_completed, refinement_pending
-    actions = [
+    # active
+    return [
         "work_on_gap",
         "view_details",
         "verify",
         "edit",
         "split",
         "create_related",
-        "defer",
-        "reject",
         "discard",
     ]
-    if status in {"under_investigation", "verification_completed", "refinement_pending"}:
-        actions.append("finalize")
-    return actions
 
 
 def assert_development_eligible(gap: dict) -> None:
-    """Only finalized, non-discarded gaps with an immutable snapshot may enter development."""
+    """Only verified, non-discarded gaps with an immutable snapshot may enter development."""
     if gap.get("is_discarded") or gap.get("status") == "discarded":
         raise ResearchInputValidationError(
             "Discarded research gaps cannot enter the research development workflow."
         )
-    if gap.get("status") == "rejected":
+    if gap.get("status") != "verified" or not gap.get("finalized_snapshot_id") or gap.get("development_eligible") is False:
+        reason = gap.get("development_eligibility_reason")
         raise ResearchInputValidationError(
-            "Rejected research gaps cannot enter the research development workflow."
-        )
-    if gap.get("status") != "finalized" or not gap.get("finalized_snapshot_id"):
-        raise ResearchInputValidationError(
-            "Only finalized research gaps with an approved immutable snapshot can enter hypothesis and model development."
+            reason
+            or "Only verified research gaps with an approved immutable snapshot can enter hypothesis and model development."
         )

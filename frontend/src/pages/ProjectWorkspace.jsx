@@ -15,13 +15,14 @@ import {
 } from '../components/GapInvestigationModals'
 import {
   analyzeProjectGaps, analyzeProjectPaper, approveGapProposal, cancelResearchExecution, compareProjectPapers,
-  createConversation, createGeneralConversation, deferGap, deleteProjectPaper, developGapHypotheses,
+  createConversation, createGeneralConversation, deleteProjectPaper,
   discardGap, editGapDirectly, finalizeGap, getGapDetail, getMessages, getResearchCapabilities,
   investigateGap, listConversations, listGeneralConversations, listProjectGaps, listProjectPapers,
-  listProjectReports, proposeGapEdit, proposeGapSplit, proposeRelatedGap, rejectGap, reopenGap,
+  listProjectReports, proposeGapEdit, proposeGapSplit, proposeRelatedGap, reopenGap,
   restoreGap, saveResearchNote, streamResearchChat, syncProject, syncProjectGaps,
   updateConversation, uploadProjectPaper, verifyGapInteractive,
 } from '../services/researchWorkspaceService'
+import { startGapDevelopment } from '../services/gapDevelopmentService'
 import {
   assessGapsForScope,
   buildProjectConversationPayload,
@@ -139,9 +140,11 @@ export default function ProjectWorkspace() {
   const chatAbort = useRef(null)
   const conversationLoad = useRef(null)
   const chatSession = useRef(null)
+  const sendingRef = useRef(false)
   const forceNewConversation = useRef(Boolean(location.state?.forceNewConversation))
   const chatHistoryRef = useRef(null)
   const chatNearBottom = useRef(true)
+  const [activeRoute, setActiveRoute] = useState(null)
 
   const isGeneralScope = scope === 'general'
   const conversations = isGeneralScope ? generalConversations : projectConversations
@@ -371,10 +374,10 @@ export default function ProjectWorkspace() {
     () => assessGapsForScope(allGaps, scope, visiblePapers, report),
     [allGaps, scope, visiblePapers, report],
   )
-  const { visibleGaps, archivedGaps } = useMemo(() => {
-    if (isGeneralScope) return { visibleGaps: [], archivedGaps: [] }
+  const { visibleGaps, discardedGaps } = useMemo(() => {
+    if (isGeneralScope) return { visibleGaps: [], discardedGaps: [] }
     if (!persistedGaps.length) {
-      return { visibleGaps: gapAssessment.gaps, archivedGaps: [] }
+      return { visibleGaps: gapAssessment.gaps, discardedGaps: [] }
     }
     const allowedServerIds = new Set(visiblePapers.map((p) => p.serverPaperId).filter(Boolean))
     const allowedNames = new Set(visiblePapers.map((p) => String(p.file?.name || '').toLowerCase()).filter(Boolean))
@@ -387,8 +390,8 @@ export default function ProjectWorkspace() {
     }
     const scoped = persistedGaps.filter(matchesScope)
     return {
-      visibleGaps: scoped.filter((g) => !g.is_discarded && !['deferred', 'rejected', 'discarded'].includes(g.status)),
-      archivedGaps: scoped.filter((g) => g.is_discarded || ['deferred', 'rejected', 'discarded'].includes(g.status)),
+      visibleGaps: scoped.filter((g) => !g.is_discarded && g.status !== 'discarded'),
+      discardedGaps: scoped.filter((g) => g.is_discarded || g.status === 'discarded'),
     }
   }, [isGeneralScope, persistedGaps, gapAssessment.gaps, visiblePapers, scope])
 
@@ -711,7 +714,7 @@ export default function ProjectWorkspace() {
       return
     }
     if (!gap?.id) return
-    if (['verify', 'edit', 'split', 'defer', 'reject', 'discard', 'finalize'].includes(action)) {
+    if (['verify', 'edit', 'split', 'discard', 'finalize'].includes(action)) {
       if (action === 'finalize') {
         const detail = await getGapDetail(gap.id).catch(() => gap)
         setInspectedGapDetail(detail)
@@ -723,17 +726,28 @@ export default function ProjectWorkspace() {
     setError('')
     try {
       if (action === 'reopen') {
-        await reopenGap(gap.id, { reason: 'Reopened from Gap Dashboard' })
-        setGapBannerNotice('Gap reopened for active investigation.')
+        await reopenGap(gap.id, { reason: 'Reopened investigation from Gap Dashboard' })
+        setGapBannerNotice('Gap reopened for investigation.')
       } else if (action === 'restore') {
-        await restoreGap(gap.id, { reason: 'Restored from soft-deleted archive' })
+        await restoreGap(gap.id, { reason: 'Restored from discarded gaps' })
         setGapBannerNotice('Discarded gap restored to active workspace.')
       } else if (action === 'develop') {
-        const res = await developGapHypotheses(gap.id, { count: 2, use_llm: true })
-        setGapBannerNotice(
-          `Development initialized from finalized snapshot ${res.finalized_snapshot_id?.slice(0, 8)}: ${res.hypotheses?.length || 0} hypothesis candidate(s) created.`
-        )
-        if (conversationId) await loadConversationMessages(conversationId, webSearch)
+        if (!gap.development_eligible || !gap.approved_snapshot_id) {
+          const detail = await getGapDetail(gap.id).catch(() => gap)
+          setInspectedGapDetail(detail)
+          setGapBannerNotice(
+            gap.development_eligibility_reason ||
+              'Verified research gap is missing an approved immutable snapshot. Complete snapshot approval to continue.',
+          )
+          setGapModal({ type: 'finalize', gap: detail || gap })
+          return
+        }
+        const started = await startGapDevelopment(gap.id)
+        const targetWsId = started?.workspace?.id
+        if (targetWsId) {
+          navigate(`/projects/${encodeURIComponent(projectId)}/development/${encodeURIComponent(targetWsId)}`)
+          return
+        }
       }
       await refreshProjectGapsAndDetail(gap.id)
     } catch (err) {
@@ -752,7 +766,8 @@ export default function ProjectWorkspace() {
   async function sendQuestion(event, overrideText = null) {
     event.preventDefault()
     const question = (overrideText ?? chatInput).trim()
-    if (!question || loading) return
+    if (!question || loading || sendingRef.current) return
+    sendingRef.current = true
     let conversation = conversations.find((item) => item.id === conversationId)
     let chatConversationId = conversationId
     let creationPayload
@@ -785,31 +800,67 @@ export default function ProjectWorkspace() {
         setChatMessages([]); setConversationConfigWarning('')
       }
       if (!chatConversationId) {
+        sendingRef.current = false
         setError('The research conversation is still being created. Try again shortly.')
         return
       }
       forceNewConversation.current = false
     } catch (conversationError) {
+      sendingRef.current = false
       setError(conversationError.message || 'Could not create a conversation with this paper selection.')
       return
     }
+    const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
+    const sendClickedAt = nowMs()
     setChatInput('')
     const messageKey = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`
-    setChatMessages((items) => [...items, { role: 'user', id: messageKey, content: question }, { role: 'assistant', id: `pending-${messageKey}`, content: '', status: 'Reviewing your research request.', sources: [] }])
-    setLoading(true); setError(''); setStreamingStatus('Reviewing your research request.')
+    setChatMessages((items) => [...items, { role: 'user', id: messageKey, content: question }, { role: 'assistant', id: `pending-${messageKey}`, content: '', status: '', sources: [] }])
+    setLoading(true); setError(''); setStreamingStatus(''); setActiveRoute(null)
     const controller = new AbortController()
     const sessionToken = Symbol(chatConversationId)
-    chatSession.current = { token: sessionToken, conversationId: chatConversationId, executionId: null, cancelledByUser: false, completed: false }
+    chatSession.current = {
+      token: sessionToken,
+      conversationId: chatConversationId,
+      executionId: null,
+      cancelledByUser: false,
+      completed: false,
+      route: null,
+      timing: {
+        sendClickedAt,
+        requestInitiatedMs: null,
+        firstSseEventMs: null,
+        firstVisibleTokenMs: null,
+        completedMs: null,
+      },
+    }
     chatAbort.current = controller
     try {
-      await streamResearchChat(chatConversationId, buildResearchChatPayload({ message: question, clientMessageId: messageKey, webSearchEnabled: webSearch }), (event, data) => {
+      chatSession.current.timing.requestInitiatedMs = Math.round((nowMs() - sendClickedAt) * 100) / 100
+      await streamResearchChat(chatConversationId, buildResearchChatPayload({ message: question, clientMessageId: messageKey, webSearchEnabled: webSearch }), (streamEvent, data) => {
         if (chatSession.current?.token !== sessionToken) return
-        if (event === 'message_start') { chatSession.current.executionId = data.execution_id; setExecutionId(data.execution_id) }
-        if (event === 'agent_status') setStreamingStatus(data.status || 'Reviewing the research results.')
-        if (event === 'tool_start') {
+        if (chatSession.current.timing.firstSseEventMs === null) {
+          chatSession.current.timing.firstSseEventMs = Math.round((nowMs() - sendClickedAt) * 100) / 100
+        }
+        const nextRoute = data?.route || chatSession.current.route
+        if (nextRoute && chatSession.current.route !== nextRoute) {
+          chatSession.current.route = nextRoute
+          setActiveRoute(nextRoute)
+        }
+        if (streamEvent === 'message_start') {
+          chatSession.current.executionId = data.execution_id
+          setExecutionId(data.execution_id)
+          if (nextRoute === 'direct_llm') setStreamingStatus('Typing…')
+          else if (nextRoute === 'instant') setStreamingStatus('')
+        }
+        const isOrdinaryChat = nextRoute === 'instant' || nextRoute === 'direct_llm'
+        if (streamEvent === 'agent_status' || streamEvent === 'status' || streamEvent === 'progress') {
+          const label = data.message || data.stage || data.status || ''
+          setStreamingStatus(nextRoute === 'instant' ? '' : (nextRoute === 'direct_llm' ? 'Typing…' : (label || 'Reviewing the research results.')))
+        }
+        if (streamEvent === 'tool_start') {
           setStreamingStatus(data.tool === 'web_search' ? 'Searching the web...' : `Running ${data.tool.replaceAll('_', ' ')}…`)
         }
-        if (event === 'tool_result') {
+        if (streamEvent === 'tool_result') {
           if (data.status === 'failed') {
             setStreamingStatus(data.error || `${data.tool.replaceAll('_', ' ')} failed`)
           } else {
@@ -819,22 +870,44 @@ export default function ProjectWorkspace() {
             }
           }
         }
-        if (event === 'message_delta') {
-          setChatMessages((items) => items.map((item, index) => index === items.length - 1 ? { ...item, content: item.content + data.content, status: '' } : item))
+        if (streamEvent === 'citation') {
+          const nextSources = Array.isArray(data.sources) ? data.sources : (data.url ? [data] : [])
+          if (nextSources.length) {
+            setChatMessages((items) => items.map((item, index) => index === items.length - 1 ? { ...item, sources: nextSources } : item))
+          }
         }
-        if (event === 'message_complete') {
+        if (streamEvent === 'message_delta' || streamEvent === 'token') {
+          if (chatSession.current.timing.firstVisibleTokenMs === null && data.content) {
+            chatSession.current.timing.firstVisibleTokenMs = Math.round((nowMs() - sendClickedAt) * 100) / 100
+          }
+          if (isOrdinaryChat) setStreamingStatus('')
+          setChatMessages((items) => items.map((item, index) => index === items.length - 1 ? { ...item, content: item.content + (data.content || ''), status: '' } : item))
+        }
+        if (streamEvent === 'message_complete' || streamEvent === 'completed') {
           chatSession.current.completed = true
+          chatSession.current.timing.completedMs = Math.round((nowMs() - sendClickedAt) * 100) / 100
+          const clientMetrics = {
+            requestInitiatedMs: chatSession.current.timing.requestInitiatedMs,
+            firstSseEventMs: chatSession.current.timing.firstSseEventMs,
+            firstVisibleTokenMs: chatSession.current.timing.firstVisibleTokenMs ?? chatSession.current.timing.completedMs,
+            completedMs: chatSession.current.timing.completedMs,
+          }
           setExecutionId(null)
           setStreamingStatus('')
           setChatMessages((items) => items.map((item, index) => index === items.length - 1
             ? {
               ...item,
               content: data.content || item.content,
-              status: data.status,
+              status: data.status || 'completed',
               sources: Array.isArray(data.sources) && data.sources.length ? data.sources : item.sources,
+              metadata: {
+                ...(item.metadata || {}),
+                ...(nextRoute ? { route: nextRoute } : {}),
+                clientMetrics,
+              },
             }
             : item))
-          if (!isGeneralScope && projectId) listProjectReports(projectId).then(({ items }) => {
+          if (!isGeneralScope && projectId && !isOrdinaryChat) listProjectReports(projectId).then(({ items }) => {
             if (!items.length || chatSession.current?.token !== sessionToken) return
             const latest = items[0]
             setReport(latest.result)
@@ -843,7 +916,7 @@ export default function ProjectWorkspace() {
             else if (latest.report_type !== 'paper_analysis') setActiveTab('analysis')
           }).catch(() => {})
         }
-        if (event === 'error') {
+        if (streamEvent === 'error') {
           chatSession.current.failed = true
           const detail = data.correlation_id ? ` (ref: ${data.correlation_id.slice(0, 8)})` : ''
           setError(`${data.message || 'The research request could not be completed.'}${detail}`)
@@ -868,11 +941,13 @@ export default function ProjectWorkspace() {
           : item))
       }
     } finally {
+      sendingRef.current = false
       if (chatSession.current?.token === sessionToken) {
         chatAbort.current = null
         chatSession.current = null
         setLoading(false)
         setExecutionId(null)
+        setActiveRoute(null)
       }
     }
   }
@@ -1063,14 +1138,19 @@ export default function ProjectWorkspace() {
               <button type="button" disabled={gapBusy} onClick={() => handleGapAction('create_related', activeGap)} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
                 <Plus size={11} /> Related Gap
               </button>
-              {activeGap.status !== 'finalized' ? (
+              {activeGap.status !== 'verified' ? (
                 <button type="button" disabled={gapBusy} onClick={() => handleGapAction('finalize', activeGap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[11px]">
-                  <Check size={11} /> Finalize
+                  <Check size={11} /> Approve as Verified
                 </button>
               ) : (
-                <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[11px]">
-                  Proceed to Development
-                </button>
+                <>
+                  <button type="button" disabled={gapBusy} onClick={() => handleGapAction('reopen', activeGap)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[11px]">
+                    Reopen investigation
+                  </button>
+                  <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[11px]">
+                    Proceed to Development
+                  </button>
+                </>
               )}
               <button type="button" onClick={returnToProjectChat} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
                 Project Chat
@@ -1161,23 +1241,22 @@ export default function ProjectWorkspace() {
                           <button type="button" disabled={gapBusy} onClick={() => handleGapAction('create_related', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
                             New related gap
                           </button>
-                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('defer', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
-                            Defer
-                          </button>
-                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('reject', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
-                            Reject
-                          </button>
                           <button type="button" disabled={gapBusy} onClick={() => handleGapAction('discard', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
                             Discard
                           </button>
-                          {activeGap.status !== 'finalized' ? (
+                          {activeGap.status !== 'verified' ? (
                             <button type="button" disabled={gapBusy} onClick={() => handleGapAction('finalize', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
-                              <Check size={11} /> Finalize Gap
+                              <Check size={11} /> Approve as Verified
                             </button>
                           ) : (
-                            <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
-                              Proceed to Development
-                            </button>
+                            <>
+                              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('reopen', activeGap)} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
+                                Reopen investigation
+                              </button>
+                              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
+                                Proceed to Development
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -1185,7 +1264,12 @@ export default function ProjectWorkspace() {
                     {message.status && <p className="mt-2 text-xs" style={{ color: 'var(--ws-accent)' }}>{message.status}</p>}
                   </article>
                 ))}
-                {streamingStatus && loading && <p className="text-xs" style={{ color: 'var(--ws-accent)' }}>{streamingStatus}</p>}
+                {streamingStatus && loading && activeRoute !== 'instant' && (
+                  <p className="flex items-center gap-1.5 text-xs" style={{ color: activeRoute === 'direct_llm' ? 'var(--ws-text-muted)' : 'var(--ws-accent)' }}>
+                    {activeRoute !== 'direct_llm' && <LoaderCircle size={12} className="animate-spin" />}
+                    <span>{streamingStatus}</span>
+                  </p>
+                )}
                 <div id="research-chat-end" />
                 {!isGeneralScope && report && (
                   <div className="border-t ws-border-subtle py-4">
@@ -1327,7 +1411,7 @@ export default function ProjectWorkspace() {
         removePaper={removePaper}
         onAddPapersClick={() => fileInput.current?.click()}
         gaps={visibleGaps}
-        archivedGaps={archivedGaps}
+        discardedGaps={discardedGaps}
         activeGapId={activeGap?.id || null}
         gapDetail={inspectedGapDetail || activeGapDetail}
         gapBusy={gapBusy}
@@ -1335,7 +1419,7 @@ export default function ProjectWorkspace() {
         selectedGapIndex={selectedGapIndex}
         setSelectedGapIndex={(idx) => {
           setSelectedGapIndex(idx)
-          const pool = [...visibleGaps, ...archivedGaps]
+          const pool = [...visibleGaps, ...discardedGaps]
           const chosen = pool[idx]
           if (chosen?.id) {
             getGapDetail(chosen.id).then((d) => setInspectedGapDetail(d)).catch(() => {})
@@ -1462,23 +1546,21 @@ export default function ProjectWorkspace() {
       />
     )}
 
-    {['defer', 'reject', 'discard'].includes(gapModal.type) && (
+    {gapModal.type === 'discard' && (
       <GapDecisionModal
-        mode={gapModal.type}
+        mode="discard"
         gap={gapModal.gap}
         busy={gapBusy}
         onClose={() => setGapModal({ type: null, gap: null })}
         onConfirm={async (payload) => {
           setGapBusy(true); setError('')
           try {
-            if (gapModal.type === 'defer') await deferGap(gapModal.gap.id, payload)
-            else if (gapModal.type === 'reject') await rejectGap(gapModal.gap.id, payload)
-            else if (gapModal.type === 'discard') await discardGap(gapModal.gap.id, payload)
-            setGapBannerNotice(`Gap marked as ${gapModal.type}.`)
+            await discardGap(gapModal.gap.id, payload)
+            setGapBannerNotice('Gap discarded (soft delete).')
             await refreshProjectGapsAndDetail(gapModal.gap.id)
             setGapModal({ type: null, gap: null })
           } catch (err) {
-            setError(err.message || `Could not ${gapModal.type} gap.`)
+            setError(err.message || 'Could not discard gap.')
           } finally { setGapBusy(false) }
         }}
       />
@@ -1489,16 +1571,30 @@ export default function ProjectWorkspace() {
         gap={gapModal.gap}
         detail={inspectedGapDetail || activeGapDetail}
         busy={gapBusy}
+        approvedResult={gapModal.approvedResult || null}
         onClose={() => setGapModal({ type: null, gap: null })}
         onFinalize={async (payload) => {
           setGapBusy(true); setError('')
           try {
-            await finalizeGap(gapModal.gap.id, payload)
-            setGapBannerNotice('Research gap finalized. You can now begin developing hypotheses and solutions.')
+            const finalized = await finalizeGap(gapModal.gap.id, payload)
+            setGapBannerNotice('Research Gap Verified and Approved — immutable snapshot created.')
             await refreshProjectGapsAndDetail(gapModal.gap.id)
-            setGapModal({ type: null, gap: null })
+            setGapModal({ type: 'finalize', gap: finalized || gapModal.gap, approvedResult: finalized || true })
           } catch (err) {
-            setError(err.message || 'Could not finalize gap.')
+            setError(err.message || 'Could not approve gap as verified.')
+          } finally { setGapBusy(false) }
+        }}
+        onProceedToDevelopment={async () => {
+          if (!gapModal.gap?.id) return
+          setGapBusy(true); setError('')
+          try {
+            const started = await startGapDevelopment(gapModal.gap.id)
+            setGapModal({ type: null, gap: null })
+            if (started?.workspace?.id) {
+              navigate(`/projects/${encodeURIComponent(projectId)}/development/${encodeURIComponent(started.workspace.id)}`)
+            }
+          } catch (err) {
+            setError(err.message || 'Could not open research development workspace.')
           } finally { setGapBusy(false) }
         }}
       />

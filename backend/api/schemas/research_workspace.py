@@ -28,6 +28,9 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     web_search_enabled: bool = False
     client_message_id: str | None = Field(default=None, max_length=128)
+    ui_action: str | None = Field(default=None, max_length=64)
+    selected_experiment_id: str | None = Field(default=None, max_length=128)
+    selected_code_project_id: str | None = Field(default=None, max_length=128)
 
 
 class ResearchNoteRequest(BaseModel):

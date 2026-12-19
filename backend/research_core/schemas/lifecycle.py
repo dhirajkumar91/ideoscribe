@@ -94,6 +94,8 @@ class HypothesisCreateInput(BaseModel):
     research_gap_id: str | None = None
     gap_version_id: str | None = None
     finalized_snapshot_id: str | None = None
+    snapshot_digest: str | None = None
+    development_workspace_id: str | None = None
     verification_report_id: str | None = None
     title: str = Field(min_length=1, max_length=300)
     problem_statement: str = Field(min_length=1, max_length=4000)
@@ -125,6 +127,8 @@ class HypothesisData(BaseModel):
     research_gap_id: str | None = None
     gap_version_id: str | None = None
     finalized_snapshot_id: str | None = None
+    snapshot_digest: str | None = None
+    development_workspace_id: str | None = None
     verification_report_id: str | None = None
     title: str
     problem_statement: str
@@ -190,6 +194,10 @@ class SolutionDesignData(BaseModel):
     project_id: str
     owner_id: str
     hypothesis_id: str
+    research_gap_id: str | None = None
+    finalized_snapshot_id: str | None = None
+    snapshot_digest: str | None = None
+    development_workspace_id: str | None = None
     title: str
     model_strategy: ModelStrategy
     pretrained_justification: str = ""
@@ -258,6 +266,10 @@ class MethodologyData(BaseModel):
     project_id: str
     owner_id: str
     solution_design_id: str
+    research_gap_id: str | None = None
+    finalized_snapshot_id: str | None = None
+    snapshot_digest: str | None = None
+    development_workspace_id: str | None = None
     title: str
     version: int = 1
     architecture_description: str

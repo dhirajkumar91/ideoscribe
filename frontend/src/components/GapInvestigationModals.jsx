@@ -245,7 +245,7 @@ export function GapSplitModal({ gap, busy, onProposeSplit, onApproveSplit, onClo
     <ModalShell title="Split Research Gap" subtitle={`Parent: ${gap.title}`} onClose={onClose}>
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
-          <p className="ws-muted">Child gaps enter &ldquo;identified&rdquo; state while preserving the parent gap.</p>
+          <p className="ws-muted">Child gaps enter &ldquo;active&rdquo; state while preserving the parent gap.</p>
           <button type="button" disabled={busy} onClick={handleAISplit} className="ws-btn-secondary px-3 py-1 text-xs">
             <Sparkles size={13} /> Propose with AI
           </button>
@@ -368,24 +368,15 @@ export function GapDecisionModal({ mode, gap, busy, onConfirm, onClose }) {
   const [notes, setNotes] = useState('')
   if (!gap || !mode) return null
 
-  const titles = {
-    defer: 'Defer Research Gap',
-    reject: 'Reject Research Gap',
-    discard: 'Discard Research Gap (Soft Delete)',
-  }
-  const requiresReason = mode === 'reject'
-
   return (
-    <ModalShell title={titles[mode] || 'Gap Decision'} subtitle={gap.title} onClose={onClose} maxWidth="max-w-md">
+    <ModalShell title="Discard Research Gap (Soft Delete)" subtitle={gap.title} onClose={onClose} maxWidth="max-w-md">
       <div className="space-y-3">
         <p className="ws-muted">
-          {mode === 'defer' && 'Deferred gaps preserve all conversation history and can be reopened later.'}
-          {mode === 'reject' && 'Rejected gaps are marked invalid/unsuitable and blocked from entering development.'}
-          {mode === 'discard' && 'Discarding hides this gap from active lists via soft delete while preserving audit history and restore.'}
+          Discarding moves this gap out of active lists into Discarded while preserving its versions, evidence, and conversation history so you can restore it later.
         </p>
         <label className="block space-y-1">
-          <span className="ws-label">Reason {requiresReason ? '(required)' : '(optional)'}</span>
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="State reason for decision..." className="ws-input text-xs" />
+          <span className="ws-label">Reason (optional)</span>
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="State reason for discarding..." className="ws-input text-xs" />
         </label>
         <label className="block space-y-1">
           <span className="ws-label">Notes</span>
@@ -395,12 +386,12 @@ export function GapDecisionModal({ mode, gap, busy, onConfirm, onClose }) {
           <button type="button" onClick={onClose} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
           <button
             type="button"
-            disabled={busy || (requiresReason && !reason.trim())}
+            disabled={busy}
             onClick={() => onConfirm({ reason: reason.trim(), notes: notes.trim() })}
             className="ws-btn-primary px-4 py-1.5 text-xs"
-            style={mode === 'reject' || mode === 'discard' ? { backgroundColor: 'var(--ws-error)' } : undefined}
+            style={{ backgroundColor: 'var(--ws-error)' }}
           >
-            Confirm {mode}
+            Confirm discard
           </button>
         </div>
       </div>
@@ -408,7 +399,15 @@ export function GapDecisionModal({ mode, gap, busy, onConfirm, onClose }) {
   )
 }
 
-export function GapFinalizeModal({ gap, detail, busy, onFinalize, onClose }) {
+export function GapFinalizeModal({
+  gap,
+  detail,
+  busy,
+  approvedResult = null,
+  onFinalize,
+  onProceedToDevelopment,
+  onClose,
+}) {
   const active = detail || gap
   const [finalNotes, setFinalNotes] = useState('')
   const [confirmed, setConfirmed] = useState(false)
@@ -418,10 +417,77 @@ export function GapFinalizeModal({ gap, detail, busy, onFinalize, onClose }) {
   const contradicting = detail?.contradicting_evidence || []
   const reports = detail?.verification_reports || []
 
+  if (approvedResult) {
+    const snap = approvedResult.finalized_snapshot || approvedResult
+    return (
+      <ModalShell
+        title="Research Gap Verified and Approved"
+        subtitle="Immutable snapshot locked — ready for hypothesis and model development"
+        onClose={onClose}
+      >
+        <div className="space-y-4">
+          <div
+            className="ws-card-inset space-y-2 border p-4"
+            style={{ borderColor: 'rgba(34, 197, 94, 0.4)', backgroundColor: 'rgba(34, 197, 94, 0.08)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-sm font-semibold ws-title">
+                <Check size={15} style={{ color: 'var(--ws-success)' }} />
+                Research Gap Verified and Approved
+              </span>
+              <span
+                className="rounded px-2 py-0.5 text-[10px] font-semibold"
+                style={{ backgroundColor: 'rgba(34, 197, 94, 0.16)', color: 'var(--ws-success)' }}
+              >
+                Verified · v{approvedResult.current_version_number || active.current_version_number || 1}
+              </span>
+            </div>
+            <p className="text-xs leading-5 ws-title">
+              Your research gap has been successfully verified and an immutable snapshot has been created.
+            </p>
+            <p className="text-xs leading-5 ws-muted">
+              Only verified research gaps with an approved immutable snapshot can enter hypothesis and model development.
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="ws-card-inset p-3">
+              <p className="ws-label">Approved Snapshot ID</p>
+              <p className="mt-1 font-mono text-[11px] ws-title">
+                {snap.id || approvedResult.finalized_snapshot_id || 'Locked'}
+              </p>
+            </div>
+            <div className="ws-card-inset p-3">
+              <p className="ws-label">Snapshot Checksum</p>
+              <p className="mt-1 font-mono text-[11px] ws-title">
+                {snap.content_checksum ? snap.content_checksum.slice(0, 16) : 'SHA-256 verified'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap justify-between gap-2 border-t ws-border-subtle pt-3">
+            <button type="button" onClick={onClose} className="ws-btn-secondary px-3 py-1.5 text-xs">
+              Stay in Gap Dashboard
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onProceedToDevelopment?.(approvedResult)}
+              className="ws-btn-primary px-4 py-2 text-xs"
+            >
+              {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />}
+              Proceed to Research Development
+            </button>
+          </div>
+        </div>
+      </ModalShell>
+    )
+  }
+
   return (
     <ModalShell
-      title="Finalize Research Gap Review"
-      subtitle="Creates an immutable approved snapshot eligible for hypothesis & model development"
+      title={active.status === 'verified' ? 'Complete Immutable Snapshot Approval' : 'Approve Verified Research Gap'}
+      subtitle="Creates an immutable approved snapshot and locks this verified gap for hypothesis & model development"
       onClose={onClose}
     >
       <div className="space-y-4">
@@ -459,7 +525,7 @@ export function GapFinalizeModal({ gap, detail, busy, onFinalize, onClose }) {
             rows={2}
             value={finalNotes}
             onChange={(e) => setFinalNotes(e.target.value)}
-            placeholder="Record final scope rationale, limitations accepted, or next development focus..."
+            placeholder="Record scope rationale, limitations accepted, or next development focus..."
             className="ws-textarea text-xs"
           />
         </label>
@@ -472,7 +538,7 @@ export function GapFinalizeModal({ gap, detail, busy, onFinalize, onClose }) {
             className="ws-checkbox mt-0.5"
           />
           <span className="text-xs ws-title">
-            I confirm this research gap should be locked as an immutable finalized snapshot and made eligible for hypothesis & solution development.
+            I confirm this research gap should be locked as an immutable verified snapshot and made eligible for hypothesis &amp; solution development.
           </span>
         </label>
 
@@ -485,7 +551,7 @@ export function GapFinalizeModal({ gap, detail, busy, onFinalize, onClose }) {
             className="ws-btn-primary px-4 py-1.5 text-xs"
           >
             {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />}
-            Finalize Research Gap
+            Approve as Verified
           </button>
         </div>
       </div>

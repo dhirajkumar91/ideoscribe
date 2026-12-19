@@ -102,9 +102,9 @@ def build_gap_investigation_workflow(service: GapInvestigationService):
             return {"intent": "propose_edit"}
         if any(k in text for k in ("related gap", "new gap")):
             return {"intent": "propose_related_gap"}
-        if any(k in text for k in ("defer", "reject", "discard", "restore")):
+        if any(k in text for k in ("discard", "restore", "reopen")):
             return {"intent": "decision"}
-        if "finalize" in text:
+        if any(k in text for k in ("finalize", "mark verified", "approve gap")):
             return {"intent": "finalize"}
         if any(k in text for k in ("proceed", "hypothesis", "develop")):
             return {"intent": "handoff"}
@@ -234,30 +234,29 @@ def build_gap_investigation_workflow(service: GapInvestigationService):
 
     def prepare_gap_decision(state: GapInvestigationGraphState) -> dict[str, Any]:
         payload = state.get("action_payload") or {}
-        decision = str(payload.get("decision") or "defer")
+        decision = str(payload.get("decision") or "reopen")
         reason = str(payload.get("reason") or "")
         if not payload.get("confirmed"):
             return {
                 "response": f"Action '{decision}' requires explicit researcher confirmation.",
                 "status": "awaiting_researcher_approval",
             }
-        if decision == "defer":
-            res = service.repo.defer_gap(str(state["owner_id"]), str(state["gap_id"]), reason=reason)
-        elif decision == "reject":
-            res = service.repo.reject_gap(str(state["owner_id"]), str(state["gap_id"]), reason=reason or "Rejected by researcher")
-        elif decision == "discard":
+        if decision == "discard":
             res = service.repo.discard_gap(str(state["owner_id"]), str(state["gap_id"]), reason=reason)
         elif decision == "restore":
             res = service.repo.restore_gap(str(state["owner_id"]), str(state["gap_id"]), reason=reason)
-        else:
+        elif decision == "reopen":
             res = service.repo.reopen_gap(str(state["owner_id"]), str(state["gap_id"]), reason=reason)
+        else:
+            from research_core.exceptions import ResearchInputValidationError
+            raise ResearchInputValidationError(f"Unsupported gap lifecycle decision '{decision}'. Allowed decisions: discard, restore, reopen.")
         return {"decision_result": res, "response": f"Decision '{decision}' recorded.", "status": "completed"}
 
     def finalize_gap_node(state: GapInvestigationGraphState) -> dict[str, Any]:
         payload = state.get("action_payload") or {}
         if not payload.get("confirmed"):
             return {
-                "response": "Finalization requires explicit researcher review and confirmation.",
+                "response": "Approving a gap as verified requires explicit researcher review and confirmation.",
                 "status": "awaiting_researcher_approval",
             }
         res = service.repo.finalize_gap(
@@ -268,7 +267,7 @@ def build_gap_investigation_workflow(service: GapInvestigationService):
         )
         return {
             "decision_result": res,
-            "response": "Research gap finalized. You can now begin developing hypotheses and solutions.",
+            "response": "Research gap verified and locked as an immutable snapshot. You can now begin developing hypotheses and solutions.",
             "status": "completed",
         }
 

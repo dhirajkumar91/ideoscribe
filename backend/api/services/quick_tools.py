@@ -12,7 +12,7 @@ from api.services.research_repository import create_research_repository
 from research_core.adapters.pdf_adapter import PDFAdapter
 from research_core.config import PlatformSettings
 from research_core.exceptions import ResearchCoreError
-from research_core.providers.llm.gemini import GeminiProvider
+from research_core.providers.llm.gemini import create_research_provider
 from research_core.schemas.research_gap import ResearchGapConfig
 from research_core.services.comparison import ComparisonService
 from research_core.services.gap_analysis import GapAnalysisService
@@ -48,14 +48,9 @@ def _prepare_collection(files, minimum_count):
     return papers
 
 
-def _services():
+def _services(*, model_override: str | None = None):
     settings = PlatformSettings.from_env()
-    provider = GeminiProvider(
-        model=settings.llm.gemini_model,
-        fallback_model=settings.llm.gemini_fallback_model,
-        max_retries=settings.llm.max_retries,
-        request_interval=settings.llm.min_request_interval,
-    )
+    provider = create_research_provider(model_override=model_override, requires_tool_calling=True)
     repository = create_research_repository()
     pdf_adapter = PDFAdapter(settings.storage.upload_temp_dir, settings.storage.max_pdf_bytes)
     paper_service = PaperAnalysisService(provider, pdf_adapter, repository)

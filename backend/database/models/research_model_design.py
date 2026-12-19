@@ -75,6 +75,10 @@ class ModelDesign(Base):
         ForeignKey("research_environments.id", ondelete="SET NULL"),
         nullable=True,
     )
+    research_gap_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    finalized_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    development_workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     model_name: Mapped[str] = mapped_column(String(200), nullable=False)
     strategy: Mapped[str] = mapped_column(String(40), nullable=False)
     pretrained_justification: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")

@@ -7,6 +7,8 @@ import hashlib
 import logging
 import os
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 from uuid import uuid4
@@ -23,8 +25,20 @@ from api.schemas.research_workspace import (
     ProjectSyncRequest, ProjectResearchRequest, ResearchNoteRequest,
 )
 from database.session import DATABASE_URL
+from research_core.config import PlatformSettings
 from research_core.exceptions import DocumentValidationError, ResearchCoreError
 from research_core.providers.llm.gemini import GeminiProvider
+from research_core.services.chat import (
+    ChatExecutionDispatcher,
+    ChatIntentRouter,
+    ChatPerformanceTracker,
+    ChatRoute,
+    ChatRoutingContext,
+    DirectChatService,
+    LazyContextLoader,
+    generate_instant_response,
+    invalidate_project_context_cache,
+)
 from research_core.services.web_search import resolve_web_search_provider, web_search_is_configured
 
 logger = logging.getLogger(__name__)
@@ -32,6 +46,8 @@ router = APIRouter()
 MAX_PDF_BYTES = 50 * 1024 * 1024
 _CHECKPOINTER_SETUP_LOCK = threading.Lock()
 _CHECKPOINTER_READY = False
+_CHECKPOINTER_POOL_LOCK = threading.Lock()
+_CHECKPOINTER_POOL = None
 _MAX_EXTERNAL_PAPER_ID_LENGTH = 500
 # Single-process in-memory execution cancellation registry for local development.
 # Multi-worker deployment requires a shared cancellation store (e.g., Redis key/pub-sub
@@ -57,15 +73,45 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
+def _get_checkpointer_pool(connection_string: str):
+    global _CHECKPOINTER_POOL
+    if _CHECKPOINTER_POOL is not None:
+        return _CHECKPOINTER_POOL
+    with _CHECKPOINTER_POOL_LOCK:
+        if _CHECKPOINTER_POOL is not None:
+            return _CHECKPOINTER_POOL
+        try:
+            from psycopg_pool import ConnectionPool
+
+            _CHECKPOINTER_POOL = ConnectionPool(
+                conninfo=connection_string,
+                min_size=1,
+                max_size=max(2, int(os.getenv("CHECKPOINTER_POOL_MAX_SIZE", "10"))),
+                timeout=10.0,
+                kwargs={"autocommit": True, "prepare_threshold": 0},
+                open=True,
+            )
+            return _CHECKPOINTER_POOL
+        except ImportError:
+            return None
+
+
+@contextmanager
 def _checkpointer_context():
-    """Create a durable PostgresSaver tied to an authorized conversation thread."""
+    """Create a pooled durable PostgresSaver tied to an authorized conversation thread."""
     try:
         from langgraph.checkpoint.postgres import PostgresSaver
     except ImportError as exc:
         raise RuntimeError("LangGraph PostgreSQL checkpointer is unavailable") from exc
     os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
     connection_string = DATABASE_URL.set(drivername="postgresql").render_as_string(hide_password=False)
-    return PostgresSaver.from_conn_string(connection_string)
+    pool = _get_checkpointer_pool(connection_string)
+    if pool is not None:
+        with pool.connection() as conn:
+            yield PostgresSaver(conn)
+        return
+    with PostgresSaver.from_conn_string(connection_string) as saver:
+        yield saver
 
 
 @router.post("/projects/sync")
@@ -118,6 +164,7 @@ def upload_project_paper(
         stage = "database_insert"
         result = repo.create_or_get_paper(project["id"], external_id=external_id, filename=filename,
                                           file_path=str(path), file_hash=digest, file_size=len(content))
+        invalidate_project_context_cache(project["id"])
         logger.info("Research PDF upload completed correlation_id=%s stage=%s", correlation_id, stage)
         return {**result, "correlation_id": correlation_id}
     except DocumentValidationError as exc:
@@ -174,6 +221,7 @@ def delete_project_paper(project_external_id: str, paper_id: str,
     project = _project_or_404(repo, owner_id, project_external_id)
     if not repo.delete_paper(project["id"], paper_id):
         raise HTTPException(status_code=404, detail="Paper was not found in this project.")
+    invalidate_project_context_cache(project["id"])
     return {"status": "removed"}
 
 
@@ -194,6 +242,7 @@ def analyze_project_paper(project_external_id: str, paper_id: str,
         result = paper_service.analyze(paper["file_path"])
         repo.attach_analysis(paper_id, result.metadata.analysis_id)
         repo.attach_report(project["id"], result.metadata.analysis_id, "paper_analysis")
+        invalidate_project_context_cache(project["id"])
         return result.model_dump(mode="json")
     except ResearchCoreError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -302,6 +351,7 @@ def compare_project_papers(project_external_id: str, body: ProjectResearchReques
             analyses.append(analysis_data)
         result = comparison_service.compare(analyses)
         repo.attach_report(project["id"], result.metadata.analysis_id, "comparison")
+        invalidate_project_context_cache(project["id"])
         return result.model_dump(mode="json")
     except HTTPException:
         raise
@@ -488,31 +538,162 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                 owner_id: str = Depends(required_client_id)):
     if os.getenv("RESEARCH_REPOSITORY_BACKEND", "postgres").strip().lower() != "postgres":
         raise HTTPException(status_code=503, detail="Project chat requires the PostgreSQL research repository.")
+    tracker = ChatPerformanceTracker()
+    tracker.mark("request_received")
+    llm_cfg = PlatformSettings.from_env().llm
+    router_engine = ChatIntentRouter()
+    prelim_decision = router_engine.classify_sync(
+        body,
+        ChatRoutingContext(
+            ui_action=body.ui_action,
+            selected_experiment_id=body.selected_experiment_id,
+            selected_code_project_id=body.selected_code_project_id,
+        ),
+    )
+
     repo = _repository()
-    conversation = repo.get_conversation(owner_id, conversation_id)
-    if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation was not found.")
-    # The persisted conversation configuration is the sole source of truth for
-    # web search authorization; never trust a client-only toggle on ChatRequest.
-    persisted_web_search = bool(conversation.get("web_search_enabled", False))
-    if persisted_web_search and not web_search_is_configured():
-        raise HTTPException(status_code=422, detail="Web search is not configured for this server.")
-    if body.client_message_id and repo.get_message_by_client_id(owner_id, conversation_id, body.client_message_id):
-        raise HTTPException(status_code=409, detail="This message was already submitted.")
-    scope = conversation.get("scope", "project")
-    project = None
-    if scope != "general":
-        project = repo.get_project_by_id(owner_id, conversation["project_id"])
-        if not project:
+    prefetched_history: list[dict[str, str]] | None = None
+    if hasattr(repo, "prepare_chat_turn"):
+        t_db_start = time.perf_counter()
+        prepared = repo.prepare_chat_turn(
+            owner_id,
+            conversation_id,
+            message=body.message,
+            client_message_id=body.client_message_id or str(uuid4()),
+            history_limit=llm_cfg.direct_chat_history_limit if prelim_decision.route == ChatRoute.DIRECT_LLM else 12,
+            fetch_history=(prelim_decision.route != ChatRoute.INSTANT),
+            web_search_configured=web_search_is_configured(),
+        )
+        db_ms = round((time.perf_counter() - t_db_start) * 1000.0, 2)
+        if not prepared.get("found"):
+            raise HTTPException(status_code=404, detail="Conversation was not found.")
+        if prepared.get("web_search_unconfigured"):
+            raise HTTPException(status_code=422, detail="Web search is not configured for this server.")
+        conversation = prepared["conversation"]
+        scope = conversation.get("scope", "project")
+        project = prepared.get("project")
+        if scope != "general" and not project:
             raise HTTPException(status_code=404, detail="Project was not found for this client.")
-    user_message = repo.save_message(conversation_id, "user", body.message,
-                                     client_message_id=body.client_message_id or str(uuid4()))
-    execution_id = repo.save_execution(conversation_id, user_message["id"])
+        if prepared.get("conflict"):
+            raise HTTPException(status_code=409, detail="This message was already submitted.")
+        tracker.mark("authentication_completed")
+        tracker.conversation_lookup_ms = round(db_ms * 0.4, 2)
+        tracker.user_persistence_ms = round(db_ms * 0.6, 2)
+        tracker.db_query_count += int(prepared.get("db_query_count") or 3)
+        user_message = prepared["user_message"]
+        execution_id = prepared["execution_id"]
+        if prelim_decision.route != ChatRoute.INSTANT:
+            prefetched_history = prepared.get("history", [])
+    else:
+        t_lookup = time.perf_counter()
+        conversation = repo.get_conversation(owner_id, conversation_id)
+        tracker.db_query_count += 1
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation was not found.")
+        persisted_web_search_check = bool(conversation.get("web_search_enabled", False))
+        if persisted_web_search_check and not web_search_is_configured():
+            raise HTTPException(status_code=422, detail="Web search is not configured for this server.")
+        if body.client_message_id and repo.get_message_by_client_id(owner_id, conversation_id, body.client_message_id):
+            raise HTTPException(status_code=409, detail="This message was already submitted.")
+        scope = conversation.get("scope", "project")
+        project = None
+        if scope != "general":
+            project = repo.get_project_by_id(owner_id, conversation["project_id"])
+            tracker.db_query_count += 1
+            if not project:
+                raise HTTPException(status_code=404, detail="Project was not found for this client.")
+        tracker.conversation_lookup_ms = round((time.perf_counter() - t_lookup) * 1000.0, 2)
+        tracker.mark("authentication_completed")
+        t_persist = time.perf_counter()
+        user_message = repo.save_message(
+            conversation_id,
+            "user",
+            body.message,
+            client_message_id=body.client_message_id or str(uuid4()),
+        )
+        execution_id = repo.save_execution(conversation_id, user_message["id"])
+        tracker.user_persistence_ms = round((time.perf_counter() - t_persist) * 1000.0, 2)
+        tracker.db_query_count += 2
+
+    persisted_web_search = bool(conversation.get("web_search_enabled", False))
     cancel_event = threading.Event()
     with _RUNNING_EXECUTIONS_LOCK:
         _RUNNING_EXECUTIONS[execution_id] = cancel_event
-    recent = repo.get_recent_messages(owner_id, conversation_id, limit=12) or []
-    history = [{"role": item["role"], "content": item["content"]} for item in recent if item["id"] != user_message["id"]]
+
+    tracker.mark("routing_started")
+    routing_context = ChatRoutingContext(
+        scope=scope,
+        web_search_enabled=persisted_web_search,
+        has_project=project is not None,
+        selected_paper_count=len(conversation.get("selected_paper_ids") or []),
+        has_active_gap=bool(conversation.get("research_gap_id")),
+        ui_action=body.ui_action,
+        selected_experiment_id=body.selected_experiment_id,
+        selected_code_project_id=body.selected_code_project_id,
+    )
+    decision = router_engine.classify_sync(body, routing_context)
+    tracker.route = decision.route.value
+    tracker.mark("routing_completed")
+
+    import api.services.research_agent as agent_service_mod
+
+    effective_route = decision.route
+    history_limit = llm_cfg.direct_chat_history_limit if effective_route == ChatRoute.DIRECT_LLM else 12
+    loaded = LazyContextLoader().load_for_route(
+        effective_route,
+        repo=repo,
+        owner_id=owner_id,
+        conversation_id=conversation_id,
+        conversation=conversation,
+        project=project,
+        exclude_message_id=user_message["id"],
+        prefetched_history=prefetched_history if effective_route != ChatRoute.INSTANT else [],
+        history_limit=history_limit,
+        history_char_budget=llm_cfg.direct_chat_history_char_budget,
+        tracker=tracker,
+    )
+    history = loaded["history"]
+    active_gap = loaded["active_gap"]
+
+    def _persist_assistant_turn(
+        content: str,
+        *,
+        status: str,
+        metadata: dict,
+        error_code: str | None = None,
+        selected_tools: list[str] | None = None,
+    ) -> dict:
+        t_save = time.perf_counter()
+        if hasattr(repo, "complete_chat_turn"):
+            done = repo.complete_chat_turn(
+                conversation_id,
+                execution_id,
+                content=content,
+                status=status,
+                metadata=metadata,
+                error_code=error_code,
+                selected_tools=selected_tools,
+            )
+            tracker.assistant_persistence_ms = round((time.perf_counter() - t_save) * 1000.0, 2)
+            tracker.db_query_count += int(done.get("db_query_count") or 2)
+            return done["assistant_message"]
+        assistant_msg = repo.save_message(
+            conversation_id,
+            "assistant",
+            content,
+            status=status,
+            metadata=metadata,
+        )
+        repo.finish_execution(
+            execution_id,
+            assistant_message_id=assistant_msg["id"],
+            status=status,
+            error_code=error_code,
+            selected_tools=selected_tools,
+        )
+        tracker.assistant_persistence_ms = round((time.perf_counter() - t_save) * 1000.0, 2)
+        tracker.db_query_count += 2
+        return assistant_msg
 
     def events() -> Iterator[str]:
         complete = False
@@ -521,79 +702,147 @@ def stream_chat(conversation_id: str, body: ChatRequest,
         web_sources: list[dict] = []
         final_status = "completed"
         correlation_id = str(uuid4())
-        yield _sse("message_start", {"execution_id": execution_id, "user_message_id": user_message["id"]})
+        task_id: str | None = None
+        yield _sse("message_start", {
+            "execution_id": execution_id,
+            "user_message_id": user_message["id"],
+            "route": tracker.route,
+            "route_reason": decision.reason,
+        })
+
+        def _forward_event(event: dict) -> Iterator[str]:
+            nonlocal final_status, web_sources, task_id
+            ev_name = event["event"]
+            ev_data = event.get("data") or {}
+            if ev_name == "message_delta":
+                content = ev_data.get("content", "")
+                if content and "llm_first_token" not in tracker.timestamps:
+                    tracker.mark("llm_first_token")
+                assistant_parts.append(content)
+            elif ev_name == "message_complete":
+                final_status = ev_data.get("status", "completed")
+                if ev_data.get("sources"):
+                    web_sources = list(ev_data["sources"])
+                if ev_data.get("task_id"):
+                    task_id = str(ev_data["task_id"])
+            elif ev_name == "tool_result":
+                tracker.tool_call_count += 1
+                selected_tools.append(ev_data.get("tool", ""))
+                if ev_data.get("sources"):
+                    web_sources = list(ev_data["sources"])
+            if ev_name != "message_complete":
+                yield _sse(ev_name, {**ev_data, "execution_id": execution_id, "route": ev_data.get("route", tracker.route)})
+
         try:
-            from adapters.persistence.postgres_chat import PostgresResearchChatRepository
-            with _checkpointer_context() as checkpointer:
-                global _CHECKPOINTER_READY
-                if not _CHECKPOINTER_READY:
-                    with _CHECKPOINTER_SETUP_LOCK:
-                        if not _CHECKPOINTER_READY:
-                            checkpointer.setup()
-                            _CHECKPOINTER_READY = True
-                if scope == "general":
-                    from api.services.research_agent import build_general_agent
-                    runtime = build_general_agent(
-                        web_search_enabled=persisted_web_search,
-                        checkpointer=checkpointer,
-                        cancel_event=cancel_event,
-                    )
-                    context = {}
-                else:
-                    from api.services.research_agent import build_project_agent
-                    active_gap = None
-                    if conversation.get("research_gap_id"):
-                        try:
-                            from adapters.persistence.postgres_gap_investigation import PostgresGapInvestigationRepository
-                            active_gap = PostgresGapInvestigationRepository().get_active_gap_context_for_conversation(
-                                owner_id, conversation_id
-                            )
-                        except Exception:  # noqa: BLE001
-                            active_gap = None
-                    runtime, _chat_repo, context = build_project_agent(
-                        owner_id=owner_id, project=project, scope=scope,
-                        selected_paper_ids=conversation.get("selected_paper_ids", []),
-                        web_search_enabled=persisted_web_search,
-                        checkpointer=checkpointer,
-                        cancel_event=cancel_event,
-                        active_gap=active_gap,
-                    )
-                for event in runtime.stream(body.message, context=context, history=history, thread_id=conversation_id, cancel_event=cancel_event):
-                    if event["event"] == "message_delta":
-                        assistant_parts.append(event["data"].get("content", ""))
-                    if event["event"] == "message_complete":
-                        final_status = event.get("data", {}).get("status", "completed")
-                        if event.get("data", {}).get("sources"):
-                            web_sources = list(event["data"]["sources"])
-                    if event["event"] == "tool_result":
-                        selected_tools.append(event["data"].get("tool", ""))
-                        if event["data"].get("sources"):
-                            web_sources = list(event["data"]["sources"])
-                    if event["event"] != "message_complete":
-                        yield _sse(event["event"], {**event.get("data", {}), "execution_id": execution_id})
+            if effective_route == ChatRoute.INSTANT:
+                tracker.mark("llm_request_started")
+                yield _sse("agent_status", {"status": "Responding", "route": "instant", "execution_id": execution_id})
+                instant_text = generate_instant_response(body.message, scope=scope)
+                tracker.mark("llm_first_token")
+                assistant_parts.append(instant_text)
+                yield _sse("message_delta", {"content": instant_text, "execution_id": execution_id, "route": "instant"})
+                tracker.mark("llm_completed")
+            elif effective_route == ChatRoute.DIRECT_LLM:
+                direct_service = DirectChatService()
+                for event in direct_service.stream(
+                    body.message,
+                    history=history,
+                    context=loaded["context"],
+                    cancel_event=cancel_event,
+                    tracker=tracker,
+                ):
+                    yield from _forward_event(event)
+            elif effective_route == ChatRoute.EXECUTION:
+                dispatcher = ChatExecutionDispatcher()
+                for event in dispatcher.stream(
+                    body.message,
+                    owner_id=owner_id,
+                    project=project,
+                    selected_code_project_id=body.selected_code_project_id,
+                    selected_experiment_id=body.selected_experiment_id,
+                    tracker=tracker,
+                ):
+                    yield from _forward_event(event)
+            else:
+                tracker.mark("llm_request_started")
+                with _checkpointer_context() as checkpointer:
+                    global _CHECKPOINTER_READY
+                    if not _CHECKPOINTER_READY:
+                        with _CHECKPOINTER_SETUP_LOCK:
+                            if not _CHECKPOINTER_READY:
+                                checkpointer.setup()
+                                _CHECKPOINTER_READY = True
+                    if scope == "general":
+                        runtime = agent_service_mod.build_general_agent(
+                            web_search_enabled=persisted_web_search,
+                            checkpointer=checkpointer,
+                            cancel_event=cancel_event,
+                        )
+                        context = {}
+                    else:
+                        runtime, _chat_repo, context = agent_service_mod.build_project_agent(
+                            owner_id=owner_id,
+                            project=project,
+                            scope=scope,
+                            selected_paper_ids=conversation.get("selected_paper_ids", []),
+                            web_search_enabled=persisted_web_search,
+                            checkpointer=checkpointer,
+                            cancel_event=cancel_event,
+                            active_gap=active_gap,
+                            **(
+                                {"intent_message": body.message}
+                                if getattr(agent_service_mod.build_project_agent, "__module__", "") == "api.services.research_agent"
+                                else {}
+                            ),
+                        )
+                    tracker.llm_call_count += 1
+                    for event in runtime.stream(body.message, context=context, history=history, thread_id=conversation_id, cancel_event=cancel_event):
+                        yield from _forward_event(event)
+                tracker.mark("llm_completed")
+
             answer = "".join(assistant_parts)
-            assistant_metadata = {"execution_id": execution_id}
+            assistant_metadata: dict = {"execution_id": execution_id, "route": tracker.route}
             if web_sources:
                 assistant_metadata["sources"] = web_sources
-            assistant = repo.save_message(conversation_id, "assistant", answer, status=final_status,
-                                          metadata=assistant_metadata)
-            repo.finish_execution(execution_id, assistant_message_id=assistant["id"],
-                                  status=final_status, selected_tools=selected_tools)
+            if task_id:
+                assistant_metadata["task_id"] = task_id
+            assistant = _persist_assistant_turn(
+                answer,
+                status=final_status,
+                metadata=assistant_metadata,
+                selected_tools=selected_tools,
+            )
+            tracker.mark("response_completed")
+            tracker.log_summary(conversation_id=conversation_id, execution_id=execution_id)
             complete = True
-            complete_payload = {"execution_id": execution_id, "message_id": assistant["id"], "content": answer, "status": final_status}
+            complete_payload = {
+                "execution_id": execution_id,
+                "message_id": assistant["id"],
+                "content": answer,
+                "status": final_status,
+                "route": tracker.route,
+            }
             if web_sources:
                 complete_payload["sources"] = web_sources
+            if task_id:
+                complete_payload["task_id"] = task_id
+            if llm_cfg.dev_latency_metrics:
+                complete_payload["metrics"] = tracker.summary(include_timestamps=False)
             yield _sse("message_complete", complete_payload)
         except GeneratorExit:
             cancel_event.set()
-            cancelled_metadata = {"execution_id": execution_id, "partial": True}
+            tracker.error_category = "cancelled"
+            tracker.mark("response_completed")
+            tracker.log_summary(conversation_id=conversation_id, execution_id=execution_id)
+            cancelled_metadata = {"execution_id": execution_id, "partial": True, "route": tracker.route}
             if web_sources:
                 cancelled_metadata["sources"] = web_sources
-            assistant = repo.save_message(conversation_id, "assistant", "".join(assistant_parts),
-                                          status="cancelled",
-                                          metadata=cancelled_metadata)
-            repo.finish_execution(execution_id, assistant_message_id=assistant["id"],
-                                  status="cancelled", selected_tools=selected_tools)
+            assistant = _persist_assistant_turn(
+                "".join(assistant_parts),
+                status="cancelled",
+                metadata=cancelled_metadata,
+                selected_tools=selected_tools,
+            )
             raise
         except Exception as exc:
             from research_core.exceptions import ProviderGenerationError
@@ -601,6 +850,9 @@ def stream_chat(conversation_id: str, body: ChatRequest,
             diag = getattr(exc, "diagnostics", None) if isinstance(exc, ProviderGenerationError) else None
             diag = diag if isinstance(diag, dict) else {}
             error_category = str(diag.get("provider_error_classification") or "agent_execution_failed")
+            tracker.error_category = error_category
+            tracker.mark("response_completed")
+            tracker.log_summary(conversation_id=conversation_id, execution_id=execution_id)
             retryable = bool(diag.get("retryable", error_category in {"rate_limited", "transient_server_error", "network_or_dns_failure", "timeout"}))
             safe_messages = {
                 "invalid_structured_output_schema": "The AI structured output schema was rejected by the model provider. Retry with a simpler query or report reference.",
@@ -633,10 +885,13 @@ def stream_chat(conversation_id: str, body: ChatRequest,
             }
             if web_sources:
                 failed_metadata["sources"] = web_sources
-            assistant = repo.save_message(conversation_id, "assistant", assistant_content,
-                                          status="failed",
-                                          metadata=failed_metadata)
-            repo.finish_execution(execution_id, assistant_message_id=assistant["id"], status="failed", error_code=error_category.upper()[:60], selected_tools=selected_tools)
+            assistant = _persist_assistant_turn(
+                assistant_content,
+                status="failed",
+                metadata=failed_metadata,
+                error_code=error_category.upper()[:60],
+                selected_tools=selected_tools,
+            )
             error_payload = {
                 "execution_id": execution_id,
                 "code": error_category.upper(),

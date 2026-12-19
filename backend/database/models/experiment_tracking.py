@@ -79,6 +79,10 @@ class ResearchExperiment(Base):
         ForeignKey("research_environments.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    research_gap_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
+    finalized_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    development_workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     research_objective: Mapped[str] = mapped_column(Text, nullable=False)

@@ -20,7 +20,7 @@ from research_core.exceptions import (
     ResearchInputValidationError,
 )
 from research_core.ownership import OwnershipViolationError
-from research_core.providers.llm.gemini import GeminiProvider
+from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
 from research_core.services.model_management import (
     ModelDesignService,
     create_default_component_registry,
@@ -34,13 +34,7 @@ def _repository() -> PostgresModelDesignRepository:
 
 
 def _llm_provider() -> GeminiProvider:
-    llm = PlatformSettings.from_env().llm
-    return GeminiProvider(
-        model=llm.gemini_model,
-        fallback_model=llm.gemini_fallback_model,
-        max_retries=llm.max_retries,
-        request_interval=llm.min_request_interval,
-    )
+    return create_research_provider()
 
 
 def _service(*, with_llm: bool = False) -> ModelDesignService:
