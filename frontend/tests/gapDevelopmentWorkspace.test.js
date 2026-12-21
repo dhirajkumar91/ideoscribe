@@ -244,11 +244,122 @@ test('WorkspaceStepper, SnapshotContextDrawer, and Stage 1-7 modules render clea
   const s7 = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(Stage7Evaluation, { projectId: 'proj-1', workspace: ws, snapMeta, runAction: noop })))
 
   assert.match(s1, /Hypothesis Generation/)
+  assert.match(s1, /Discuss with AI/)
   assert.match(s2, /Solution Design/)
+  assert.match(s2, /Discuss with AI/)
   assert.match(s3, /Methodology Design/)
+  assert.match(s3, /Discuss Methodology with AI/)
   assert.match(s4, /ScatterEncoder/)
   assert.match(s4, /Specification vs\. Execution Readiness/)
   assert.match(s5, /No datasets uploaded for this project/)
   assert.match(s6, /Code Generation &amp; Implementation Workspace/)
   assert.match(s7, /No evaluation results measured yet/)
+})
+
+test('Shared ResearchCopilotPanel and RevisionReviewPanel render diffs, stances, and explicit approval reminder', async () => {
+  const ResearchCopilotPanel = (await viteServer.ssrLoadModule('/src/components/development/copilot/ResearchCopilotPanel.jsx')).default
+  const RevisionReviewPanel = (await viteServer.ssrLoadModule('/src/components/development/copilot/RevisionReviewPanel.jsx')).default
+
+  const sampleProposal = {
+    id: 'prop-1',
+    parent_version: 1,
+    parent_snapshot: { model_strategy: 'custom_from_scratch', proposed_approach: 'Old approach' },
+    proposed_content: { model_strategy: 'custom_from_scratch', proposed_approach: 'Refined gated scattering fusion' },
+    changed_fields: ['proposed_approach'],
+    diff_items: [
+      {
+        field: 'proposed_approach',
+        label: 'Proposed Approach',
+        change_type: 'modified',
+        before: 'Old approach',
+        after: 'Refined gated scattering fusion',
+        reason: 'Addresses severe cohort drift noted in literature.',
+      },
+    ],
+    explanation: 'Added explicit gating mechanism.',
+    evidence_references: [
+      {
+        source_title: 'Negative Results on Wavelet Frontends',
+        publication_year: '2024',
+        url: 'https://arxiv.org/abs/2401.99999',
+        stance: 'contradicting',
+        is_peer_reviewed: false,
+      },
+    ],
+    ai_model: 'gemini-2.5-flash',
+    status: 'proposed',
+  }
+
+  const revHtml = renderToStaticMarkup(
+    React.createElement(RevisionReviewPanel, {
+      proposal: sampleProposal,
+      onAccept: () => {},
+      onReject: () => {},
+    }),
+  )
+  assert.match(revHtml, /Revision Proposal: v1 → v2/)
+  assert.match(revHtml, /Proposed Approach/)
+  assert.match(revHtml, /Before \(v1\)/)
+  assert.match(revHtml, /Proposed \(v2\)/)
+  assert.match(revHtml, /Prior approval is cleared until you explicitly approve/)
+  assert.match(revHtml, /Edit Before Accepting/)
+
+  const panelHtml = renderToStaticMarkup(
+    React.createElement(ResearchCopilotPanel, {
+      workspaceId: 'ws-1',
+      artifactType: 'hypothesis',
+      candidate: { id: 'hyp-1', title: 'Scatter ASR Hypothesis', version: 2, status: 'proposed' },
+    }),
+  )
+  assert.match(panelHtml, /AI Research Co-pilot/)
+  assert.match(panelHtml, /Scatter ASR Hypothesis/)
+  assert.match(panelHtml, /v2/)
+  assert.match(panelHtml, /Auto Research/)
+  assert.match(panelHtml, /Propose Revision/)
+})
+
+test('streamCandidateCopilotChat parses multi-chunk SSE events cleanly and WorkspaceMessageContent receives content prop', async () => {
+  const gapDevService = await viteServer.ssrLoadModule('/src/services/gapDevelopmentService.js')
+  const WorkspaceMessageContent = (await viteServer.ssrLoadModule('/src/components/WorkspaceMessageContent.jsx')).default
+
+  // 1. Verify WorkspaceMessageContent actually renders content prop text
+  const msgHtml = renderToStaticMarkup(
+    React.createElement(WorkspaceMessageContent, {
+      content: 'Speaker-disjoint validation avoids cohort memorization leakage.',
+      sources: [],
+    }),
+  )
+  assert.match(msgHtml, /Speaker-disjoint validation avoids cohort memorization leakage/)
+
+  // 2. Regression test for createSSEParser ({ push }) wiring in streamCandidateCopilotChat
+  const originalFetch = globalThis.fetch
+  const encoder = new TextEncoder()
+  const chunks = [
+    encoder.encode('event: message_start\ndata: {"conversation_id":"c1"}\n\n'),
+    encoder.encode('event: message_delta\ndata: {"content":"Chunk 1 "}\n\nevent: message_de'),
+    encoder.encode('lta\ndata: {"content":"Chunk 2"}\n\nevent: message_complete\ndata: {"intent":"direct_discussion"}\n\n'),
+  ]
+  globalThis.fetch = async () => ({
+    ok: true,
+    body: new ReadableStream({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(c)
+        controller.close()
+      },
+    }),
+  })
+
+  const received = []
+  try {
+    await gapDevService.streamCandidateCopilotChat('ws-1', 'hypothesis', 'hyp-1', { message: 'hello' }, {
+      onEvent: (name, data) => received.push({ name, data }),
+    })
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  assert.deepEqual(
+    received.map((e) => e.name),
+    ['message_start', 'message_delta', 'message_delta', 'message_complete'],
+  )
+  assert.equal(received[1].data.content + received[2].data.content, 'Chunk 1 Chunk 2')
 })

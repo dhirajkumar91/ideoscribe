@@ -6,6 +6,7 @@ import {
   Cpu,
   Layers,
   LoaderCircle,
+  MessageSquareText,
   Pencil,
   Plus,
   Sparkles,
@@ -20,7 +21,9 @@ import {
   MetricCard,
   StageHeader,
   StatusBadge,
+  VersionHistory,
 } from '../ui/DevPrimitives'
+import ResearchCopilotPanel from '../copilot/ResearchCopilotPanel'
 import {
   createWorkspaceSolutions,
   updateWorkspaceSolution,
@@ -71,6 +74,8 @@ export default function Stage2Solution({
   readOnly = false,
   busyAction = '',
   runAction,
+  onWorkspaceUpdated,
+  refreshWorkspace,
   setNotice,
 }) {
   const [selectedHypId, setSelectedHypId] = useState(
@@ -91,6 +96,12 @@ export default function Stage2Solution({
   const [editTarget, setEditTarget] = useState(null)
   const [editDraft, setEditDraft] = useState({})
   const [rejectTarget, setRejectTarget] = useState(null)
+  const [copilotSolId, setCopilotSolId] = useState(null)
+
+  const copilotSol = useMemo(
+    () => solutions.find((s) => s.id === copilotSolId) || null,
+    [solutions, copilotSolId],
+  )
 
   const effectiveHypId = useMemo(() => {
     if (approvedHypotheses.some((h) => h.id === selectedHypId)) return selectedHypId
@@ -395,24 +406,51 @@ export default function Stage2Solution({
               description="Generate solution candidates using the strategy selector above or draft a custom design manually."
             />
           ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
-              {solutions.map((sol) => (
+            <div className={copilotSol ? 'grid items-start gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(390px,1fr)]' : ''}>
+              <div className={`grid gap-4 ${copilotSol ? 'grid-cols-1' : 'lg:grid-cols-2'}`}>
+              {solutions.map((sol) => {
+                const isCopilotOpen = copilotSol?.id === sol.id
+                return (
                 <DevelopmentCard
                   key={sol.id}
                   title={sol.title}
-                  badge={<StatusBadge status={sol.status} />}
+                  badge={
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded border px-1.5 py-0.5 font-mono text-[10px] text-cyan-300" style={{ borderColor: 'rgba(6, 182, 212, 0.35)', background: 'rgba(6, 182, 212, 0.08)' }}>
+                        v{sol.version || 1}
+                      </span>
+                      <StatusBadge status={sol.status} />
+                    </div>
+                  }
                   subtitle={`Strategy: ${sol.model_strategy} · Complexity: ${sol.implementation_complexity || 'medium'}`}
                   actions={
-                    !readOnly && (
-                      <ActionMenu
-                        items={[
-                          { label: 'Edit Solution', onClick: () => openEdit(sol) },
-                          ...(sol.status !== 'rejected'
-                            ? [{ label: 'Reject Proposal', tone: 'danger', onClick: () => setRejectTarget(sol) }]
-                            : []),
-                        ]}
-                      />
-                    )
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCopilotSolId(isCopilotOpen ? null : sol.id)}
+                        className={`!min-h-7 px-2.5 text-[11px] inline-flex items-center gap-1 rounded-md border transition ${
+                          isCopilotOpen ? 'font-medium' : 'ws-btn-secondary'
+                        }`}
+                        style={
+                          isCopilotOpen
+                            ? { borderColor: 'var(--ws-accent-border)', background: 'var(--ws-accent-soft)', color: 'var(--ws-accent)' }
+                            : undefined
+                        }
+                        title="Discuss technical feasibility, literature, and refine this solution design"
+                      >
+                        <MessageSquareText size={12} /> {isCopilotOpen ? 'Co-pilot Open' : 'Discuss with AI'}
+                      </button>
+                      {!readOnly && (
+                        <ActionMenu
+                          items={[
+                            { label: 'Edit Solution', onClick: () => openEdit(sol) },
+                            ...(sol.status !== 'rejected'
+                              ? [{ label: 'Reject Proposal', tone: 'danger', onClick: () => setRejectTarget(sol) }]
+                              : []),
+                          ]}
+                        />
+                      )}
+                    </div>
                   }
                 >
                   <div className="space-y-3 text-xs">
@@ -458,6 +496,15 @@ export default function Stage2Solution({
                         </ul>
                       </div>
                     )}
+                    {(sol.version_history || []).length > 0 && (
+                      <div>
+                        <div className="text-[11px] font-medium ws-muted">Revision History (Current: v{sol.version || 1})</div>
+                        <VersionHistory
+                          versions={sol.version_history || []}
+                          currentVersion={sol.version || 1}
+                        />
+                      </div>
+                    )}
                     {!readOnly && (
                       <ApprovalPanel
                         status={sol.status}
@@ -477,7 +524,22 @@ export default function Stage2Solution({
                     )}
                   </div>
                 </DevelopmentCard>
-              ))}
+              )})}
+              </div>
+              {copilotSol && (
+                <div className="xl:sticky xl:top-4">
+                  <ResearchCopilotPanel
+                    workspaceId={workspace.id}
+                    artifactType="solution_design"
+                    candidate={copilotSol}
+                    readOnly={readOnly}
+                    onClose={() => setCopilotSolId(null)}
+                    onWorkspaceUpdated={onWorkspaceUpdated}
+                    onRefreshWorkspace={refreshWorkspace}
+                    onNotice={setNotice}
+                  />
+                </div>
+              )}
             </div>
           )}
         </>

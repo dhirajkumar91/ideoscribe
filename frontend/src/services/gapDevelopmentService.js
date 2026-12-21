@@ -1,5 +1,6 @@
 import API_BASE_URL from './api'
 import { authFetch } from './http'
+import { createSSEParser } from '../utils/projectConversation'
 
 async function parseApiResponse(response) {
   const data = await response.json().catch(() => ({}))
@@ -317,3 +318,91 @@ export const cancelExecutionJob = (executionId, reason = 'Cancelled by researche
     headers: jsonHeaders,
     body: JSON.stringify({ reason }),
   })
+
+// ---- Shared Stage 1-3 AI Research Co-pilot & Versioned Revisions ----
+export const getCandidateCopilotSession = (workspaceId, artifactType, artifactId) =>
+  researchJson(
+    `/development-workspaces/${encodeURIComponent(workspaceId)}/candidates/${encodeURIComponent(artifactType)}/${encodeURIComponent(artifactId)}/copilot`,
+  )
+
+export const resetCandidateCopilotSession = (workspaceId, artifactType, artifactId) =>
+  researchJson(
+    `/development-workspaces/${encodeURIComponent(workspaceId)}/candidates/${encodeURIComponent(artifactType)}/${encodeURIComponent(artifactId)}/copilot/reset`,
+    { method: 'POST' },
+  )
+
+export const createCandidateRevisionProposal = (workspaceId, artifactType, artifactId, payload = {}) =>
+  researchJson(
+    `/development-workspaces/${encodeURIComponent(workspaceId)}/candidates/${encodeURIComponent(artifactType)}/${encodeURIComponent(artifactId)}/copilot/revisions`,
+    {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    },
+  )
+
+export const acceptCandidateRevision = (workspaceId, proposalId, payload = {}) =>
+  researchJson(
+    `/development-workspaces/${encodeURIComponent(workspaceId)}/revisions/${encodeURIComponent(proposalId)}/accept`,
+    {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    },
+  )
+
+export const rejectCandidateRevision = (workspaceId, proposalId, payload = {}) =>
+  researchJson(
+    `/development-workspaces/${encodeURIComponent(workspaceId)}/revisions/${encodeURIComponent(proposalId)}/reject`,
+    {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    },
+  )
+
+export async function streamCandidateCopilotChat(
+  workspaceId,
+  artifactType,
+  artifactId,
+  payload,
+  { onEvent, signal } = {},
+) {
+  const response = await authFetch(
+    `${API_BASE_URL}/api/v1/research/development-workspaces/${encodeURIComponent(workspaceId)}/candidates/${encodeURIComponent(artifactType)}/${encodeURIComponent(artifactId)}/copilot/chat`,
+    {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+      signal,
+    },
+  )
+
+  if (!response.ok) {
+    await parseApiResponse(response)
+    return
+  }
+
+  const reader = response.body?.getReader()
+  if (!reader) {
+    throw new Error('Streaming response body is unavailable.')
+  }
+
+  const decoder = new TextDecoder('utf-8')
+  const parser = createSSEParser((eventName, eventData) => {
+    onEvent?.(eventName, eventData)
+  })
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) {
+        parser.push('', true)
+        break
+      }
+      parser.push(decoder.decode(value, { stream: true }), false)
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+}

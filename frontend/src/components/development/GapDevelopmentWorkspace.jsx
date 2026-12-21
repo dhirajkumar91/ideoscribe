@@ -356,6 +356,8 @@ export default function GapDevelopmentWorkspace() {
                       readOnly={readOnly}
                       busyAction={busyAction}
                       runAction={runAction}
+                      onWorkspaceUpdated={setWorkspace}
+                      refreshWorkspace={refreshWorkspace}
                       setNotice={setNotice}
                     />
                   )}
@@ -369,6 +371,8 @@ export default function GapDevelopmentWorkspace() {
                       readOnly={readOnly}
                       busyAction={busyAction}
                       runAction={runAction}
+                      onWorkspaceUpdated={setWorkspace}
+                      refreshWorkspace={refreshWorkspace}
                       setNotice={setNotice}
                     />
                   )}
@@ -384,6 +388,8 @@ export default function GapDevelopmentWorkspace() {
                       readOnly={readOnly}
                       busyAction={busyAction}
                       runAction={runAction}
+                      onWorkspaceUpdated={setWorkspace}
+                      refreshWorkspace={refreshWorkspace}
                       setNotice={setNotice}
                     />
                   )}

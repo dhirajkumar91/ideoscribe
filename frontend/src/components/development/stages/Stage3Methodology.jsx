@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   GitCompare,
   LoaderCircle,
+  MessageSquareText,
   Plus,
   Save,
   ShieldCheck,
@@ -21,6 +22,7 @@ import {
   StatusBadge,
   VersionHistory,
 } from '../ui/DevPrimitives'
+import ResearchCopilotPanel from '../copilot/ResearchCopilotPanel'
 import {
   checkMethodologyDatasetCompatibility,
   createWorkspaceMethodology,
@@ -196,8 +198,11 @@ export default function Stage3Methodology({
   readOnly = false,
   busyAction = '',
   runAction,
+  onWorkspaceUpdated,
+  refreshWorkspace,
   setNotice,
 }) {
+  const [copilotOpen, setCopilotOpen] = useState(false)
   const [selectedSolutionId, setSelectedSolutionId] = useState(
     () => workspace?.selected_solution_id || approvedSolutions[0]?.id || '',
   )
@@ -440,6 +445,22 @@ export default function Stage3Methodology({
               >
                 <ShieldCheck size={13} /> Validate Methodology
               </button>
+              {activeMethodology && (
+                <button
+                  type="button"
+                  onClick={() => setCopilotOpen((v) => !v)}
+                  className={`px-3 py-2 text-xs inline-flex items-center gap-1.5 rounded-md border transition ${
+                    copilotOpen ? 'font-medium' : 'ws-btn-secondary'
+                  }`}
+                  style={
+                    copilotOpen
+                      ? { borderColor: 'var(--ws-accent-border)', background: 'var(--ws-accent-soft)', color: 'var(--ws-accent)' }
+                      : undefined
+                  }
+                >
+                  <MessageSquareText size={13} /> {copilotOpen ? 'Co-pilot Open' : 'Discuss Methodology with AI'}
+                </button>
+              )}
             </div>
           )
         }
@@ -452,7 +473,8 @@ export default function Stage3Methodology({
           description="Approve at least one solution design in Stage 2 before drafting the experimental methodology."
         />
       ) : (
-        <>
+        <div className={copilotOpen && activeMethodology ? 'grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(390px,1fr)]' : ''}>
+        <div className="space-y-5">
           <DevelopmentCard
             title="Solution Binding & Version Controls"
             subtitle="Methodology versions inherit approved gap snapshot provenance and track every edit."
@@ -769,7 +791,22 @@ export default function Stage3Methodology({
               approveText="Approve Methodology"
             />
           )}
-        </>
+        </div>
+        {copilotOpen && activeMethodology && (
+          <div className="xl:sticky xl:top-4">
+            <ResearchCopilotPanel
+              workspaceId={workspace.id}
+              artifactType="methodology"
+              candidate={{ ...activeMethodology, status: methCompleted ? 'approved' : 'draft' }}
+              readOnly={readOnly}
+              onClose={() => setCopilotOpen(false)}
+              onWorkspaceUpdated={onWorkspaceUpdated}
+              onRefreshWorkspace={refreshWorkspace}
+              onNotice={setNotice}
+            />
+          </div>
+        )}
+        </div>
       )}
 
       {compareVersion && activeMethodology && (
@@ -786,11 +823,11 @@ export default function Stage3Methodology({
                 <StatusBadge status="draft" label={`Archived v${compareVersion.version || compareVersion.version_number}`} />
                 <div>
                   <span className="ws-subtle-text">Proposed Method</span>
-                  <p className="mt-0.5 ws-muted">{compareVersion.proposed_method || '—'}</p>
+                  <p className="mt-0.5 ws-muted">{compareVersion.snapshot?.proposed_method || compareVersion.proposed_method || '—'}</p>
                 </div>
                 <div>
                   <span className="ws-subtle-text">Training Strategy</span>
-                  <p className="mt-0.5 ws-muted">{compareVersion.training_strategy || '—'}</p>
+                  <p className="mt-0.5 ws-muted">{compareVersion.snapshot?.training_strategy || compareVersion.training_strategy || '—'}</p>
                 </div>
               </div>
               <div className="ws-card-inset p-3 space-y-2">

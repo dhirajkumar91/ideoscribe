@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Eye,
   LoaderCircle,
+  MessageSquareText,
   Pencil,
   Plus,
   ShieldCheck,
@@ -18,7 +19,9 @@ import {
   MetricCard,
   StageHeader,
   StatusBadge,
+  VersionHistory,
 } from '../ui/DevPrimitives'
+import ResearchCopilotPanel from '../copilot/ResearchCopilotPanel'
 import {
   createWorkspaceHypotheses,
   updateWorkspaceHypothesis,
@@ -56,6 +59,8 @@ export default function Stage1Hypothesis({
   readOnly = false,
   busyAction = '',
   runAction,
+  onWorkspaceUpdated,
+  refreshWorkspace,
   setNotice,
 }) {
   const [formOpen, setFormOpen] = useState(false)
@@ -76,6 +81,12 @@ export default function Stage1Hypothesis({
   const [editHyp, setEditHyp] = useState(null)
   const [editDraft, setEditDraft] = useState({})
   const [rejectTarget, setRejectTarget] = useState(null)
+  const [copilotHypId, setCopilotHypId] = useState(null)
+
+  const copilotHyp = useMemo(
+    () => hypotheses.find((h) => h.id === copilotHypId) || null,
+    [hypotheses, copilotHypId],
+  )
 
   const approvedCount = useMemo(
     () => hypotheses.filter((h) => h.status === 'approved').length,
@@ -358,14 +369,23 @@ export default function Stage1Hypothesis({
           }
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className={copilotHyp ? 'grid items-start gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(390px,1fr)]' : ''}>
+          <div className={`grid gap-4 ${copilotHyp ? 'grid-cols-1' : 'lg:grid-cols-2'}`}>
           {hypotheses.map((hyp) => {
             const { independent, dependent, other } = splitVars(hyp.measurable_variables)
+            const isCopilotOpen = copilotHyp?.id === hyp.id
             return (
               <DevelopmentCard
                 key={hyp.id}
                 title={hyp.title}
-                badge={<StatusBadge status={hyp.status} />}
+                badge={
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded border px-1.5 py-0.5 font-mono text-[10px] text-cyan-300" style={{ borderColor: 'rgba(6, 182, 212, 0.35)', background: 'rgba(6, 182, 212, 0.08)' }}>
+                      v{hyp.version || 1}
+                    </span>
+                    <StatusBadge status={hyp.status} />
+                  </div>
+                }
                 subtitle={
                   hyp.finalized_snapshot_id
                     ? `Bound to Snapshot ${snapMeta.snapshotVersion} (${hyp.finalized_snapshot_id.slice(0, 8)}...)`
@@ -373,6 +393,21 @@ export default function Stage1Hypothesis({
                 }
                 actions={
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCopilotHypId(isCopilotOpen ? null : hyp.id)}
+                      className={`!min-h-7 px-2.5 text-[11px] inline-flex items-center gap-1 rounded-md border transition ${
+                        isCopilotOpen ? 'font-medium' : 'ws-btn-secondary'
+                      }`}
+                      style={
+                        isCopilotOpen
+                          ? { borderColor: 'var(--ws-accent-border)', background: 'var(--ws-accent-soft)', color: 'var(--ws-accent)' }
+                          : undefined
+                      }
+                      title="Discuss, challenge, verify with research search, and refine this hypothesis"
+                    >
+                      <MessageSquareText size={12} /> {isCopilotOpen ? 'Co-pilot Open' : 'Discuss with AI'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => setDetailHyp(hyp)}
@@ -473,6 +508,21 @@ export default function Stage1Hypothesis({
               </DevelopmentCard>
             )
           })}
+          </div>
+          {copilotHyp && (
+            <div className="xl:sticky xl:top-4">
+              <ResearchCopilotPanel
+                workspaceId={workspace.id}
+                artifactType="hypothesis"
+                candidate={copilotHyp}
+                readOnly={readOnly}
+                onClose={() => setCopilotHypId(null)}
+                onWorkspaceUpdated={onWorkspaceUpdated}
+                onRefreshWorkspace={refreshWorkspace}
+                onNotice={setNotice}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -523,6 +573,27 @@ export default function Stage1Hypothesis({
                   </ul>
                 </div>
               )}
+              {(detailHyp.version_history || []).length > 0 && (
+                <div>
+                  <span className="ws-label">Revision History (Current: v{detailHyp.version || 1})</span>
+                  <VersionHistory
+                    versions={detailHyp.version_history || []}
+                    currentVersion={detailHyp.version || 1}
+                  />
+                </div>
+              )}
+              <div className="pt-2 border-t flex justify-end" style={{ borderColor: 'var(--ws-divider)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCopilotHypId(detailHyp.id)
+                    setDetailHyp(null)
+                  }}
+                  className="ws-btn-primary text-xs"
+                >
+                  <MessageSquareText size={13} /> Discuss &amp; Refine in Co-pilot
+                </button>
+              </div>
               <div className="ws-card-inset p-3 text-[11px] ws-muted">
                 <div className="flex items-center gap-1.5 font-medium ws-title">
                   <ShieldCheck size={13} className="text-emerald-400" /> Provenance &amp; Supporting Evidence
