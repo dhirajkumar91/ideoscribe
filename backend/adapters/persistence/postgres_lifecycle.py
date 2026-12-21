@@ -105,6 +105,8 @@ def _hypothesis_payload(row: ResearchHypothesis) -> dict[str, Any]:
         "validation_criteria": row.validation_criteria or [],
         "status": row.status,
         "review_notes": row.review_notes,
+        "version": int(getattr(row, "version", 1) or 1),
+        "version_history": list(getattr(row, "version_history", None) or []),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -136,6 +138,8 @@ def _solution_payload(row: SolutionDesign) -> dict[str, Any]:
         "unresolved_questions": row.unresolved_questions or [],
         "status": row.status,
         "review_notes": row.review_notes,
+        "version": int(getattr(row, "version", 1) or 1),
+        "version_history": list(getattr(row, "version_history", None) or []),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -356,6 +360,8 @@ class PostgresLifecycleRepository:
                 row.validation_criteria = list(updated.validation_criteria)
                 row.status = updated.status
                 row.review_notes = updated.review_notes
+                row.version = int(updated.version or 1)
+                row.version_history = list(updated.version_history)
                 row.updated_at = datetime.now(timezone.utc)
                 session.flush()
                 return _hypothesis_payload(row)
@@ -455,6 +461,8 @@ class PostgresLifecycleRepository:
                 row.unresolved_questions = list(updated.unresolved_questions)
                 row.status = updated.status
                 row.review_notes = updated.review_notes
+                row.version = int(updated.version or 1)
+                row.version_history = list(updated.version_history)
                 row.updated_at = datetime.now(timezone.utc)
                 session.flush()
                 return _solution_payload(row)

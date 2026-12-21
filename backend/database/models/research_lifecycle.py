@@ -153,6 +153,8 @@ class ResearchHypothesis(Base):
     validation_criteria: Mapped[list] = mapped_column(_JSON_VARIANT, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="proposed", server_default="proposed")
     review_notes: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    version_history: Mapped[list] = mapped_column(_JSON_VARIANT, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -205,6 +207,8 @@ class SolutionDesign(Base):
     unresolved_questions: Mapped[list] = mapped_column(_JSON_VARIANT, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="proposed", server_default="proposed")
     review_notes: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    version_history: Mapped[list] = mapped_column(_JSON_VARIANT, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -83,6 +83,12 @@ from database.models.gap_investigation import (
     ResearchGapVersion,
 )
 from database.models.gap_development import GapDevelopmentWorkspace
+from database.models.candidate_copilot import (
+    CandidateConversation,
+    CandidateConversationMessage,
+    CandidateEvidenceReference,
+    CandidateRevisionProposal,
+)
 
 __all__ = [
     "Document",
