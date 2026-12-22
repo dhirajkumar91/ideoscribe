@@ -856,6 +856,21 @@ export default function ProjectWorkspace() {
         if (streamEvent === 'agent_status' || streamEvent === 'status' || streamEvent === 'progress') {
           const label = data.message || data.stage || data.status || ''
           setStreamingStatus(nextRoute === 'instant' ? '' : (nextRoute === 'direct_llm' ? 'Typing…' : (label || 'Reviewing the research results.')))
+          if (data.selected_provider || data.selected_supervisor) {
+            setChatMessages((items) => items.map((item, index) => index === items.length - 1
+              ? {
+                ...item,
+                metadata: {
+                  ...(item.metadata || {}),
+                  ...(data.selected_supervisor ? { selected_supervisor: data.selected_supervisor } : {}),
+                  ...(data.selected_specialist ? { selected_specialist: data.selected_specialist } : {}),
+                  ...(data.selected_provider ? { selected_provider: data.selected_provider } : {}),
+                  ...(data.selected_model ? { selected_model: data.selected_model } : {}),
+                  ...(data.routing_reason ? { routing_reason: data.routing_reason } : {}),
+                },
+              }
+              : item))
+          }
         }
         if (streamEvent === 'tool_start') {
           setStreamingStatus(data.tool === 'web_search' ? 'Searching the web...' : `Running ${data.tool.replaceAll('_', ' ')}…`)
@@ -903,6 +918,12 @@ export default function ProjectWorkspace() {
               metadata: {
                 ...(item.metadata || {}),
                 ...(nextRoute ? { route: nextRoute } : {}),
+                ...(data.selected_supervisor ? { selected_supervisor: data.selected_supervisor } : {}),
+                ...(data.selected_specialist ? { selected_specialist: data.selected_specialist } : {}),
+                ...(data.selected_provider ? { selected_provider: data.selected_provider } : {}),
+                ...(data.selected_model ? { selected_model: data.selected_model } : {}),
+                ...(data.routing_reason ? { routing_reason: data.routing_reason } : {}),
+                ...(data.fallback_attempts != null ? { fallback_attempts: data.fallback_attempts } : {}),
                 clientMetrics,
               },
             }
@@ -926,6 +947,12 @@ export default function ProjectWorkspace() {
               ...item,
               status: data.retryable ? `Failed (${data.error_category || 'retryable'})` : `Failed (${data.error_category || 'error'})`,
               sources: Array.isArray(data.sources) && data.sources.length ? data.sources : item.sources,
+              metadata: {
+                ...(item.metadata || {}),
+                ...(data.selected_supervisor ? { selected_supervisor: data.selected_supervisor } : {}),
+                ...(data.selected_provider ? { selected_provider: data.selected_provider } : {}),
+                ...(data.selected_model ? { selected_model: data.selected_model } : {}),
+              },
             }
             : item))
         }
@@ -1215,7 +1242,26 @@ export default function ProjectWorkspace() {
                         : 'ws-title'
                     }`}
                   >
-                    {message.role === 'assistant' && <Sparkles size={15} className="mb-2" style={{ color: 'var(--ws-accent)' }} />}
+                    {message.role === 'assistant' && (
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <Sparkles size={15} style={{ color: 'var(--ws-accent)' }} />
+                        {(message.metadata?.selected_provider || message.metadata?.selected_supervisor) && (
+                          <span
+                            className="rounded-md border px-1.5 py-0.5 text-[10px] font-medium ws-subtle-text"
+                            style={{ borderColor: 'var(--ws-border-subtle, #2b2b2b)', backgroundColor: 'var(--ws-surface-muted, #1a1a1a)' }}
+                            title={message.metadata?.routing_reason || undefined}
+                          >
+                            {[
+                              message.metadata?.selected_supervisor,
+                              message.metadata?.selected_specialist,
+                              message.metadata?.selected_provider && message.metadata?.selected_model
+                                ? `${message.metadata.selected_provider} · ${message.metadata.selected_model}`
+                                : message.metadata?.selected_provider,
+                            ].filter(Boolean).join(' / ')}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <WorkspaceMessageContent content={message.content} sources={message.sources} />
                     {message.metadata?.kind === 'gap_investigation_intro' && activeGap && (
                       <div className="ws-card-inset mt-3 space-y-2 p-3">

@@ -321,7 +321,19 @@ Full interactive documentation is available at `/docs` when the backend is runni
 | `/api/v1/quick-tools` | Signed in | Paper analysis, research gap and cross-paper tools |
 | `/api/discovery`, `/api/downloads`, `/api/documents`, `/api/processing` | Admin | Library management |
 | `/api/research-gap`, `/api/users` | Admin | Gap-analysis settings, user management |
+| `/api/v1/agents/*`, `/api/v1/paper-batches*`, `/api/v1/research-context/packages*` | Signed in | Hierarchical multi-agent orchestration, 20-paper batches, and immutable context packages |
 | `/health` | Public | Health check |
+
+---
+
+## Multi-Agent Orchestration Documentation
+
+Ideoscribe includes a provider-neutral hierarchical multi-agent orchestration layer (Groq, SambaNova, OpenRouter, Gemini), parallel Exa + Brave + Tavily + Jina web research, bounded 20-paper batch processing, hierarchical gap synthesis, and SHA-256 immutable research context handoffs:
+
+- [1. Multi-Agent Architecture & Model Routing](docs/01_MULTI_AGENT_ARCHITECTURE_AND_ROUTING.md)
+- [2. Search, Paper Batch & Context Handoff Workflows](docs/02_SEARCH_BATCH_AND_CONTEXT_WORKFLOWS.md)
+- [3. Environment Setup & API Reference](docs/03_SETUP_AND_API_REFERENCE.md)
+- [4. Testing, Troubleshooting & Implementation Status](docs/04_TESTING_TROUBLESHOOTING_AND_STATUS.md)
 
 ---
 
