@@ -1,0 +1,92 @@
+# The live site on one server. See README.md in this folder.
+name: ideoscribe
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+x-api: &api
+  image: ideoscribe-api
+  env_file: .env
+  # These win over .env, so a copied development setting cannot weaken the site.
+  environment:
+    APP_ENV: production
+    DEV_AUTH_BYPASS: "false"
+    TOPICDOC_DEV_AUTH_BYPASS: "false"
+    STORAGE_MODE: r2
+    DB_HOST: db
+    DB_PORT: "5432"
+    XDG_DATA_HOME: /data
+    RESEARCH_GAP_CONFIG_FILE: /data/research_gap_config.json
+  logging: *logging
+
+services:
+  db:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in deploy/.env}
+      POSTGRES_USER: ${DB_USER:?Set DB_USER in deploy/.env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in deploy/.env}
+    volumes:
+      - db:/var/lib/postgresql
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+    # No "ports": the database cannot be reached from the internet.
+
+  # Updates the database tables, then stops. The API starts only if this works.
+  migrate:
+    <<: *api
+    build: ../backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    restart: unless-stopped
+    volumes:
+      - data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    stop_grace_period: 30s
+
+  web:
+    image: ideoscribe-web
+    build: ../frontend
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in deploy/.env}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  db:
+  data:
+  caddy_data:
+  caddy_config:

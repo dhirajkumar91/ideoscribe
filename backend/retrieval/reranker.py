@@ -4,15 +4,20 @@ The model is loaded lazily once per process. Passage and table candidates are
 copied before ranking so the original retrieval results are not mutated.
 """
 
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from typing import Any
 
+import numpy as np
+
 
 MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L6-v2"
-MODEL_DEVICE = "cpu"
+MODEL_FILE = "onnx/model_O3.onnx"
+# Fixed version, so scores (and the thresholds in gating.py) never shift.
+MODEL_REVISION = "233902d25c440f23af6f7d6e94d2946bac0bee0a"
 MODEL_MAX_LENGTH = 512
-PREDICTION_BATCH_SIZE = 8
 DEFAULT_RERANK_CANDIDATES = 50
 
 _MAX_PASSAGE_BODY_CHARS = 1400
@@ -24,6 +29,61 @@ _model = None
 _model_lock = Lock()
 
 
+class CrossEncoderModel:
+    """The cross-encoder in ONNX format, run by onnxruntime.
+
+    Gives the same scores as the PyTorch model (differences up to 0.01) in
+    less than half the time. Texts are scored one by one on several cores,
+    which is faster on a CPU than larger batches.
+    """
+
+    def __init__(self):
+        import onnxruntime
+        from huggingface_hub import hf_hub_download
+        from tokenizers import Tokenizer
+
+        model_file, tokenizer_file = (
+            hf_hub_download(MODEL_NAME, filename, revision=MODEL_REVISION)
+            for filename in (MODEL_FILE, "tokenizer.json")
+        )
+
+        self._tokenizer = Tokenizer.from_file(tokenizer_file)
+        self._tokenizer.enable_truncation(MODEL_MAX_LENGTH)
+        self._tokenizer.no_padding()
+
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self._session = onnxruntime.InferenceSession(
+            model_file, options, providers=["CPUExecutionProvider"]
+        )
+        self._input_names = {item.name for item in self._session.get_inputs()}
+
+        # Shared by all searches, so many visitors never start more threads
+        # than there are cores.
+        self._pool = ThreadPoolExecutor(
+            max_workers=os.cpu_count() or 1,
+            thread_name_prefix="reranker",
+        )
+
+    def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+        """One relevance score per (query, text) pair, in the same order."""
+        return list(self._pool.map(self._score, self._tokenizer.encode_batch(pairs)))
+
+    def _score(self, encoding) -> float:
+        inputs = {
+            "input_ids": encoding.ids,
+            "attention_mask": encoding.attention_mask,
+            "token_type_ids": encoding.type_ids,
+        }
+        logits = self._session.run(None, {
+            name: np.array([values], dtype=np.int64)
+            for name, values in inputs.items()
+            if name in self._input_names
+        })[0]
+        return float(logits[0][0])
+
+
 def _get_model():
     """Load the cross-encoder once, only when the first search needs it."""
     global _model
@@ -32,29 +92,15 @@ def _get_model():
         return _model
 
     with _model_lock:
-        if _model is not None:
-            return _model
-
-        try:
-            from sentence_transformers import CrossEncoder
-        except ImportError as exc:
-            raise RuntimeError(
-                "Cross-encoder reranking requires sentence-transformers. "
-                "Install it with: pip install sentence-transformers"
-            ) from exc
-
-        try:
-            _model = CrossEncoder(
-                MODEL_NAME,
-                device=MODEL_DEVICE,
-                max_length=MODEL_MAX_LENGTH,
-            )
-        except Exception as exc:
-            raise RuntimeError(
-                f"Could not load reranker '{MODEL_NAME}' on CPU. "
-                "Check the Hugging Face model download/network access and "
-                "available memory, then retry."
-            ) from exc
+        if _model is None:
+            try:
+                _model = CrossEncoderModel()
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Could not load reranker '{MODEL_NAME}'. "
+                    "Check the Hugging Face model download/network access and "
+                    "available memory, then retry."
+                ) from exc
 
     return _model
 
@@ -391,12 +437,7 @@ def _score_candidates(
     model = _get_model()
 
     try:
-        scores = model.predict(
-            pairs,
-            batch_size=PREDICTION_BATCH_SIZE,
-            show_progress_bar=False,
-            convert_to_numpy=True,
-        )
+        scores = model.predict(pairs)
 
     except Exception as exc:
         raise RuntimeError(

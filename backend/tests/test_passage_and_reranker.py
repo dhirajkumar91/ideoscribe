@@ -85,9 +85,6 @@ def test_reranker_skips_invalid_candidates_before_applying_top_k(monkeypatch):
         def predict(
             self,
             pairs,
-            batch_size,
-            show_progress_bar,
-            convert_to_numpy,
         ):
             scored_pairs.extend(pairs)
 
@@ -163,9 +160,6 @@ def test_reranker_preserves_metadata_and_does_not_mutate_candidates(
         def predict(
             self,
             pairs,
-            batch_size,
-            show_progress_bar,
-            convert_to_numpy,
         ):
             return [2.75]
 

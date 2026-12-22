@@ -1,4 +1,5 @@
 
+import os
 import threading
 from contextlib import asynccontextmanager
 
@@ -99,13 +100,17 @@ app = FastAPI(
 )
 
 
+def cors_origins():
+    """Website addresses allowed to call the API (CORS_ORIGINS, comma separated)."""
+    configured = os.getenv("CORS_ORIGINS", "").split(",")
+    origins = [origin.strip().rstrip("/") for origin in configured if origin.strip()]
+    return origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
 # CORS configuration for React frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

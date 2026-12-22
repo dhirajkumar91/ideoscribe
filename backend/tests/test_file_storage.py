@@ -313,3 +313,23 @@ def test_copy_script_checks_skips_and_never_overwrites(bucket, folders):
         copy_file(storage, "papers/a.pdf", path)
     assert bucket.files["papers/a.pdf"][0] == PDF
     assert path.exists()
+
+
+def test_copy_script_tries_again_when_the_connection_drops(monkeypatch):
+    from scripts import copy_files_to_r2 as script
+
+    results = [file_storage.StorageError("dropped"), "copied"]
+
+    def copy_file(*_):
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(script.time, "sleep", lambda _: None)
+    monkeypatch.setattr(script, "copy_file", copy_file)
+    assert script.copy_with_retries(None, "papers/a.pdf", None) == "copied"
+
+    results.extend([file_storage.StorageError("dropped")] * script.ATTEMPTS)
+    with pytest.raises(file_storage.StorageError):
+        script.copy_with_retries(None, "papers/a.pdf", None)

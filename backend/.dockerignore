@@ -1,0 +1,16 @@
+# Never copy secrets, data or local files into the image.
+.env
+.env.*
+*.dump
+.venv
+venv
+downloads
+figures
+sample_papers
+tests
+**/tests
+**/__pycache__
+.pytest_cache
+.git
+Dockerfile
+.dockerignore

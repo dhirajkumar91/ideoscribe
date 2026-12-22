@@ -9,12 +9,16 @@ Needs the R2_... settings in backend/.env; STORAGE_MODE may still be "local".
 
     python scripts/copy_files_to_r2.py          # show what would be copied
     python scripts/copy_files_to_r2.py --apply  # copy
+
+On a slow connection add --parallel 1: large files sent at the same time can
+take so long that the connection is closed.
 """
 
 import argparse
 import hashlib
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -28,7 +32,8 @@ from database.models import Document, DocumentFigure  # noqa: E402
 from database.models.research_workspace import ResearchProjectPaper  # noqa: E402
 from database.session import SessionLocal  # noqa: E402
 
-PARALLEL_COPIES = 4
+PARALLEL_COPIES = 2
+ATTEMPTS = 3
 
 
 def files_in_database():
@@ -83,9 +88,24 @@ def copy_file(storage, name, path):
     return "copied"
 
 
+def copy_with_retries(storage, name, path):
+    """copy_file, tried again when the connection drops."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return copy_file(storage, name, path)
+        except file_storage.StorageError:
+            if attempt == ATTEMPTS:
+                raise
+            time.sleep(3 * attempt)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--apply", action="store_true", help="copy the files (default: only show)")
+    parser.add_argument(
+        "--parallel", type=int, default=PARALLEL_COPIES, choices=range(1, 9), metavar="1-8",
+        help=f"files copied at the same time (default {PARALLEL_COPIES})",
+    )
     args = parser.parse_args()
 
     files, problems = files_in_database()
@@ -102,18 +122,19 @@ def main():
 
         def run(item):
             try:
-                return item[0], copy_file(storage, *item), None
+                return item[0], copy_with_retries(storage, *item), None
             except Exception as error:  # noqa: BLE001 - report and go on
                 return item[0], None, error
 
-        with ThreadPoolExecutor(max_workers=PARALLEL_COPIES) as pool:
-            for number, (name, status, error) in enumerate(pool.map(run, files.items()), start=1):
+        with ThreadPoolExecutor(max_workers=args.parallel) as pool:
+            jobs = [pool.submit(run, item) for item in files.items()]
+            for number, job in enumerate(as_completed(jobs), start=1):
+                name, status, error = job.result()
                 if error:
                     problems.append(f"{name}: {error}")
                 else:
                     counts[status] += 1
-                if number % 25 == 0 or number == len(files):
-                    print(f"  {number}/{len(files)}")
+                print(f"  {number}/{len(files)}  {status or 'FAILED'}  {name[:80]}", flush=True)
 
         print(f"\nCopied and checked: {counts['copied']}; already in R2: {counts['skipped']}")
 

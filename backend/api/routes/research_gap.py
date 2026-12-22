@@ -1,4 +1,5 @@
 import json
+import os
 
 from pathlib import Path
 
@@ -12,11 +13,15 @@ from api.schemas.research_gap import (
 
 router = APIRouter()
 
-# backend/research_gap_config.json
-CONFIG_FILE = (
+# Settings that come with the code: backend/research_gap_config.json
+BUNDLED_CONFIG_FILE = (
     Path(__file__).resolve().parents[2]
     / "research_gap_config.json"
 )
+
+# Where changes are saved. The live site sets this to a folder that is kept
+# when the app is updated.
+CONFIG_FILE = Path(os.getenv("RESEARCH_GAP_CONFIG_FILE") or BUNDLED_CONFIG_FILE)
 
 
 DEFAULT_CONFIG = {
@@ -42,10 +47,12 @@ DEFAULT_CONFIG = {
 def get_research_gap_config():
 
     try:
-        if not CONFIG_FILE.exists():
+        config_file = CONFIG_FILE if CONFIG_FILE.exists() else BUNDLED_CONFIG_FILE
+
+        if not config_file.exists():
             return DEFAULT_CONFIG
 
-        with open(CONFIG_FILE, "r", encoding="utf-8") as file:
+        with open(config_file, "r", encoding="utf-8") as file:
             config = json.load(file)
 
         validated = ResearchGapConfig(**config)

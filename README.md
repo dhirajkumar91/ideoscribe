@@ -105,7 +105,7 @@ Research chat picks its models with a role-based router: Groq first, then other 
 | Database | PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension |
 | PDF processing | PyMuPDF / pymupdf4llm |
 | Embeddings | Google Gemini (`gemini-embedding-2`) |
-| Reranking | sentence-transformers cross-encoder (runs locally) |
+| Reranking | Cross-encoder in ONNX format (runs locally with onnxruntime) |
 | Summaries and analysis | Groq (`openai/gpt-oss-120b` / `-20b`), Google Gemini, OpenAI (`gpt-6-luna`) as backup |
 | Speech-to-text | Whisper (`whisper-large-v3-turbo`) on Groq |
 | Email | SMTP (verification codes and password reset) |
@@ -214,7 +214,7 @@ npm run dev
 
 Open `http://localhost:5173`.
 
-> The backend accepts browser requests only from `http://localhost:5173` and `http://127.0.0.1:5173`. If you serve the frontend from another origin, add it to `allow_origins` in `backend/main.py`.
+> The backend accepts browser requests only from `http://localhost:5173` and `http://127.0.0.1:5173`. If you serve the frontend from another origin, set `CORS_ORIGINS` in `backend/.env`.
 
 ### Production build
 
@@ -223,6 +223,10 @@ cd frontend
 npm run build      # outputs to frontend/dist
 npm run preview    # serves the build locally
 ```
+
+### Live site (Docker)
+
+The `deploy/` folder runs the whole site on one server: Caddy (HTTPS and the website), the API and PostgreSQL, with files in Cloudflare R2. See [deploy/README.md](deploy/README.md).
 
 ---
 
@@ -344,7 +348,7 @@ PDFs and figure images go through `backend/file_storage.py`. The database stores
 
 | Variable | Description |
 |---|---|
-| `VITE_API_BASE_URL` | Backend URL, e.g. `http://localhost:8000` (required) |
+| `VITE_API_BASE_URL` | Backend URL, e.g. `http://localhost:8000` (required). `/` means the same address as the website |
 
 ---
 
