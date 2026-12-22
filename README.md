@@ -136,6 +136,7 @@ ideoscribe/
 │   │   ├── figures/             # Figure detection, captions, storage
 │   │   ├── chunking.py          # Lines → sections → provenance-aware chunks
 │   │   └── embedding.py         # Batch embedding of chunks, tables, figures
+│   ├── file_storage.py          # PDFs and figures: local folders or Cloudflare R2
 │   ├── embeddings/gemini.py     # LangChain Embeddings: Gemini, batched, key-pooled
 │   ├── retrieval/               # READ path: question → ranked papers with evidence
 │   │   ├── pipeline.py          # LangGraph query pipeline (search_research_papers)
@@ -240,6 +241,12 @@ Search only returns papers that have been processed, so a new install starts emp
 # Register PDFs already placed in backend/downloads/
 python scripts/register_local_pdfs.py
 
+# Store short file names (papers/x.pdf) for documents that still have absolute paths
+python scripts/repair_file_paths.py            # shows the changes; add --apply to save
+
+# Copy all files the database uses to Cloudflare R2 (nothing is deleted here)
+python scripts/copy_files_to_r2.py             # shows the files; add --apply to copy
+
 # Extract, chunk and embed pending documents (also recovers jobs stuck > 30 min)
 python -m ingestion.batch            # add --limit N to process more than 10
 
@@ -300,6 +307,17 @@ All backend settings live in `backend/.env`; start from `backend/.env.example`.
 | `GROQ_STT_MODEL` | `whisper-large-v3-turbo` | Whisper model |
 | `SPEECH_LANGUAGE` | `en` | ISO language code, or `auto` to detect it |
 | `SPEECH_MAX_UPLOAD_MB` | `10` | Maximum audio upload size |
+
+### File storage
+
+PDFs and figure images go through `backend/file_storage.py`. The database stores short names such as `papers/x.pdf`, which are the same in both modes.
+
+| Variable | Default | Description |
+|---|---|---|
+| `STORAGE_MODE` | `local` | `local`: folders on this computer. `r2`: a private Cloudflare R2 bucket |
+| `R2_ACCOUNT_ID`, `R2_BUCKET` | (empty) | Cloudflare account ID and bucket name (`r2` only) |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | (empty) | R2 API token with "Object Read & Write" for that bucket (`r2` only) |
+| `R2_ENDPOINT_URL` | (empty) | Only if the dashboard shows another S3 address, for example for an EU bucket |
 
 ### Figures
 

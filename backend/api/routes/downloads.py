@@ -6,6 +6,7 @@ from datetime import date
 from urllib.parse import urlparse
 from typing import Any
 
+import file_storage
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel
 
@@ -13,7 +14,6 @@ from discovery.downloader import (
     DOWNLOAD_DIR,
     create_filename,
     download_and_register_paper,
-    move_into_place,
     temporary_path_for,
 )
 from database.document_repository import save_document_metadata
@@ -188,8 +188,10 @@ async def manual_pdf_upload(
                 detail="Uploaded file is not a valid PDF.",
             )
 
-        # Move to final location (never overwriting a different PDF).
-        file_path = move_into_place(temporary_path, file_path, file_hash)
+        # Store the PDF (never overwriting a different one).
+        stored_path = file_storage.save_new_file(
+            file_storage.PAPERS, file_path.name, temporary_path, file_hash
+        )
 
         # Normalize publication date.
         published_date = paper.get("published_date")
@@ -209,7 +211,7 @@ async def manual_pdf_upload(
 
         # Register in PostgreSQL.
         result = save_document_metadata(
-            file_path=file_path,
+            file_path=stored_path,
             pdf_url=paper.get("pdf_url") or "manual-upload",
             source_name=source_name,
             title=paper.get("title"),
@@ -227,7 +229,7 @@ async def manual_pdf_upload(
             "status": result["status"],
             "title": paper.get("title"),
             "document_id": result.get("document_id"),
-            "filename": file_path.name,
+            "filename": file_storage.file_name(stored_path),
             "source_name": source_name,
             "message": "PDF uploaded and registered successfully.",
         }

@@ -6,6 +6,7 @@ import uuid
 from datetime import date
 from urllib.parse import urlparse
 
+import file_storage
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
@@ -13,14 +14,13 @@ from urllib3.util.retry import Retry
 
 from database.document_repository import (
     DOWNLOADS_DIR,
-    calculate_file_hash,
     find_existing_document,
     save_document_metadata,
 )
 
 
-# The same folder document_repository resolves stored paths against, so
-# downloads land in backend/downloads whatever directory the server runs from.
+# Unfinished downloads (.part files) are written here; finished PDFs are handed
+# to file_storage, which keeps them here too or uploads them to R2.
 DOWNLOAD_DIR = DOWNLOADS_DIR
 DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -44,9 +44,6 @@ PROGRESS_LOG_SECONDS = 30
 
 CHUNK_SIZE = 64 * 1024
 
-# Final file names are chosen under this lock so concurrent downloads of
-# papers with the same file name never overwrite each other.
-_finalize_lock = threading.Lock()
 _thread_local = threading.local()
 
 
@@ -409,36 +406,6 @@ def temporary_path_for(file_path):
     )
 
 
-def move_into_place(temporary_path, file_path, file_hash):
-    """
-    Move a validated temporary file to its final name and return that path.
-
-    A different PDF that already uses the name is never overwritten (it may
-    belong to a registered document); the new file gets a numbered name
-    instead. When the existing file is this same PDF it is reused as is.
-    """
-
-    with _finalize_lock:
-        candidate = file_path
-        number = 1
-
-        while candidate.exists():
-            try:
-                same_file = calculate_file_hash(candidate) == file_hash
-            except OSError:
-                same_file = False
-
-            if same_file:
-                temporary_path.unlink(missing_ok=True)
-                return candidate
-
-            number += 1
-            candidate = file_path.with_name(f"{file_path.stem}_{number}.pdf")
-
-        temporary_path.replace(candidate)
-        return candidate
-
-
 def download_and_register_paper(paper):
     """Download a paper PDF and register its metadata.
 
@@ -560,8 +527,10 @@ def download_and_register_paper(paper):
                     ),
                 }
 
-        # STEP 4: Move validated PDF to final location
-        file_path = move_into_place(temporary_path, file_path, file_hash)
+        # STEP 4: Store the validated PDF (never overwriting a different one)
+        stored_path = file_storage.save_new_file(
+            file_storage.PAPERS, file_path.name, temporary_path, file_hash
+        )
 
         # STEP 5: Normalize publication date
         published_date = paper.get("published_date")
@@ -579,7 +548,7 @@ def download_and_register_paper(paper):
 
         # STEP 7: Register metadata in PostgreSQL
         result = save_document_metadata(
-            file_path=file_path,
+            file_path=stored_path,
             pdf_url=successful_pdf_url,
             source_name=source_name,
             title=paper.get("title"),
@@ -597,7 +566,7 @@ def download_and_register_paper(paper):
             "status": result["status"],
             "title": paper.get("title"),
             "document_id": result.get("document_id"),
-            "filename": file_path.name,
+            "filename": file_storage.file_name(stored_path),
             "source_name": source_name,
         }
 

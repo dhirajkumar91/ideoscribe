@@ -3,10 +3,11 @@
 import json
 from typing import Any
 
+import file_storage
 from pydantic import ValidationError
 
 from research_core.adapters.pdf_adapter import PDFAdapter
-from research_core.exceptions import AnalysisParsingError, AnalysisRepositoryError, ResearchInputValidationError, validation_issues
+from research_core.exceptions import AnalysisParsingError, AnalysisRepositoryError, DocumentValidationError, ResearchInputValidationError, validation_issues
 from research_core.prompts.paper_analysis import PAPER_ANALYSIS_PROMPT
 from research_core.providers.llm.base import LLMProvider
 from research_core.schemas.common import AnalysisMetadata, ProviderMetadata
@@ -25,7 +26,16 @@ class PaperAnalysisService:
             request = PaperAnalysisInput.model_validate({"document": document, "model": model, "temperature": temperature})
         except ValidationError as exc:
             raise ResearchInputValidationError("Paper-analysis input is invalid", validation_errors=validation_issues(exc)) from exc
-        validated = self.pdf_adapter.validate(request.document)
+        # Papers kept in R2 are downloaded for the time of the analysis.
+        with file_storage.LocalFiles() as files:
+            try:
+                path = files.path(request.document, file_storage.WORKSPACE)
+            except OSError as exc:
+                raise DocumentValidationError(f"The PDF could not be opened: {exc}") from exc
+            return self._analyze_file(request, path)
+
+    def _analyze_file(self, request: PaperAnalysisInput, path) -> PaperAnalysisResult:
+        validated = self.pdf_adapter.validate(path)
         requested_model = request.model or getattr(self.provider, "model", None)
         identity = json.dumps(
             ["paper_analysis", validated.sha256, requested_model, "paper-analysis-v1"],

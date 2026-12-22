@@ -2,6 +2,7 @@
 import threading
 from contextlib import asynccontextmanager
 
+import file_storage
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -73,6 +74,9 @@ def _warm_up_search_stack():
 @asynccontextmanager
 async def lifespan(app):
     from auth.email_sender import smtp_configured
+
+    # Stop here with a clear message if STORAGE_MODE=r2 is missing its keys.
+    file_storage.check_settings()
 
     if not smtp_configured():
         print(

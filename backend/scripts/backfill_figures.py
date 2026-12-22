@@ -18,6 +18,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import file_storage  # noqa: E402
 from sqlalchemy import exists, select  # noqa: E402
 
 from database.content_repository import replace_document_figures  # noqa: E402
@@ -77,17 +78,24 @@ def main():
         label = filename or file_path
         print(f"\n[{index}/{len(documents)}] {label}")
 
-        if not file_path or not Path(file_path).is_file():
-            print("  PDF file not found; skipped.")
-            totals["skipped"] += 1
-            continue
+        with file_storage.LocalFiles() as files:
+            try:
+                pdf_path = files.path(file_path)
+            except OSError as error:
+                print(f"  {error}")
+                pdf_path = None
 
-        figures = run_figure_stage(
-            document_id=document_id,
-            file_path=file_path,
-            tables=_stored_tables(document_id),
-            embed=not args.no_embed,
-        )
+            if pdf_path is None or not pdf_path.is_file():
+                print("  PDF file not found; skipped.")
+                totals["skipped"] += 1
+                continue
+
+            figures = run_figure_stage(
+                document_id=document_id,
+                file_path=str(pdf_path),
+                tables=_stored_tables(document_id),
+                embed=not args.no_embed,
+            )
         if figures is None:
             print("  Figure extraction failed; existing figures kept.")
             totals["skipped"] += 1

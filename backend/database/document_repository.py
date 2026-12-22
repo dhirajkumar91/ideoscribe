@@ -1,7 +1,7 @@
-import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import file_storage
 from sqlalchemy import select, update, or_, and_, func
 from sqlalchemy.exc import IntegrityError
 
@@ -9,33 +9,17 @@ from database.models import Document
 from database.session import SessionLocal
 from retrieval.cache import bump_corpus_version
 
-# Downloaded PDFs live in backend/downloads. The database stores absolute
-# paths, which break when the project folder is moved or renamed.
-DOWNLOADS_DIR = Path(__file__).resolve().parents[1] / "downloads"
+# Library PDFs of STORAGE_MODE=local, and unfinished downloads in both modes.
+DOWNLOADS_DIR = file_storage.PAPERS_DIR
 
 
 def resolve_document_path(stored_path):
     """
-    Return a path to the document's file that exists on this machine.
-
-    Uses the stored path when it exists; otherwise looks for a file with the
-    same name in the current downloads folder (for example after the project
-    folder was renamed). Falls back to the stored path, so the usual
-    "file not found" error names the original location.
+    Where the document's PDF is: a path on this machine, or its short name
+    (papers/x.pdf) when it is kept in R2. See file_storage.resolve.
     """
 
-    stored = Path(stored_path)
-
-    if stored.exists():
-        return str(stored)
-
-    # The stored path may be a Windows path read on any OS: take its last part.
-    candidate = DOWNLOADS_DIR / Path(str(stored_path).replace("\\", "/")).name
-
-    if candidate.exists():
-        return str(candidate)
-
-    return str(stored)
+    return file_storage.resolve(stored_path, file_storage.PAPERS)
 
 
 def calculate_file_hash(file_path):
@@ -43,13 +27,7 @@ def calculate_file_hash(file_path):
     Calculate SHA-256 hash without loading the entire file into memory.
     """
 
-    sha256 = hashlib.sha256()
-
-    with open(file_path, "rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            sha256.update(chunk)
-
-    return sha256.hexdigest()
+    return file_storage.file_sha256(file_path)
 
 
 def save_document_metadata(
@@ -69,6 +47,9 @@ def save_document_metadata(
     """
     Save downloaded PDF metadata in PostgreSQL.
 
+    file_path is the short name returned by file_storage.save_new_file, or
+    the path of a PDF on this machine.
+
     file_hash may be passed when the caller already computed the file's
     SHA-256 (for example while downloading it); otherwise it is computed here.
 
@@ -76,20 +57,42 @@ def save_document_metadata(
         Dictionary containing status and document ID.
     """
 
-    file_path = Path(file_path)
+    original_filename = file_storage.file_name(file_path)
 
-    if not file_path.exists():
-        raise FileNotFoundError(
-            f"Downloaded file not found: {file_path}"
-        )
-
-    if file_path.suffix.lower() != ".pdf":
+    if not original_filename.lower().endswith(".pdf"):
         raise ValueError("Only PDF files can be registered.")
 
-    if not file_hash:
-        file_hash = calculate_file_hash(file_path)
+    if file_storage.is_stored_name(file_path):
+        stored_path = str(file_path)
 
-    file_size = file_path.stat().st_size
+        if not file_hash:
+            with file_storage.LocalFiles() as files:
+                file_hash = calculate_file_hash(files.path(stored_path))
+
+        file_size = file_storage.size(stored_path)
+
+    else:
+        local_path = Path(file_path).resolve()
+
+        if not local_path.exists():
+            raise FileNotFoundError(
+                f"Downloaded file not found: {local_path}"
+            )
+
+        if not file_hash:
+            file_hash = calculate_file_hash(local_path)
+
+        file_size = local_path.stat().st_size
+        stored_path = str(local_path)
+
+        # A PDF already in the local library folder gets its short name.
+        if (
+            not file_storage.is_remote()
+            and local_path.parent == DOWNLOADS_DIR.resolve()
+        ):
+            stored_path = file_storage.stored_name(
+                file_storage.PAPERS, local_path.name
+            )
 
     with SessionLocal() as session:
 
@@ -115,8 +118,8 @@ def save_document_metadata(
             external_id=external_id,
             source_url=source_url,
             pdf_url=pdf_url,
-            original_filename=file_path.name,
-            file_path=str(file_path.resolve()),
+            original_filename=original_filename,
+            file_path=stored_path,
             file_hash=file_hash,
             file_size=file_size,
             content_type="application/pdf",

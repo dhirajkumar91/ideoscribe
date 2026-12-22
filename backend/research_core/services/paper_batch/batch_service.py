@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
 from typing import Any, Callable
 
+import file_storage
 from pydantic import ValidationError
 
 from adapters.persistence.postgres_orchestration import PostgresOrchestrationRepository
@@ -90,12 +89,16 @@ class PaperBatchService:
         for entry in papers:
             path_str = str(entry.get("file_path") or "")
             fhash = str(entry.get("file_hash") or "").strip()
-            if not fhash and path_str and Path(path_str).exists():
-                fhash = hashlib.sha256(Path(path_str).read_bytes()).hexdigest()
+            if not fhash and path_str:
+                try:
+                    with file_storage.LocalFiles() as files:
+                        fhash = file_storage.file_sha256(files.path(path_str, file_storage.WORKSPACE))
+                except OSError:
+                    pass  # reported as missing_file when the paper is analyzed
             normalized_items.append(
                 {
                     "project_paper_id": entry.get("project_paper_id"),
-                    "filename": entry.get("filename") or (Path(path_str).name if path_str else "paper.pdf"),
+                    "filename": entry.get("filename") or (file_storage.file_name(path_str) if path_str else "paper.pdf"),
                     "file_path": path_str,
                     "file_hash": fhash,
                     "status": "uploaded",
@@ -234,9 +237,28 @@ class PaperBatchService:
                 self.repo.update_batch_item(owner_id, batch_id, it["id"], status="cancelled")
             return
 
+        # Papers kept in R2 are downloaded while their text is extracted.
+        with file_storage.LocalFiles() as files:
+            self._analyze_group_file(owner_id, batch_id, group_items, files, progress_callback)
+
+    def _analyze_group_file(
+        self,
+        owner_id: str,
+        batch_id: str,
+        group_items: list[dict[str, Any]],
+        files: file_storage.LocalFiles,
+        progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> None:
         primary = group_items[0]
-        file_path = primary.get("file_path") or ""
-        if not file_path or not Path(file_path).exists():
+        stored_path = primary.get("file_path") or ""
+        file_path = None
+        missing_reason = "Source PDF path missing for batch analysis."
+        if stored_path:
+            try:
+                file_path = files.path(stored_path, file_storage.WORKSPACE)
+            except OSError as exc:
+                missing_reason = f"Source PDF could not be opened: {exc}"[:500]
+        if file_path is None or not file_path.exists():
             for it in group_items:
                 self.repo.update_batch_item(
                     owner_id,
@@ -244,7 +266,7 @@ class PaperBatchService:
                     it["id"],
                     status="failed",
                     error_category="missing_file",
-                    error_message="Source PDF path missing for batch analysis.",
+                    error_message=missing_reason,
                 )
             return
 

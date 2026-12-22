@@ -14,6 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import file_storage  # noqa: E402
 from database.document_repository import (  # noqa: E402
     DOWNLOADS_DIR,
     save_document_metadata,
@@ -41,8 +42,18 @@ def register_local_pdfs():
 
         try:
 
+            stored = pdf_file
+
+            if file_storage.is_remote():
+                stored = file_storage.save_new_file(
+                    file_storage.PAPERS,
+                    pdf_file.name,
+                    pdf_file,
+                    file_storage.file_sha256(pdf_file),
+                )
+
             result = save_document_metadata(
-                file_path=pdf_file,
+                file_path=stored,
                 pdf_url=pdf_file.resolve().as_uri(),
                 source_name="local",
                 title=None,

@@ -1,10 +1,11 @@
 from uuid import UUID
 
+import file_storage
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from database.figure_repository import get_figure, list_document_figures
-from ingestion.figures.storage import resolve_figure_path
+from ingestion.figures.storage import read_remote_figure, resolve_figure_path
 
 
 router = APIRouter()
@@ -65,14 +66,26 @@ def figure_image(figure_id: UUID):
     if figure is None:
         raise HTTPException(status_code=404, detail="Figure not found.")
 
+    # Reprocessing creates new figure ids, so the image behind one id never
+    # changes.
+    headers = {"Cache-Control": "public, max-age=86400, immutable"}
+    not_available = HTTPException(status_code=404, detail="Figure image not available.")
+
+    if file_storage.is_remote():
+        # The bucket is private: images are passed on by the backend.
+        try:
+            content = read_remote_figure(figure.get("image_path"))
+        except file_storage.StorageError as error:
+            print(f"[FIGURES] {error}")
+            raise HTTPException(
+                status_code=503, detail="Figure image is temporarily unavailable."
+            ) from error
+        if content is None:
+            raise not_available
+        return Response(content, media_type="image/png", headers=headers)
+
     path = resolve_figure_path(figure.get("image_path"))
     if path is None:
-        raise HTTPException(status_code=404, detail="Figure image not available.")
+        raise not_available
 
-    return FileResponse(
-        path,
-        media_type="image/png",
-        # Reprocessing creates new figure ids, so the image behind one id
-        # never changes.
-        headers={"Cache-Control": "public, max-age=86400, immutable"},
-    )
+    return FileResponse(path, media_type="image/png", headers=headers)

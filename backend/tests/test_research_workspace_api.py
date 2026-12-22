@@ -1,6 +1,5 @@
 import asyncio
 from io import BytesIO
-from pathlib import Path
 import json
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -47,7 +46,8 @@ def test_workspace_upload_accepts_single_and_multiple_pdf_files(monkeypatch, tmp
     assert first["id"] == "paper-1" and second["id"] == "paper-2"
     assert first["correlation_id"]
     assert len(repo.uploads) == 2
-    assert all(Path(item["file_path"]).exists() for item in repo.uploads)
+    assert all(item["file_path"].startswith("workspace/") for item in repo.uploads)
+    assert len(list(tmp_path.glob("*.pdf"))) == 2
 
 
 def test_workspace_upload_enforces_project_owner_before_writing_file(monkeypatch, tmp_path):

@@ -35,11 +35,12 @@ the graph as runtime context). A failing callback never affects processing.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Callable, TypedDict
 
+import file_storage
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
@@ -107,6 +108,8 @@ class IngestionContext:
     """Per-run settings that are not part of the document state."""
 
     progress_callback: Callable[[dict], None] | None = None
+    # Opens the PDF; in r2 mode it is downloaded once and shared by the nodes.
+    files: file_storage.LocalFiles = field(default_factory=file_storage.LocalFiles)
 
     def report(self, stage, progress, details=None, **extra):
         """Send a progress update; a failing callback is logged and ignored."""
@@ -167,7 +170,7 @@ def extract_pdf(
         "Extracting pages, headings and tables",
     )
 
-    extracted_data = process_pdf(state["file_path"])
+    extracted_data = process_pdf(str(runtime.context.files.path(state["file_path"])))
 
     pages = extracted_data["pages"]
     text_blocks = extracted_data.get("text_blocks", [])
@@ -401,7 +404,7 @@ def extract_figures(
 
     figures = run_figure_stage(
         document_id=state["document_id"],
-        file_path=state["file_path"],
+        file_path=str(runtime.context.files.path(state["file_path"])),
         tables=state["tables"],
     )
 
@@ -588,10 +591,13 @@ def process_document(document_id, file_path, progress_callback=None):
     print(f"\nProcessing document: {file_path}")
 
     try:
-        with track_action("process_pdf"):
+        with track_action("process_pdf"), file_storage.LocalFiles() as files:
             final_state = get_ingestion_graph().invoke(
                 {"document_id": document_id, "file_path": file_path},
-                context=IngestionContext(progress_callback=progress_callback),
+                context=IngestionContext(
+                    progress_callback=progress_callback,
+                    files=files,
+                ),
             )
         return final_state["result"]
 

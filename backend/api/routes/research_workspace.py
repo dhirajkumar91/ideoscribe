@@ -13,12 +13,13 @@ from pathlib import Path
 from typing import Iterator
 from uuid import uuid4
 
+import file_storage
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from adapters.persistence.postgres_chat import PostgresResearchChatRepository
-from adapters.storage.research_documents import research_storage_root, store_research_pdf
+from adapters.storage.research_documents import research_pdf_name, store_research_pdf
 from api.client_identity import required_client_id
 from api.schemas.research_workspace import (
     ChatRequest, ConversationCreateRequest, ConversationUpdateRequest,
@@ -157,14 +158,14 @@ def upload_project_paper(
         stage = "file_read"
         content = file.file.read(MAX_PDF_BYTES + 1)
         file_hash = hashlib.sha256(content).hexdigest()
-        file_preexisted = (research_storage_root() / f"{file_hash}.pdf").exists()
+        file_preexisted = file_storage.exists(research_pdf_name(file_hash))
         stage = "file_validation_and_storage"
         path, digest = store_research_pdf(filename, content, max_bytes=MAX_PDF_BYTES)
         file_hash = digest
         logger.info("Research PDF upload validated correlation_id=%s stage=%s", correlation_id, stage)
         stage = "database_insert"
         result = repo.create_or_get_paper(project["id"], external_id=external_id, filename=filename,
-                                          file_path=str(path), file_hash=digest, file_size=len(content))
+                                          file_path=path, file_hash=digest, file_size=len(content))
         invalidate_project_context_cache(project["id"])
         logger.info("Research PDF upload completed correlation_id=%s stage=%s", correlation_id, stage)
         return {**result, "correlation_id": correlation_id}
@@ -183,8 +184,8 @@ def upload_project_paper(
             try:
                 references = getattr(repo, "file_hash_is_referenced", None)
                 if callable(references) and not references(file_hash):
-                    path.unlink(missing_ok=True)
-            except SQLAlchemyError:
+                    file_storage.delete(path)
+            except (SQLAlchemyError, OSError):
                 pass
         logger.error("Research PDF upload failed correlation_id=%s stage=%s category=%s",
                      correlation_id, stage, type(exc).__name__)
