@@ -23,6 +23,37 @@ def _build_web_search_tool(*, cancel_event: Any | None = None) -> ResearchTool:
                 category="invalid_query",
                 retryable=True,
             )
+        from research_core.services.search_orchestrator import ResearchSearchOrchestrator
+
+        orch = ResearchSearchOrchestrator()
+        if orch.exa.is_configured or orch.brave.is_configured:
+            if cancel_event is not None and cancel_event.is_set():
+                raise WebSearchError("Search cancelled by user.", category="cancelled", retryable=False)
+            resp = orch.search(query, mode="standard", include_academic=True)
+            items = [
+                {
+                    "title": r.title,
+                    "url": r.url,
+                    "domain": r.domain,
+                    "snippet": r.snippet or (r.content[:400] if r.content else ""),
+                    "published_date": r.published_at.isoformat() if r.published_at else None,
+                    "providers": r.providers_found_by,
+                }
+                for r in resp.results[: max(1, min(int(max_results or 5), 10))]
+            ]
+            if not items and resp.errors:
+                raise WebSearchError(
+                    "; ".join(f"{k}: {v}" for k, v in resp.errors.items()),
+                    category="provider_unavailable",
+                    retryable=True,
+                )
+            return {
+                "success": True,
+                "query": query.strip(),
+                "provider": ",".join(resp.providers_invoked) or "search_orchestrator",
+                "result_count": len(items),
+                "results": items,
+            }
         return service.search(query, max_results=max_results, cancel_event=cancel_event)
 
     return ResearchTool(
@@ -51,36 +82,29 @@ def build_general_agent(
     web_search_enabled: bool = False,
     checkpointer: Any | None = None,
     cancel_event: Any | None = None,
+    provider: Any | None = None,
+    role: str = "research_supervisor",
 ):
-    """Build an agent with general instructions and optional web search, without project tools."""
+    """Build an agent with general instructions and optional web search, routed via RoleBasedModelRouter."""
     from research_core.agents.graph import create_research_agent
     from research_core.agents.runtime import ResearchAgentRuntime
-    from research_core.config import PlatformSettings
-    from research_core.providers.llm.gemini import create_research_provider
-    from research_core.providers.llm.gemini_with_backup import GeminiWithBackupProvider
+    from research_core.providers.llm.model_router import RoleBasedModelRouter
+    from research_core.providers.llm.registry import get_provider_registry
 
-    llm = PlatformSettings.from_env().llm
-    use_fast_lane = not web_search_enabled
-    provider = (
-        GeminiWithBackupProvider(
-            model=llm.effective_fast_chat_model,
-            fallback_model=llm.effective_fast_chat_fallback_model,
-            max_retries=llm.max_retries,
-            request_interval=llm.fast_chat_min_request_interval,
-            timeout_seconds=llm.timeout_seconds,
-            thinking_budget=llm.fast_chat_thinking_budget,
-            lane="fast_chat",
-            max_concurrency=llm.fast_chat_max_concurrency,
-        )
-        if use_fast_lane
-        else create_research_provider(requires_tool_calling=True)
-    )
+    selected_provider = provider
+    if selected_provider is None:
+        selected_provider = RoleBasedModelRouter(get_provider_registry()).select(
+            role=role,
+            requires_structured_output=True,
+            requires_tool_calling=bool(web_search_enabled and web_search_is_configured()),
+            requires_streaming=True,
+        ).provider
     toolset: list[ResearchTool] = []
     if web_search_enabled and web_search_is_configured():
         toolset.append(_build_web_search_tool(cancel_event=cancel_event))
     max_iterations = 4 if toolset else 1
     graph = create_research_agent(
-        provider,
+        selected_provider,
         ResearchToolRegistry(toolset),
         max_iterations=max_iterations,
         checkpointer=checkpointer,
@@ -166,7 +190,9 @@ def build_project_agent(*, owner_id: str, project: dict[str, Any], scope: str,
                         selected_paper_ids: list[str], web_search_enabled: bool = False,
                         checkpointer: Any | None = None, cancel_event: Any | None = None,
                         active_gap: dict[str, Any] | None = None,
-                        intent_message: str | None = None):
+                        intent_message: str | None = None,
+                        provider: Any | None = None,
+                        role: str = "research_supervisor"):
     chat_repository = PostgresResearchChatRepository()
     papers = chat_repository.list_paper_records(project["id"])
     available = {paper["id"]: paper for paper in papers}
@@ -1865,5 +1891,16 @@ def build_project_agent(*, owner_id: str, project: dict[str, Any], scope: str,
     filtered_toolset = _select_tools_for_intent(toolset, intent_message)
     from research_core.agents.graph import create_research_agent
     from research_core.agents.runtime import ResearchAgentRuntime
-    graph = create_research_agent(paper_service.provider, ResearchToolRegistry(filtered_toolset), max_iterations=5, checkpointer=checkpointer)
+    from research_core.providers.llm.model_router import RoleBasedModelRouter
+    from research_core.providers.llm.registry import get_provider_registry
+
+    selected_provider = provider
+    if selected_provider is None:
+        selected_provider = RoleBasedModelRouter(get_provider_registry()).select(
+            role=role,
+            requires_structured_output=True,
+            requires_tool_calling=True,
+            requires_streaming=True,
+        ).provider
+    graph = create_research_agent(selected_provider, ResearchToolRegistry(filtered_toolset), max_iterations=5, checkpointer=checkpointer)
     return ResearchAgentRuntime(graph), chat_repository, get_project_context()

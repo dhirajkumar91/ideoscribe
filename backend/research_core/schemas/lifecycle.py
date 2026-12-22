@@ -139,6 +139,8 @@ class HypothesisData(BaseModel):
     validation_criteria: list[str] = Field(default_factory=list)
     status: HypothesisStatus = "proposed"
     review_notes: str = ""
+    version: int = 1
+    version_history: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -214,6 +216,8 @@ class SolutionDesignData(BaseModel):
     unresolved_questions: list[str] = Field(default_factory=list)
     status: SolutionStatus = "proposed"
     review_notes: str = ""
+    version: int = 1
+    version_history: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

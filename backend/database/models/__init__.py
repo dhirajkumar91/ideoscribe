@@ -84,6 +84,21 @@ from database.models.gap_investigation import (
     ResearchGapVersion,
 )
 from database.models.gap_development import GapDevelopmentWorkspace
+from database.models.candidate_copilot import (
+    CandidateConversation,
+    CandidateConversationMessage,
+    CandidateEvidenceReference,
+    CandidateRevisionProposal,
+)
+from database.models.multi_agent import (
+    AgentProviderUsage,
+    AgentTask,
+    AgentTaskEvent,
+    PaperAnalysisBatch,
+    PaperAnalysisBatchItem,
+    ResearchContextPackage,
+    ResearchContextPackageVersion,
+)
 
 __all__ = [
     "Document",

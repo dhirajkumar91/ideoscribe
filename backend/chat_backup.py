@@ -1,8 +1,9 @@
 """
 Backup chat models, used only after the main provider has failed.
 
-* Research chat and gap tools: Gemini -> Groq -> OpenAI
-  (see research_core/providers/llm/gemini_with_backup.py).
+* Gap tools: Gemini -> Groq -> OpenAI
+  (see research_core/providers/llm/gemini_with_backup.py). Research chat picks
+  its models with research_core/providers/llm/model_router.py instead.
 * Summaries and session titles: Groq -> Gemini -> OpenAI. The summarizer has
   its own Groq code, so it only uses ``OPENAI`` from here.
 
@@ -80,7 +81,7 @@ class ChatBackup:
         request = self._request(prompt, system, json_output, schema, max_tokens, reasoning_effort)
 
         def ask(client, model):
-            response = client.chat.completions.create(model=model, **request)
+            response = client.chat.completions.create(model=model, **self._for_model(request, model))
             record_chat_completion(response.usage, model, step=step, provider=self.provider)
             choice = response.choices[0] if response.choices else None
             if choice is None or not choice.message.content:
@@ -130,7 +131,7 @@ class ChatBackup:
         usage, received = None, 0
         try:
             with client.chat.completions.create(
-                model=model, **request, stream=True, stream_options={"include_usage": True}
+                model=model, **self._for_model(request, model), stream=True, stream_options={"include_usage": True}
             ) as chunks:
                 for chunk in chunks:
                     usage = chunk.usage or usage
@@ -150,6 +151,12 @@ class ChatBackup:
                     output_tokens=received // CHARS_PER_TOKEN,
                     estimated=True,
                 )
+
+    def _for_model(self, request, model):
+        """Drop reasoning_effort for Groq models that reject our values (Qwen)."""
+        if self.provider == "groq" and "gpt-oss" not in model:
+            return {k: v for k, v in request.items() if k != "reasoning_effort"}
+        return request
 
     def _attempts(self):
         """Yield (key, model) pairs: every model on each ready key, once."""

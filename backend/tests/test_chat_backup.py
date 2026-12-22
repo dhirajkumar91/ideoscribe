@@ -64,7 +64,7 @@ def openai(monkeypatch):
 
 @pytest.fixture
 def groq(monkeypatch):
-    monkeypatch.setenv("GROQ_MODEL", "big")
+    monkeypatch.setenv("GROQ_MODEL", "gpt-oss-big")
     monkeypatch.setenv("GROQ_FAST_MODEL", "small")
     return fake_backup(monkeypatch, chat_backup.GROQ, ["k1", "k2"])
 
@@ -177,7 +177,7 @@ def test_needs_a_key_and_can_be_turned_off(monkeypatch):
 
 def test_groq_answers_before_openai(groq, openai, rows):
     result = provider(APIError(503), lane="fast_chat").generate("hi")
-    assert (result.provider, result.model) == ("groq", "big")
+    assert (result.provider, result.model) == ("groq", "gpt-oss-big")
     assert groq.calls[0]["reasoning_effort"] == "low"
     assert rows[0]["provider"] == "groq"
     groq.answer = ["a", "b"]
@@ -189,7 +189,8 @@ def test_groq_rate_limit_tries_other_model_then_other_key(groq, openai):
     groq.answer = lambda key, _model: APIError(429) if key == "k1" else "from k2"
     assert provider(APIError(503)).generate("hi").text == "from k2"
     assert [(c["key"], c["model"]) for c in groq.calls] == [
-        ("k1", "big"), ("k1", "small"), ("k2", "big")]
+        ("k1", "gpt-oss-big"), ("k1", "small"), ("k2", "gpt-oss-big")]
+    assert "reasoning_effort" not in groq.calls[1]
 
 
 @pytest.mark.parametrize("error, tries", [(APIError(429), 4), (APIError(413), 1), (TimeoutError(), 1)])

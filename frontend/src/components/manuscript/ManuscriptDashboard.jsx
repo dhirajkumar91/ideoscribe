@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Menu, Plus } from 'lucide-react'
 import { useOutletContext, useParams } from 'react-router-dom'
 import ThemeToggle from '../ThemeToggle'
+import TokenUsageIndicator from '../TokenUsageIndicator'
 import ResearchSubNav from '../ui/ResearchSubNav'
 import CitationManager from './CitationManager'
 import ClaimValidationPanel from './ClaimValidationPanel'
@@ -167,6 +168,7 @@ export default function ManuscriptDashboard() {
             >
               <Plus size={13} /> New Manuscript
             </button>
+            <TokenUsageIndicator projectId={projectId} scope="project" />
             <ThemeToggle />
           </div>
         </div>

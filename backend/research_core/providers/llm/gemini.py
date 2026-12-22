@@ -50,6 +50,7 @@ class ModelCapabilities:
 _CAPABILITIES_LOCK = threading.Lock()
 _MODEL_CAPABILITIES: dict[str, ModelCapabilities] = {
     "gemini-3.8-flash": ModelCapabilities(True, True, True, 1_048_576, True),
+    "gemini-3.5-flash-lite": ModelCapabilities(True, True, True, 1_048_576, True),
     "gemini-2.5-flash": ModelCapabilities(True, True, True, 1_048_576, True),
     "gemini-2.5-flash-lite": ModelCapabilities(True, True, True, 1_048_576, True),
     "gemini-2.5-pro": ModelCapabilities(True, True, True, 2_097_152, True),
@@ -765,6 +766,11 @@ class GeminiProvider(LLMProvider):
                 self._sleep(wait)
             _LAST_REQUEST_BY_LANE[self.lane] = time.monotonic()
 
+    @staticmethod
+    def _supports_thinking_config(model: str) -> bool:
+        m = (model or "").strip().lower()
+        return not ("flash-lite" in m or m.startswith("gemini-2.0-"))
+
     def _generate_one(
         self,
         contents: Any,
@@ -796,7 +802,7 @@ class GeminiProvider(LLMProvider):
                 if effective_max_tokens is not None:
                     config["max_output_tokens"] = effective_max_tokens
 
-                if self.thinking_budget is not None:
+                if self.thinking_budget is not None and self._supports_thinking_config(model):
                     config["thinking_config"] = {"thinking_budget": self.thinking_budget}
 
                 if self.system_instruction:
@@ -1072,7 +1078,7 @@ class GeminiProvider(LLMProvider):
                 }
                 if effective_max_tokens is not None:
                     config["max_output_tokens"] = effective_max_tokens
-                if self.thinking_budget is not None:
+                if self.thinking_budget is not None and self._supports_thinking_config(model):
                     config["thinking_config"] = {"thinking_budget": self.thinking_budget}
                 if self.system_instruction:
                     config["system_instruction"] = self.system_instruction

@@ -102,7 +102,8 @@ class PostgresResearchRepository(AnalysisRepository):
         identity = [result_type, source_hashes, source_ids, config, requested_model, prompt_version, unlinked_result]
         cache_key = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         with SessionLocal.begin() as session:
-            session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": cache_key})
+            if session.bind is not None and session.bind.dialect.name == "postgresql":
+                session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": cache_key})
             existing = session.scalar(select(AnalysisReport).where(AnalysisReport.cache_key == cache_key))
             if existing:
                 return str(existing.id)

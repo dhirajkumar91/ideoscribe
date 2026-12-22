@@ -137,12 +137,16 @@ def record_groq(data, model, step):
 
 
 def record_chat_completion(usage, model, step, provider):
-    """Record the ``usage`` object of an OpenAI-style chat completion."""
-    if usage is None:
+    """Record the ``usage`` object of an OpenAI-style chat completion
+    (an object from the SDK, or parsed JSON)."""
+    if not usage:
         return
     # Reasoning is counted inside completion_tokens.
     completion = _count(usage, "completion_tokens")
-    details = getattr(usage, "completion_tokens_details", None)
+    details = (
+        usage.get("completion_tokens_details") if isinstance(usage, dict)
+        else getattr(usage, "completion_tokens_details", None)
+    )
     thinking = min(_count(details, "reasoning_tokens"), completion)
     record_usage(
         provider=provider,

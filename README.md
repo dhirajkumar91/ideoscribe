@@ -92,7 +92,7 @@ Both pipelines are [LangGraph](https://langchain-ai.github.io/langgraph/) state 
 
 API keys are pooled: every `GEMINI_API_KEY*` and `GROQ_API_KEY*` in `.env` joins a pool that rotates keys and pauses rate-limited ones (see `backend/key_pool.py`).
 
-Research chat and the gap tools use Gemini, then Groq, then OpenAI (see `backend/chat_backup.py`). Prompts that contain a PDF stay on Gemini.
+Research chat picks its models with a role-based router: Groq first, then other configured providers, then Gemini (see `docs/01_MULTI_AGENT_ARCHITECTURE_AND_ROUTING.md`). The gap tools use Gemini, then Groq, then OpenAI (see `backend/chat_backup.py`).
 
 ---
 
@@ -195,7 +195,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env          # then fill in the values (see Configuration)
 alembic upgrade head          # create the schema
-python scripts/create_admin.py  # create the first admin account
+python scripts/seed_admin.py  # create the first admin account (dev/staging only, interactive prompt)
 uvicorn main:app --reload --port 8000
 ```
 
@@ -279,11 +279,11 @@ All backend settings live in `backend/.env`; start from `backend/.env.example`.
 | `GEMINI_API_KEY2`, `GEMINI_API_KEY_3`, `GEMINI_API_KEYS` | none | Extra keys for the rotating pool (`*_KEYS` takes a comma-separated list) |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini generation model |
 | `GEMINI_FALLBACK_MODEL` | none | Model tried when the primary fails |
-| `GROQ_API_KEY` (+ numbered / `GROQ_API_KEYS`) | none | Groq keys for summaries, voice input and the research chat backup |
+| `GROQ_API_KEY` (+ numbered / `GROQ_API_KEYS`) | none | Groq keys for research chat, summaries, voice input and the gap tools backup |
 | `GROQ_MODEL` / `GROQ_FAST_MODEL` | `openai/gpt-oss-120b` / `openai/gpt-oss-20b` | Groq models |
 | `GROQ_TIMEOUT_SECONDS` | `25` | Groq request timeout |
-| `GROQ_BACKUP` | `on` | Set to `off` to stop research chat and gap tools from using Groq when Gemini fails |
-| `OPENAI_API_KEY` | none | Last backup when Groq and Gemini fail (summaries, titles, research chat and gap tools; never embeddings) |
+| `GROQ_BACKUP` | `on` | Set to `off` to stop the gap tools from using Groq when Gemini fails |
+| `OPENAI_API_KEY` | none | Last backup when Groq and Gemini fail (summaries, titles and gap tools; never embeddings) |
 | `OPENAI_MODEL` | `gpt-6-luna` | OpenAI model |
 | `OPENAI_TIMEOUT_SECONDS` | `60` | OpenAI request timeout |
 | `OPENAI_BACKUP` | `on` | Set to `off` to never call OpenAI |
@@ -319,7 +319,7 @@ All backend settings live in `backend/.env`; start from `backend/.env.example`.
 | Variable | Default | Description |
 |---|---|---|
 | `AUTH_SESSION_DAYS` | `7` | How long a sign-in stays valid |
-| `ADMIN_EMAIL`, `ADMIN_NAME`, `ADMIN_PASSWORD` | none | Used by `scripts/create_admin.py` (prefer typing the password at its prompt) |
+| `ADMIN_EMAIL`, `ADMIN_NAME`, `ADMIN_PASSWORD` | none | Used by `scripts/seed_admin.py` and `scripts/create_admin.py` (prefer hidden `getpass` interactive prompt over shell variables; no default password exists) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | none | Email for verification codes. Without `SMTP_HOST`, codes are printed in the backend console (development only). For Gmail, use an App Password. |
 
 ### Frontend
@@ -338,7 +338,7 @@ All backend settings live in `backend/.env`; start from `backend/.env.example`.
 | **User** | Everything a guest can, plus saved chats (Recents), chat search, sharing, projects and the PDF analysis tools |
 | **Admin** | Everything a user can, plus library discovery, downloads, document processing, research-gap settings and user management |
 
-Sign-up on the website creates normal users. Create the first admin with `python scripts/create_admin.py`; it can also promote an existing account. Sign-in supports a password or a one-time code sent by email, and passwords can be reset by email.
+Sign-up on the website always creates normal `user` accounts, so collaborators can register independently without risking shared PostgreSQL roles. Create the first administrator in an approved non-production environment (`APP_ENV=development` or `staging`) using `python scripts/seed_admin.py`: it prompts interactively for email, full name, hidden password (`getpass`) + confirmation, and explicit `[y/N]` confirmation, and refuses to modify, promote, or overwrite existing accounts. Explicit administrative recovery is separated under `python scripts/seed_admin.py --recover` (or existing admins can manage roles from `/admin/users` via `PATCH /api/users/{id}`). Sign-in supports a password or a one-time code sent by email, and passwords can be reset by email.
 
 ---
 
@@ -357,7 +357,19 @@ Full interactive documentation is available at `/docs` when the backend is runni
 | `/api/v1/quick-tools` | Signed in | Paper analysis, research gap and cross-paper tools |
 | `/api/discovery`, `/api/downloads`, `/api/documents`, `/api/processing` | Admin | Library management |
 | `/api/research-gap`, `/api/users` | Admin | Gap-analysis settings, user management |
+| `/api/v1/agents/*`, `/api/v1/paper-batches*`, `/api/v1/research-context/packages*` | Signed in | Hierarchical multi-agent orchestration, 20-paper batches, and immutable context packages |
 | `/health` | Public | Health check |
+
+---
+
+## Multi-Agent Orchestration Documentation
+
+Ideoscribe includes a provider-neutral hierarchical multi-agent orchestration layer (Groq, SambaNova, OpenRouter, Gemini), parallel Exa + Brave + Tavily + Jina web research, bounded 20-paper batch processing, hierarchical gap synthesis, and SHA-256 immutable research context handoffs:
+
+- [1. Multi-Agent Architecture & Model Routing](docs/01_MULTI_AGENT_ARCHITECTURE_AND_ROUTING.md)
+- [2. Search, Paper Batch & Context Handoff Workflows](docs/02_SEARCH_BATCH_AND_CONTEXT_WORKFLOWS.md)
+- [3. Environment Setup & API Reference](docs/03_SETUP_AND_API_REFERENCE.md)
+- [4. Testing, Troubleshooting & Implementation Status](docs/04_TESTING_TROUBLESHOOTING_AND_STATUS.md)
 
 ---
 

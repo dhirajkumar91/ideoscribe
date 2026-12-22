@@ -92,6 +92,7 @@ _RESEARCH_PATTERNS = (
     re.compile(r"\b(verify|check|fact[- ]check|search literature|search\s+(?:arxiv|pubmed|scholar)|literature search|recent papers|current papers)\b", re.IGNORECASE),
     re.compile(r"\b(statistical test|p-value|confidence interval|error analysis|robustness|reproducibility manifest)\b", re.IGNORECASE),
     re.compile(r"\b(save note|research note|my project|in my project|for this project)\b", re.IGNORECASE),
+    re.compile(r"\b(development\s+workspace|context\s+package|verified\s+gap|develop\s+(?:a|the|this)\s+(?:idea|hypothesis|solution|methodology|model))\b", re.IGNORECASE),
 )
 
 _WEB_SEARCH_PATTERNS = (
