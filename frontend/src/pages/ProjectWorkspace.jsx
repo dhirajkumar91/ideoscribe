@@ -6,6 +6,7 @@ import {
   MessageSquare, Paperclip, Plus, ShieldCheck, Sparkles, Star,
 } from 'lucide-react'
 import ThemeToggle from '../components/ThemeToggle'
+import TokenUsageIndicator from '../components/TokenUsageIndicator'
 import ResearchSubNav from '../components/ui/ResearchSubNav'
 import WorkspaceMessageContent from '../components/WorkspaceMessageContent'
 import WorkspaceRightPanel from '../components/WorkspaceRightPanel'
@@ -23,6 +24,7 @@ import {
   updateConversation, uploadProjectPaper, verifyGapInteractive,
 } from '../services/researchWorkspaceService'
 import { startGapDevelopment } from '../services/gapDevelopmentService'
+import { notifyTokenUsageUpdated } from '../services/usageService'
 import {
   assessGapsForScope,
   buildProjectConversationPayload,
@@ -909,6 +911,7 @@ export default function ProjectWorkspace() {
           }
           setExecutionId(null)
           setStreamingStatus('')
+          notifyTokenUsageUpdated(!isGeneralScope ? projectId : null)
           setChatMessages((items) => items.map((item, index) => index === items.length - 1
             ? {
               ...item,
@@ -939,6 +942,7 @@ export default function ProjectWorkspace() {
         }
         if (streamEvent === 'error') {
           chatSession.current.failed = true
+          notifyTokenUsageUpdated(!isGeneralScope ? projectId : null)
           const detail = data.correlation_id ? ` (ref: ${data.correlation_id.slice(0, 8)})` : ''
           setError(`${data.message || 'The research request could not be completed.'}${detail}`)
           setStreamingStatus(data.retryable ? 'Failed · retryable' : 'Failed')
@@ -1129,6 +1133,7 @@ export default function ProjectWorkspace() {
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        <TokenUsageIndicator projectId={!isGeneralScope ? projectId : null} scope={isGeneralScope ? 'general' : 'project'} />
         <ThemeToggle />
       </div>
     </header>

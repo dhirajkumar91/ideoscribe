@@ -160,12 +160,25 @@ def get_agent_providers_health(_client_id: str = Depends(required_client_id)) ->
 
 
 @router.get("/agents/providers/usage")
-def get_agent_providers_usage(_client_id: str = Depends(required_client_id)) -> dict[str, Any]:
-    reg = get_provider_registry()
-    return {
-        "quota": reg.quota_manager.status_snapshot(),
-        "usage": reg.usage_tracker.snapshot(),
-    }
+def get_agent_providers_usage(
+    project_id: str | None = Query(default=None),
+    scope: str | None = Query(default=None),
+    client_id: str = Depends(required_client_id),
+) -> dict[str, Any]:
+    try:
+        reg = get_provider_registry()
+        summary = _repo().summarize_provider_usage(
+            owner_id=client_id,
+            project_id=project_id,
+            scope=scope,
+        )
+        return {
+            **summary,
+            "quota": reg.quota_manager.status_snapshot(),
+            "usage": reg.usage_tracker.snapshot(),
+        }
+    except Exception as exc:
+        raise _handle_err(exc) from exc
 
 
 @router.get("/agents/models")

@@ -262,6 +262,7 @@ class ResearchChatOrchestrator:
                     completion_tokens=out_tok,
                     total_tokens=tot_tok,
                     latency_ms=latency_ms,
+                    status="failed" if (status == "failed" or error_category) else "succeeded",
                     error_category=error_category,
                 )
             repo.append_task_event(

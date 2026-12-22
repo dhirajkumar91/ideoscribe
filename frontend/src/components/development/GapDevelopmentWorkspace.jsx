@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import ThemeToggle from '../ThemeToggle'
+import TokenUsageIndicator from '../TokenUsageIndicator'
 import ResearchSubNav from '../ui/ResearchSubNav'
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from './ui/DevPrimitives'
 import WorkspaceStepper from './WorkspaceStepper'
@@ -270,6 +271,7 @@ export default function GapDevelopmentWorkspace() {
               </button>
             )}
             <ResearchSubNav projectId={projectId} />
+            <TokenUsageIndicator projectId={projectId} scope="project" />
             <ThemeToggle />
           </div>
         </div>

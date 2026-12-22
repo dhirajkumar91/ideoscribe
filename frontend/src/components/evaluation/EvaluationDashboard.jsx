@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, Menu } from 'lucide-react'
 import { Link, useOutletContext, useParams } from 'react-router-dom'
 import ThemeToggle from '../ThemeToggle'
+import TokenUsageIndicator from '../TokenUsageIndicator'
 import ResearchSubNav from '../ui/ResearchSubNav'
 import AblationStudyDashboard from './AblationStudyDashboard'
 import ErrorAnalysisDashboard from './ErrorAnalysisDashboard'
@@ -177,7 +178,10 @@ export default function EvaluationDashboard() {
           <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
           <ResearchSubNav projectId={projectId} activeKey="evaluations" includeWorkspace />
         </div>
-        <ThemeToggle />
+        <div className="flex shrink-0 items-center gap-2">
+          <TokenUsageIndicator projectId={projectId} scope="project" />
+          <ThemeToggle />
+        </div>
       </header>
 
       {permissionDenied ? (

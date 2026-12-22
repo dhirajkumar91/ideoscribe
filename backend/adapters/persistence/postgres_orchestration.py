@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, inspect, or_, select
 
 from database.models.multi_agent import (
     AgentProviderUsage,
@@ -20,8 +20,14 @@ from database.models.multi_agent import (
     ResearchContextPackage,
     ResearchContextPackageVersion,
 )
+from database.models.research_workspace import (
+    ResearchChatMessage,
+    ResearchConversation,
+    ResearchProject,
+)
 from database.session import SessionLocal
 from research_core.exceptions import AnalysisNotFoundError, ResearchInputValidationError
+from research_core.ownership import OwnershipViolationError
 
 
 def _uuid(val: str | uuid.UUID) -> uuid.UUID:
@@ -169,6 +175,63 @@ def _pkg_payload(
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
+
+
+def _provider_label(provider: str) -> str:
+    labels = {
+        "groq": "Groq",
+        "sambanova": "SambaNova",
+        "openrouter": "OpenRouter",
+        "gemini": "Gemini",
+    }
+    norm = (provider or "").strip().lower()
+    return labels.get(norm, norm.title() if norm else "Unknown")
+
+
+def _model_display_name(provider: str, model: str) -> str:
+    known = {
+        "qwen/qwen3.8-27b": "Qwen 3.8 27B",
+        "openai/gpt-oss-120b": "GPT-OSS 120B",
+        "gpt-oss-120b": "GPT-OSS 120B",
+        "gemini-3.8-flash": "Gemini 3.8 Flash",
+        "gemini-3.5-flash-lite": "Gemini 3.5 Flash Lite",
+    }
+    raw = (model or "").strip()
+    if raw in known:
+        return known[raw]
+    tail = raw.split("/")[-1].split(":")[0]
+    cleaned = " ".join(part.upper() if part.lower() in {"gpt", "oss", "llm", "ai"} else part.title() for part in tail.replace("-", " ").split())
+    if provider.strip().lower() == "sambanova" and "sambanova" not in cleaned.lower():
+        return f"SambaNova {cleaned}".strip()
+    return cleaned or raw
+
+
+def _resolve_authorized_project(session, owner_id: str, project_id: str) -> ResearchProject:
+    pid_text = str(project_id).strip()
+    pid_uuid = _maybe_uuid(pid_text)
+    if pid_uuid is not None:
+        owned = session.scalar(
+            select(ResearchProject).where(
+                ResearchProject.owner_id == owner_id,
+                or_(ResearchProject.id == pid_uuid, ResearchProject.external_id == pid_text),
+            )
+        )
+        if owned is not None:
+            return owned
+        foreign = session.scalar(select(ResearchProject.id).where(ResearchProject.id == pid_uuid))
+        if foreign is not None:
+            raise OwnershipViolationError("You do not have permission to access this project's usage.")
+        raise AnalysisNotFoundError("Project was not found for this user.")
+
+    owned = session.scalar(
+        select(ResearchProject).where(
+            ResearchProject.owner_id == owner_id,
+            ResearchProject.external_id == pid_text,
+        )
+    )
+    if owned is not None:
+        return owned
+    raise AnalysisNotFoundError("Project was not found for this user.")
 
 
 class PostgresOrchestrationRepository:
@@ -722,3 +785,258 @@ class PostgresOrchestrationRepository:
                 res = _pkg_payload(pkg, all_versions)
                 res["active_version"] = _pkg_version_payload(ver)
                 return res
+
+    # ---- Scoped Token Usage Aggregation ----
+    def summarize_provider_usage(
+        self,
+        *,
+        owner_id: str,
+        project_id: str | None = None,
+        scope: str | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate actual provider-reported token usage scoped to owner and project/general workspace.
+
+        Combines `agent_provider_usage` (joined to `agent_tasks`) and deduplicated
+        assistant `research_chat_messages` (for turns without a matching `task_id`
+        in `agent_provider_usage`, such as DirectChatService turns) so the same
+        request is never double-counted and missing metadata stays distinguishable.
+        """
+        clean_project_id = str(project_id).strip() if project_id else ""
+        norm_scope = (scope or "").strip().lower()
+
+        with self._session_factory() as session:
+            inspector = inspect(session.bind)
+            has_project_table = inspector.has_table(ResearchProject.__tablename__)
+            has_usage_table = inspector.has_table(AgentProviderUsage.__tablename__)
+            has_task_table = inspector.has_table(AgentTask.__tablename__)
+            has_conv_table = inspector.has_table(ResearchConversation.__tablename__)
+            has_msg_table = inspector.has_table(ResearchChatMessage.__tablename__)
+
+            resolved_project_uuid: uuid.UUID | None = None
+            if clean_project_id:
+                if has_project_table:
+                    proj_row = _resolve_authorized_project(session, owner_id, clean_project_id)
+                    resolved_project_uuid = proj_row.id
+                else:
+                    resolved_project_uuid = _maybe_uuid(clean_project_id)
+                    if resolved_project_uuid is None:
+                        raise AnalysisNotFoundError("Project was not found for this user.")
+                effective_scope = "project"
+            else:
+                effective_scope = "general" if norm_scope in {"", "general", "user"} else norm_scope
+
+            buckets: dict[tuple[str, str], dict[str, Any]] = {}
+            seen_task_ids: set[str] = set()
+            task_message_usage_by_task_id: dict[str, dict[str, Any] | None] = {}
+            latest_at: datetime | None = None
+
+            def _ensure_bucket(provider: str, model: str) -> dict[str, Any]:
+                key = (provider, model)
+                bucket = buckets.get(key)
+                if bucket is None:
+                    bucket = {
+                        "provider": provider,
+                        "model": model,
+                        "display_name": _model_display_name(provider, model),
+                        "provider_label": _provider_label(provider),
+                        "known_input_tokens": 0,
+                        "known_output_tokens": 0,
+                        "known_total_tokens": 0,
+                        "requests": 0,
+                        "succeeded_requests": 0,
+                        "failed_requests": 0,
+                        "reported_usage_requests": 0,
+                        "missing_usage_requests": 0,
+                    }
+                    buckets[key] = bucket
+                return bucket
+
+            def _track_timestamp(ts: datetime | None) -> None:
+                nonlocal latest_at
+                if ts is None:
+                    return
+                ts_norm = ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+                if latest_at is None or ts_norm > latest_at:
+                    latest_at = ts_norm
+
+            # Pre-inspect chat messages in scope so we know both:
+            # 1) explicit token_usage dicts on task-linked turns (if 0 was explicitly reported vs missing),
+            # 2) non-task turns (e.g. DirectChatService) not present in agent_provider_usage.
+            scoped_messages: list[tuple[ResearchChatMessage, uuid.UUID | None]] = []
+            if has_conv_table and has_msg_table:
+                msg_stmt = (
+                    select(ResearchChatMessage, ResearchConversation.project_id)
+                    .join(ResearchConversation, ResearchChatMessage.conversation_id == ResearchConversation.id)
+                    .where(
+                        ResearchConversation.owner_id == owner_id,
+                        ResearchChatMessage.role == "assistant",
+                    )
+                )
+                if resolved_project_uuid is not None:
+                    msg_stmt = msg_stmt.where(ResearchConversation.project_id == resolved_project_uuid)
+                else:
+                    msg_stmt = msg_stmt.where(ResearchConversation.project_id.is_(None))
+                for msg_row, conv_proj_id in session.execute(msg_stmt).all():
+                    scoped_messages.append((msg_row, conv_proj_id))
+                    meta = dict(msg_row.metadata_json or {})
+                    tid = str(meta.get("task_id") or "").strip()
+                    if tid:
+                        tu = meta.get("token_usage")
+                        task_message_usage_by_task_id[tid] = tu if isinstance(tu, dict) else None
+
+            if has_usage_table and has_task_table:
+                usage_stmt = (
+                    select(AgentProviderUsage, AgentTask.project_id)
+                    .outerjoin(AgentTask, AgentProviderUsage.task_id == AgentTask.id)
+                    .where(AgentProviderUsage.owner_id == owner_id)
+                )
+                if resolved_project_uuid is not None:
+                    usage_stmt = usage_stmt.where(AgentTask.project_id == resolved_project_uuid)
+                else:
+                    usage_stmt = usage_stmt.where(
+                        or_(AgentProviderUsage.task_id.is_(None), AgentTask.project_id.is_(None))
+                    )
+                for usage_row, _task_proj_id in session.execute(usage_stmt).all():
+                    prov = (usage_row.provider or "").strip().lower()
+                    mdl = (usage_row.model or "").strip()
+                    if not prov or not mdl or prov == "deterministic" or mdl == "instant":
+                        continue
+                    bucket = _ensure_bucket(prov, mdl)
+                    bucket["requests"] += 1
+                    is_failed = (usage_row.status or "").strip().lower() != "succeeded" or bool(usage_row.error_category)
+                    if is_failed:
+                        bucket["failed_requests"] += 1
+                    else:
+                        bucket["succeeded_requests"] += 1
+
+                    in_tok = max(0, int(usage_row.prompt_tokens or 0))
+                    out_tok = max(0, int(usage_row.completion_tokens or 0))
+                    tot_tok = max(0, int(usage_row.total_tokens or (in_tok + out_tok)))
+
+                    if in_tok > 0 or out_tok > 0 or tot_tok > 0:
+                        bucket["reported_usage_requests"] += 1
+                        bucket["known_input_tokens"] += in_tok
+                        bucket["known_output_tokens"] += out_tok
+                        bucket["known_total_tokens"] += tot_tok
+                    elif not is_failed:
+                        # Check if a linked message explicitly reported zero tokens vs omitted token_usage.
+                        tid_str = str(usage_row.task_id) if usage_row.task_id else ""
+                        msg_tu = task_message_usage_by_task_id.get(tid_str) if tid_str else None
+                        if isinstance(msg_tu, dict) and any(
+                            msg_tu.get(k) is not None
+                            for k in ("input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens")
+                        ):
+                            bucket["reported_usage_requests"] += 1
+                        else:
+                            bucket["missing_usage_requests"] += 1
+
+                    if usage_row.task_id is not None:
+                        seen_task_ids.add(str(usage_row.task_id))
+                    _track_timestamp(usage_row.created_at)
+
+            for msg_row, _conv_proj_id in scoped_messages:
+                meta = dict(msg_row.metadata_json or {})
+                tid = str(meta.get("task_id") or "").strip()
+                if tid and tid in seen_task_ids:
+                    # Already recorded in agent_provider_usage; skip to prevent duplicate counting.
+                    continue
+                prov = str(meta.get("selected_provider") or "").strip().lower()
+                mdl = str(meta.get("selected_model") or "").strip()
+                if not prov or not mdl or prov == "deterministic" or mdl == "instant":
+                    continue
+
+                bucket = _ensure_bucket(prov, mdl)
+                bucket["requests"] += 1
+                exec_status = str(meta.get("execution_status") or msg_row.status or "").strip().lower()
+                is_failed = exec_status == "failed" or bool(meta.get("error_category"))
+                if is_failed:
+                    bucket["failed_requests"] += 1
+                else:
+                    bucket["succeeded_requests"] += 1
+
+                tu = meta.get("token_usage")
+                has_explicit_tu = isinstance(tu, dict) and any(
+                    tu.get(k) is not None
+                    for k in ("input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens")
+                )
+                if has_explicit_tu:
+                    in_tok = max(0, int(tu.get("input_tokens") if tu.get("input_tokens") is not None else (tu.get("prompt_tokens") or 0)))
+                    out_tok = max(0, int(tu.get("output_tokens") if tu.get("output_tokens") is not None else (tu.get("completion_tokens") or 0)))
+                    tot_tok = max(0, int(tu.get("total_tokens") if tu.get("total_tokens") is not None else (in_tok + out_tok)))
+                    bucket["reported_usage_requests"] += 1
+                    bucket["known_input_tokens"] += in_tok
+                    bucket["known_output_tokens"] += out_tok
+                    bucket["known_total_tokens"] += tot_tok
+                elif not is_failed:
+                    bucket["missing_usage_requests"] += 1
+
+                _track_timestamp(msg_row.created_at)
+
+            models_out: list[dict[str, Any]] = []
+            for b in buckets.values():
+                has_reported = b["reported_usage_requests"] > 0
+                has_missing = b["missing_usage_requests"] > 0
+                only_failed = b["failed_requests"] > 0 and b["succeeded_requests"] == 0 and not has_reported
+                usage_available = has_reported or only_failed
+                models_out.append(
+                    {
+                        "provider": b["provider"],
+                        "model": b["model"],
+                        "display_name": b["display_name"],
+                        "provider_label": b["provider_label"],
+                        "input_tokens": b["known_input_tokens"] if usage_available else None,
+                        "output_tokens": b["known_output_tokens"] if usage_available else None,
+                        "total_tokens": b["known_total_tokens"] if usage_available else None,
+                        "requests": b["requests"],
+                        "succeeded_requests": b["succeeded_requests"],
+                        "failed_requests": b["failed_requests"],
+                        "usage_available": usage_available,
+                        "usage_partial": has_reported and has_missing,
+                        "missing_usage_requests": b["missing_usage_requests"],
+                    }
+                )
+
+            models_out.sort(
+                key=lambda item: (
+                    -(item["total_tokens"] if item["total_tokens"] is not None else -1),
+                    -item["requests"],
+                    item["provider"],
+                    item["model"],
+                )
+            )
+
+            total_requests = sum(m["requests"] for m in models_out)
+            total_succeeded = sum(m["succeeded_requests"] for m in models_out)
+            total_failed = sum(m["failed_requests"] for m in models_out)
+
+            if not models_out:
+                agg_input: int | None = 0
+                agg_output: int | None = 0
+                agg_total: int | None = 0
+                usage_complete = True
+            else:
+                available_models = [m for m in models_out if m["usage_available"]]
+                if not available_models:
+                    agg_input = None
+                    agg_output = None
+                    agg_total = None
+                    usage_complete = False
+                else:
+                    agg_input = sum(int(m["input_tokens"] or 0) for m in available_models)
+                    agg_output = sum(int(m["output_tokens"] or 0) for m in available_models)
+                    agg_total = sum(int(m["total_tokens"] or 0) for m in available_models)
+                    usage_complete = all(m["usage_available"] and not m["usage_partial"] for m in models_out)
+
+            return {
+                "scope": effective_scope,
+                "project_id": str(resolved_project_uuid) if resolved_project_uuid else None,
+                "input_tokens": agg_input,
+                "output_tokens": agg_output,
+                "total_tokens": agg_total,
+                "requests": total_requests,
+                "succeeded_requests": total_succeeded,
+                "failed_requests": total_failed,
+                "models": models_out,
+                "usage_complete": usage_complete,
+                "updated_at": latest_at.isoformat() if latest_at else None,
+            }
