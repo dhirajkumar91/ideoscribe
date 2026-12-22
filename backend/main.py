@@ -19,6 +19,7 @@ from api.routes.research_workspace import router as research_workspace_router
 from api.routes.gap_investigation import router as gap_investigation_router
 from api.routes.gap_development import router as gap_development_router
 from api.routes.copilot import router as copilot_router
+from api.routes.orchestration import router as orchestration_router
 from api.routes.research_lifecycle import router as research_lifecycle_router
 from api.routes.environments import router as environments_router
 from api.routes.datasets import router as datasets_router
@@ -253,6 +254,14 @@ app.include_router(
     copilot_router,
     prefix="/api/v1/research",
     tags=["Research Co-pilot"],
+)
+
+# Multi-provider diagnostics, hierarchical LangGraph tasks, batches, and context packages.
+app.include_router(
+    orchestration_router,
+    prefix="/api/v1",
+    tags=["Multi-Agent Orchestration"],
+    dependencies=SIGNED_IN,
 )
 
 # Phase 1 research lifecycle APIs (gap verification, hypotheses, solution designs, methodologies).
