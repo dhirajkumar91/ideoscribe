@@ -17,8 +17,8 @@ from fastapi import HTTPException
 
 from api.routes import search as search_route
 from api.schemas.search import DocumentSummaryRequest, SearchRequest
-from search import cross_encoder_reranker
-from search.search_cache import (
+from retrieval import reranker as cross_encoder_reranker
+from retrieval.cache import (
     TTLCache,
     bump_corpus_version,
     cache_search_result,
@@ -28,7 +28,7 @@ from search.search_cache import (
     get_corpus_version,
     normalize_cache_query,
 )
-from search.semantic_search_service import search_document_content
+from retrieval.candidates import search_document_content
 
 
 @pytest.fixture(autouse=True)
@@ -212,17 +212,17 @@ def test_search_document_content_caches_embedding_and_preserves_results(monkeypa
     embedding_calls = []
     # This unit test covers chunk/table retrieval and cache behavior; figure
     # search is environment-configured and would otherwise require PostgreSQL.
-    monkeypatch.setattr("search.semantic_search_service.FIGURE_SEARCH_ENABLED", False)
+    monkeypatch.setattr("retrieval.candidates.FIGURE_SEARCH_ENABLED", False)
 
     def fake_embedding(query):
         embedding_calls.append(query)
         return [0.1] * 768
 
     monkeypatch.setattr(
-        "search.semantic_search_service.generate_query_embedding", fake_embedding
+        "retrieval.retrievers.embed_query", fake_embedding
     )
     monkeypatch.setattr(
-        "search.semantic_search_service.semantic_search",
+        "retrieval.retrievers.semantic_search",
         lambda query_embedding, limit: [
             {"chunk_id": "c1", "document_id": "d1", "section_title": "Results",
              "content": "Substantive finding about learning systems today.",
@@ -230,15 +230,15 @@ def test_search_document_content_caches_embedding_and_preserves_results(monkeypa
         ],
     )
     monkeypatch.setattr(
-        "search.semantic_search_service.lexical_search",
+        "retrieval.retrievers.lexical_search",
         lambda query, limit: [],
     )
     monkeypatch.setattr(
-        "search.semantic_search_service.semantic_table_search",
+        "retrieval.retrievers.semantic_table_search",
         lambda query_embedding, limit: [],
     )
     monkeypatch.setattr(
-        "search.semantic_search_service.lexical_table_search",
+        "retrieval.retrievers.lexical_table_search",
         lambda query, limit: [],
     )
 
@@ -251,7 +251,7 @@ def test_search_document_content_caches_embedding_and_preserves_results(monkeypa
 
 
 def test_parallel_retrieval_returns_same_fused_candidates_faster(monkeypatch):
-    monkeypatch.setattr("search.semantic_search_service.FIGURE_SEARCH_ENABLED", False)
+    monkeypatch.setattr("retrieval.candidates.FIGURE_SEARCH_ENABLED", False)
 
     def slow_semantic(query_embedding, limit):
         time.sleep(0.3)
@@ -270,17 +270,17 @@ def test_parallel_retrieval_returns_same_fused_candidates_faster(monkeypatch):
         ]
 
     monkeypatch.setattr(
-        "search.semantic_search_service.generate_query_embedding",
+        "retrieval.retrievers.embed_query",
         lambda query: [0.1] * 768,
     )
-    monkeypatch.setattr("search.semantic_search_service.semantic_search", slow_semantic)
-    monkeypatch.setattr("search.semantic_search_service.lexical_search", slow_lexical)
+    monkeypatch.setattr("retrieval.retrievers.semantic_search", slow_semantic)
+    monkeypatch.setattr("retrieval.retrievers.lexical_search", slow_lexical)
     monkeypatch.setattr(
-        "search.semantic_search_service.semantic_table_search",
+        "retrieval.retrievers.semantic_table_search",
         lambda query_embedding, limit: [],
     )
     monkeypatch.setattr(
-        "search.semantic_search_service.lexical_table_search",
+        "retrieval.retrievers.lexical_table_search",
         lambda query, limit: [],
     )
 
@@ -461,7 +461,7 @@ def test_document_summary_endpoint_caches_and_404s(monkeypatch):
 
 
 def test_build_summary_with_preloaded_evidence_preserves_numbers(monkeypatch):
-    from search.search_summarizer import build_summary
+    from summarization.summarizer import build_summary
 
     chunk = {
         "chunk_id": "chunk-ev-1",
@@ -481,9 +481,9 @@ def test_build_summary_with_preloaded_evidence_preserves_numbers(monkeypatch):
     def _must_not_load(document_ids, query):
         raise AssertionError("evidence must come from the preloaded argument")
 
-    monkeypatch.setattr("search.search_summarizer.load_full_document_evidence", _must_not_load)
+    monkeypatch.setattr("summarization.summarizer.load_full_document_evidence", _must_not_load)
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
 
@@ -501,8 +501,8 @@ def test_build_summary_with_preloaded_evidence_preserves_numbers(monkeypatch):
         text = json.dumps(model_payload)
 
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
-        lambda client, model, contents: (_Response(), "gemini-3.8-flash"),
+        "summarization.summarizer._run_with_timeout",
+        lambda client, model, contents: _Response(),
     )
 
     summary = build_summary(

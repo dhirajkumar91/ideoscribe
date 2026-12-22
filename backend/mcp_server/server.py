@@ -13,7 +13,7 @@ from research_core.exceptions import AnalysisParsingError, ResearchCoreError, Re
 from research_core.prompts.cross_paper_analysis import CROSS_PAPER_PROMPT_TEMPLATE
 from research_core.prompts.gap_analysis import SINGLE_PAPER_GAP_PROMPT
 from research_core.prompts.paper_analysis import PAPER_ANALYSIS_PROMPT
-from research_core.providers.llm.gemini import GeminiProvider
+from research_core.providers.llm.gemini_with_backup import GeminiWithBackupProvider
 from adapters.persistence.json_file import JSONFileRepository
 from adapters.persistence.postgres_research import PostgresResearchRepository
 from adapters.persistence.cached_research import CachedAnalysisRepository, build_cached_repository
@@ -102,7 +102,7 @@ def create_server(config: MCPConfig | None = None, *, provider: Any | None = Non
     if selected_provider is None:
         if config.provider != "gemini":
             raise ValueError(f"Unsupported provider '{config.provider}'. Configure a provider adapter in the host.")
-        selected_provider = GeminiProvider(
+        selected_provider = GeminiWithBackupProvider(
             model=config.gemini_model,
             fallback_model=config.gemini_fallback_model,
             max_retries=config.retry_count,

@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from process_pending_documents import process_pending_documents
+from ingestion.batch import process_pending_documents
 
 
 def test_orchestrator():
@@ -73,13 +73,13 @@ def test_orchestrator():
             }
 
     with patch(
-        "process_pending_documents.recover_stale_documents",
+        "ingestion.batch.recover_stale_documents",
         side_effect=mock_recovery,
     ), patch(
-        "process_pending_documents.get_pending_documents",
+        "ingestion.batch.get_pending_documents",
         side_effect=mock_get_pending_documents,
     ), patch(
-        "process_pending_documents.process_document",
+        "ingestion.batch.process_document",
         side_effect=mock_process_document,
     ):
 

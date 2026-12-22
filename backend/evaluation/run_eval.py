@@ -302,7 +302,7 @@ def run_live_evaluation(
     output_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run live end-to-end search evaluation against PostgreSQL."""
-    from search.document_search_service import search_research_papers
+    from retrieval.pipeline import search_research_papers
 
     dataset = load_dataset(dataset_path)
     case_results = []

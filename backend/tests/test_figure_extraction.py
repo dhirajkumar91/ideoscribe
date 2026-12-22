@@ -3,14 +3,14 @@
 import pymupdf
 import pytest
 
-from figure_extraction import config, pipeline, storage
-from figure_extraction.captions import (
+from ingestion.figures import config, pipeline, storage
+from ingestion.figures.captions import (
     cited_figure_numbers,
     find_reference_sentences,
     guess_figure_type,
     parse_caption,
 )
-from figure_extraction.detector import detect_figures
+from ingestion.figures.detector import detect_figures
 
 
 # ---------------------------------------------------------------- captions

@@ -1,5 +1,6 @@
 
 from threading import Lock
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
@@ -7,14 +8,15 @@ from time import monotonic
 
 from database.document_repository import (
     get_pending_documents,
+    get_pending_documents_by_ids,
     get_document_for_processing,
     retry_failed_document,
     recover_stale_documents,
     prepare_all_documents_for_reprocessing,
 )
 
-from document_processor import process_document
-from embeddings.embedding_service import embedding_unavailable_reason
+from embeddings.gemini import get_embeddings
+from ingestion.pipeline import process_document
 
 
 def pause_if_embeddings_unavailable():
@@ -24,7 +26,7 @@ def pause_if_embeddings_unavailable():
     documents stay pending. Returns True when the batch should stop.
     """
 
-    reason = embedding_unavailable_reason()
+    reason = get_embeddings().unavailable_reason()
 
     if reason is None:
         return False
@@ -115,8 +117,17 @@ processing_state = {
 }
 
 
+# Most documents one batch may contain. A document usually takes about a
+# minute (large ones several), and a running batch cannot be stopped, so this
+# keeps a batch to roughly ten minutes. The admin page reads it from /status.
+MAX_BATCH_DOCUMENTS = 10
+
+
 class BatchProcessingRequest(BaseModel):
-    limit: int = Field(default=3, ge=1, le=5)
+    # Without document_ids: process this many of the oldest pending documents.
+    limit: int = Field(default=3, ge=1, le=MAX_BATCH_DOCUMENTS)
+    # The documents chosen by the admin.
+    document_ids: list[UUID] | None = None
 
 
 def update_document_progress(progress):
@@ -474,6 +485,26 @@ def start_batch_processing(
     request: BatchProcessingRequest,
     background_tasks: BackgroundTasks,
 ):
+    selected_ids = None
+
+    if request.document_ids is not None:
+        selected_ids = list(dict.fromkeys(request.document_ids))
+
+        if not selected_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="Select at least one document.",
+            )
+
+        if len(selected_ids) > MAX_BATCH_DOCUMENTS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Select at most {MAX_BATCH_DOCUMENTS} documents "
+                    f"per batch."
+                ),
+            )
+
     if not processing_lock.acquire(blocking=False):
         raise HTTPException(
             status_code=409,
@@ -485,7 +516,16 @@ def start_batch_processing(
         # before selecting the next pending batch.
         recover_stale_documents(stale_after_minutes=30)
 
-        documents = get_pending_documents(limit=request.limit)
+        if selected_ids is not None:
+            documents = get_pending_documents_by_ids(selected_ids)
+
+            if not documents:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The selected documents are no longer pending.",
+                )
+        else:
+            documents = get_pending_documents(limit=request.limit)
 
         if not documents:
             processing_lock.release()
@@ -510,6 +550,9 @@ def start_batch_processing(
             "status": "started",
             "message": "Batch processing started.",
             "total": len(documents),
+            "skipped": (
+                len(selected_ids) - len(documents) if selected_ids else 0
+            ),
         }
 
     except Exception:
@@ -594,5 +637,6 @@ def get_processing_status():
 
     status = processing_state.copy()
     status["recovered_documents"] = recovered_count
+    status["max_batch_size"] = MAX_BATCH_DOCUMENTS
 
     return status

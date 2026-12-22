@@ -32,6 +32,7 @@ from api.routes.auth import router as auth_router
 from api.routes.users import router as users_router
 from api.routes.shared import router as shared_router
 from auth.dependencies import get_current_user, require_admin
+from usage_tracking import UsageActionMiddleware
 
 # Authorization by router:
 # * open to guests: search (not saved to Recents; guests have an hourly quota),
@@ -53,16 +54,16 @@ def _warm_up_search_stack():
     warm-up helpers and never block or crash application startup.
     """
     try:
-        from search.cross_encoder_reranker import warm_up as warm_up_reranker
+        from retrieval.reranker import warm_up as warm_up_reranker
 
         warm_up_reranker()
     except Exception as exc:  # noqa: BLE001 - startup must stay available
         print(f"[STARTUP WARM-UP FAILED] reranker: {exc}")
 
     try:
-        from embeddings.embedding_service import warm_up_embedding_client
+        from embeddings.gemini import get_embeddings
 
-        warm_up_embedding_client()
+        get_embeddings().warm_up()
     except Exception as exc:  # noqa: BLE001 - startup must stay available
         print(f"[STARTUP WARM-UP FAILED] embedding client: {exc}")
 
@@ -103,6 +104,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Groups the AI tokens used by one request (see usage_tracking.py)
+app.add_middleware(UsageActionMiddleware)
 
 
 # Authentication (public: register, login; signed in: me, logout)

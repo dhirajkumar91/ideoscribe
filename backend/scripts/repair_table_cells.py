@@ -26,8 +26,8 @@ from sqlalchemy import select, update  # noqa: E402
 
 from database.models import Document, DocumentTable  # noqa: E402
 from database.session import SessionLocal  # noqa: E402
-from embeddings.batch_processor import generate_table_embeddings_in_batches  # noqa: E402
-from pdf_processing.pdf_extractor import (  # noqa: E402
+from ingestion.embedding import embed_tables  # noqa: E402
+from ingestion.extraction.pdf_extractor import (  # noqa: E402
     build_table_search_text,
     extract_tables_from_pdf,
 )
@@ -158,7 +158,7 @@ def main():
             totals["tables"] += len(repairs)
             continue
 
-        embedding_result = generate_table_embeddings_in_batches(tables=[
+        embedding_result = embed_tables(tables=[
             {
                 "table_index": table["table_index"],
                 "table_text": text,

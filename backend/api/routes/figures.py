@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from database.figure_repository import get_figure, list_document_figures
-from figure_extraction.storage import resolve_figure_path
+from ingestion.figures.storage import resolve_figure_path
 
 
 router = APIRouter()

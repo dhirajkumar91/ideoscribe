@@ -7,6 +7,7 @@ from typing import Any, Iterator
 
 from research_core.config import PlatformSettings
 from research_core.providers.llm.gemini import GeminiProvider
+from research_core.providers.llm.gemini_with_backup import GeminiWithBackupProvider
 
 from .context_loader import truncate_history
 from .telemetry import ChatPerformanceTracker
@@ -51,7 +52,7 @@ def _build_direct_prompt(
 def create_fast_chat_provider() -> GeminiProvider:
     """Create or reuse a pooled low-latency GeminiProvider for Level 1 chat."""
     llm = PlatformSettings.from_env().llm
-    return GeminiProvider(
+    return GeminiWithBackupProvider(
         model=llm.effective_fast_chat_model,
         fallback_model=llm.effective_fast_chat_fallback_model,
         max_retries=llm.max_retries,

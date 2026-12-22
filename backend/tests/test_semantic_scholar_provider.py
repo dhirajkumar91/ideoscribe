@@ -1,7 +1,7 @@
 import pytest
 import requests
 
-from metadata.sources import semantic_scholar
+from discovery.sources import semantic_scholar
 
 
 class _FakeResponse:

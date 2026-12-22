@@ -32,12 +32,15 @@ import {
   X,
 } from "lucide-react";
 import { doiHref, doiText, sourceLabel } from "../utils/papers";
+import { keepPending, toggleDocument, togglePage } from "../utils/documentSelection";
 
 const PAGE_SIZES = [10, 25, 50, 100]; // 100 is the API's maximum.
 const DEFAULT_PAGE_SIZE = 25;
 const PAGE_SIZE_KEY = "topicdoc-documents-page-size";
 const SEARCH_DEBOUNCE_MS = 300;
 const BATCH_SIZES = [1, 2, 3, 5];
+// Used until the server reports its own limit (max_batch_size).
+const DEFAULT_MAX_SELECTION = 10;
 
 function readPageSize() {
   try {
@@ -145,6 +148,8 @@ function Documents() {
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [processingStatus, setProcessingStatus] = useState(null);
   const [batchLimit, setBatchLimit] = useState(3);
+  // Pending documents picked for the next batch; kept across pages and filters.
+  const [selectedIds, setSelectedIds] = useState([]);
   const [processingAction, setProcessingAction] = useState(false);
   const [processingDocumentId, setProcessingDocumentId] = useState(null);
   const [actionError, setActionError] = useState("");
@@ -203,6 +208,7 @@ function Documents() {
       }
 
       setDocuments(updatedDocuments);
+      setSelectedIds((current) => keepPending(current, updatedDocuments));
       setTotal(matching);
       setStatusCounts(data.status_counts || null);
       setLibrary(data.library || null);
@@ -354,8 +360,11 @@ function Documents() {
 
           const completed = status.completed || 0;
           const failed = status.failed || 0;
+          const notStarted = Math.max(0, (status.total || 0) - (status.processed || 0));
           showTemporaryMessage(
-            failed === 0
+            notStarted > 0
+              ? `Processing stopped early: ${completed} completed, ${failed} failed, ${notStarted} not started and still pending. The embedding quota may have run out.`
+              : failed === 0
               ? `Processing completed successfully (${completed} document${completed === 1 ? "" : "s"}).`
               : `Processing finished: ${completed} completed, ${failed} failed.`,
           );
@@ -439,13 +448,17 @@ function Documents() {
     }
   }
 
-  async function handleBatchProcessing() {
+  // Processes the given documents, or the oldest pending ones without a list.
+  async function handleBatchProcessing(documentIds = null) {
     try {
       setProcessingAction(true);
       setActionError("");
       setActionMessage("");
 
-      const result = await startBatchProcessing(batchLimit);
+      const result = await startBatchProcessing(
+        documentIds ? { documentIds } : { limit: batchLimit },
+      );
+      if (documentIds) setSelectedIds([]);
 
       if (result.total > 0) {
         wasProcessingRef.current = true;
@@ -458,7 +471,11 @@ function Documents() {
           completed: 0,
           failed: 0,
         }));
-        setActionMessage(`Batch processing started for ${result.total} document(s).`);
+        setActionMessage(
+          `Batch processing started for ${result.total} document(s).${
+            result.skipped ? ` ${result.skipped} skipped: no longer pending.` : ""
+          }`,
+        );
       } else {
         showTemporaryMessage("No pending documents are available for processing.");
       }
@@ -496,6 +513,13 @@ function Documents() {
   };
 
   const isRunning = Boolean(processingStatus?.is_running);
+  const maxSelection = processingStatus?.max_batch_size ?? DEFAULT_MAX_SELECTION;
+  const selectionLocked = isRunning || processingAction;
+  const selectionFull = selectedIds.length >= maxSelection;
+  const pagePendingIds = documents
+    .filter((document) => document.processing_status === "pending")
+    .map((document) => document.document_id);
+  const pageSelectedCount = pagePendingIds.filter((id) => selectedIds.includes(id)).length;
   const hasFilters = statusFilter !== "all" || debouncedSearch !== "";
   // The rows on screen belong to an older query while a new page loads.
   const currentKey = queryKey({ page, pageSize, search: debouncedSearch, status: statusFilter });
@@ -613,7 +637,7 @@ function Documents() {
                 {isRunning
                   ? "Documents are being split into chunks and embedded for search."
                   : stats.pending > 0
-                  ? `${stats.pending} document${stats.pending === 1 ? " is" : "s are"} waiting to be chunked and embedded for search.`
+                  ? `${stats.pending} document${stats.pending === 1 ? " is" : "s are"} waiting to be chunked and embedded for search. Select up to ${maxSelection} in the library below, or process the oldest first.`
                   : "Every registered document has been processed."}
               </p>
             </div>
@@ -644,13 +668,13 @@ function Documents() {
             </div>
             <button
               type="button"
-              onClick={handleBatchProcessing}
+              onClick={() => handleBatchProcessing()}
               disabled={isRunning || processingAction || stats.pending === 0}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-indigo-600/40 disabled:shadow-none"
             >
               {processingAction ? <LoaderCircle size={16} className="animate-spin" /> : <Play size={16} />}
               {stats.pending > 0
-                ? `Process ${Math.min(batchLimit, stats.pending)} pending`
+                ? `Process ${Math.min(batchLimit, stats.pending)} oldest`
                 : "Nothing to process"}
             </button>
           </div>
@@ -760,6 +784,37 @@ function Documents() {
               )}
             </div>
           </div>
+
+          {selectedIds.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5">
+              <p role="status" className="text-sm text-indigo-900">
+                <span className="font-semibold tabular-nums">
+                  {selectedIds.length} of {maxSelection}
+                </span>{" "}
+                selected
+                {selectionFull && <span className="text-indigo-700"> · Batch limit reached</span>}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  disabled={processingAction}
+                  className="rounded-lg px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBatchProcessing(selectedIds)}
+                  disabled={selectionLocked}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {processingAction ? <LoaderCircle size={14} className="animate-spin" /> : <Play size={14} />}
+                  Process selected
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -822,7 +877,22 @@ function Documents() {
               <table className="w-full min-w-[820px] text-left">
                 <thead className="border-b border-slate-200 bg-slate-50">
                   <tr className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    <th scope="col" className="px-5 py-3">Document</th>
+                    <th scope="col" className="w-10 py-3 pl-5">
+                      <SelectionCheckbox
+                        label={`Select pending documents on this page (up to ${maxSelection} in total)`}
+                        checked={pageSelectedCount > 0 && pageSelectedCount === pagePendingIds.length}
+                        indeterminate={pageSelectedCount > 0 && pageSelectedCount < pagePendingIds.length}
+                        disabled={
+                          selectionLocked ||
+                          pagePendingIds.length === 0 ||
+                          (selectionFull && pageSelectedCount === 0)
+                        }
+                        onChange={() =>
+                          setSelectedIds((current) => togglePage(current, pagePendingIds, maxSelection))
+                        }
+                      />
+                    </th>
+                    <th scope="col" className="px-4 py-3">Document</th>
                     <th scope="col" className="px-4 py-3">Source</th>
                     <th scope="col" className="px-4 py-3">Status</th>
                     <th scope="col" className="px-4 py-3">Index</th>
@@ -838,6 +908,15 @@ function Documents() {
                     <DocumentRow
                       key={document.document_id}
                       document={document}
+                      selected={selectedIds.includes(document.document_id)}
+                      selectionFull={selectionFull}
+                      selectionLocked={selectionLocked}
+                      maxSelection={maxSelection}
+                      onToggleSelected={() =>
+                        setSelectedIds((current) =>
+                          toggleDocument(current, document.document_id, maxSelection),
+                        )
+                      }
                       onOpen={() => setSelectedDocument(document)}
                       onProcess={() => handleSingleProcessing(document)}
                       processDisabled={isRunning || processingDocumentId === document.document_id}
@@ -946,7 +1025,35 @@ function ProcessButton({ status, onClick, disabled, starting, size = "sm" }) {
   );
 }
 
-function DocumentRow({ document, onOpen, onProcess, processDisabled, starting }) {
+function SelectionCheckbox({ label, title, checked, indeterminate = false, disabled, onChange }) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      title={title || label}
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+      ref={(element) => {
+        if (element) element.indeterminate = indeterminate;
+      }}
+      className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
+    />
+  );
+}
+
+function DocumentRow({
+  document,
+  selected,
+  selectionFull,
+  selectionLocked,
+  maxSelection,
+  onToggleSelected,
+  onOpen,
+  onProcess,
+  processDisabled,
+  starting,
+}) {
   const status = document.processing_status;
   const title = document.title || document.original_filename;
   const authors = authorLine(document.authors);
@@ -966,7 +1073,26 @@ function DocumentRow({ document, onOpen, onProcess, processDisabled, starting })
       aria-label={`View details for ${title}`}
       className="group cursor-pointer align-top transition-colors hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500"
     >
-      <td className="px-5 py-4">
+      {/* Clicks around the checkbox must not open the details. */}
+      <td className="cursor-default py-4 pl-5" onClick={(event) => event.stopPropagation()}>
+        {status === "pending" && (
+          <div className="flex h-10 items-center">
+            <SelectionCheckbox
+              label={`Select ${title}`}
+              title={
+                selectionFull && !selected
+                  ? `Up to ${maxSelection} documents can be processed at once`
+                  : "Select for processing"
+              }
+              checked={selected}
+              disabled={selectionLocked || (selectionFull && !selected)}
+              onChange={onToggleSelected}
+            />
+          </div>
+        )}
+      </td>
+
+      <td className="px-4 py-4">
         <div className="flex items-start gap-3">
           <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
             <FileText size={17} />

@@ -1,6 +1,6 @@
 """Display grid for search-result tables (search/table_display.py)."""
 
-from search.table_display import build_table_display, clean_cell
+from retrieval.table_display import build_table_display, clean_cell
 
 
 def test_first_row_header_is_promoted():

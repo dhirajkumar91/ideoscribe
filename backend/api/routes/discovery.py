@@ -7,8 +7,8 @@ from api.schemas.discovery import (
     DiscoveryRequest,
     DiscoveryResponse,
 )
-from search.discovery_relevance import rank_and_filter_papers
-from search.search_orchestrator import SearchOrchestrator
+from discovery.relevance import rank_and_filter_papers
+from discovery.orchestrator import SearchOrchestrator
 
 
 router = APIRouter()

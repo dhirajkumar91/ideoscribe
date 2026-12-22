@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from database.models import Document
 from database.session import SessionLocal
-from search.search_cache import bump_corpus_version
+from retrieval.cache import bump_corpus_version
 
 # Downloaded PDFs live in backend/downloads. The database stores absolute
 # paths, which break when the project folder is moved or renamed.
@@ -237,6 +237,35 @@ def get_pending_documents(limit=10):
                 "original_filename": document.original_filename,
             }
             for document in documents
+        ]
+
+
+def get_pending_documents_by_ids(document_ids):
+    """
+    Retrieve the given documents that are still pending, in the given order.
+
+    IDs that do not exist or have another status are left out.
+    """
+
+    with SessionLocal() as session:
+        documents = session.scalars(
+            select(Document).where(
+                Document.id.in_(document_ids),
+                Document.processing_status == "pending",
+            )
+        ).all()
+
+        by_id = {document.id: document for document in documents}
+
+        return [
+            {
+                "document_id": str(document.id),
+                "file_path": resolve_document_path(document.file_path),
+                "title": document.title,
+                "original_filename": document.original_filename,
+            }
+            for document in (by_id.get(item) for item in document_ids)
+            if document is not None
         ]
 
 

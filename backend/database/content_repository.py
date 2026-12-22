@@ -11,7 +11,7 @@ from database.models import (
     DocumentTable,
 )
 from database.session import SessionLocal
-from search.search_cache import bump_corpus_version
+from retrieval.cache import bump_corpus_version
 
 
 EMBEDDING_DIMENSION = 768

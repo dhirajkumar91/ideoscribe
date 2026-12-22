@@ -18,7 +18,7 @@ from database.research_session_repository import (
     update_session,
 )
 from database.shared_chat_repository import get_share, share_session, unshare_session
-from search.research_brief import tidy_legacy_text
+from summarization.research_brief import tidy_legacy_text
 
 router = APIRouter()
 

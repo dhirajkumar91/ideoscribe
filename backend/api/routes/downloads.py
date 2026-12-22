@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel
 
-from download_service import (
+from discovery.downloader import (
     DOWNLOAD_DIR,
     create_filename,
     download_and_register_paper,

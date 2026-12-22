@@ -3,7 +3,7 @@ from database.search_repository import (
     normalize_lexical_query,
     partition_lexical_terms,
 )
-from search.evidence_filtering import (
+from retrieval.evidence_filtering import (
     filter_evidence_chunks,
     is_low_quality_chunk,
     is_non_evidentiary_chunk,
@@ -109,8 +109,8 @@ def test_low_quality_chunk_rejects_misfiled_bibliography_and_footers():
 
 
 def test_chunk_sections_skips_non_evidentiary_sections_and_boilerplate():
-    from chunking.text_chunker import chunk_sections
-    from pdf_processing.heading_utils import is_boilerplate_heading_candidate
+    from ingestion.chunking import chunk_sections
+    from ingestion.extraction.heading_utils import is_boilerplate_heading_candidate
 
     assert is_boilerplate_heading_candidate("ISSN : 2454-9150 Vol-06, Issue-02, May 2020")
     assert is_boilerplate_heading_candidate("Maharashtra, India. sheetal.raut0684@gmail.com")

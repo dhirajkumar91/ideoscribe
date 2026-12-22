@@ -1,4 +1,4 @@
-from pdf_processing.pdf_extractor import clean_table_text, normalize_table_cell
+from ingestion.extraction.pdf_extractor import clean_table_text, normalize_table_cell
 
 
 def test_normalize_cell_restores_case_boundaries():
@@ -85,7 +85,7 @@ def test_normalize_cell_none_and_empty():
 
 # --- drifted punctuation in native PyMuPDF cell text -----------------------
 
-from pdf_processing.pdf_extractor import _repair_drifted_punctuation  # noqa: E402
+from ingestion.extraction.pdf_extractor import _repair_drifted_punctuation  # noqa: E402
 
 _BOX = {"x0": 100.0, "y0": 100.0, "x1": 200.0, "y1": 120.0}
 

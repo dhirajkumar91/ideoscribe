@@ -77,12 +77,22 @@ flowchart LR
     end
 ```
 
+Both pipelines are [LangGraph](https://langchain-ai.github.io/langgraph/) state graphs built on [LangChain](https://python.langchain.com/) components: Gemini embeddings are a LangChain `Embeddings` model, and the pgvector, full-text and hybrid searches are LangChain retrievers.
+
+| Pipeline | Graph | Entry point |
+|---|---|---|
+| Ingestion (one PDF) | `claim → extract_pdf → build_sections → chunk_sections → embed_chunks → embed_tables → extract_figures → persist → mark_completed` | `ingestion/pipeline.py` · `process_document()` |
+| Candidate retrieval | `embed_query →` 6 parallel searches (semantic/lexical × chunks/tables/figures) `→ fuse` | `retrieval/candidates.py` · `search_document_content()` |
+| Query | `retrieve → rerank → diversify → assemble_documents → finalize` | `retrieval/pipeline.py` · `search_research_papers()` |
+
 1. **Ingestion.** Each PDF is parsed with PyMuPDF into pages, section-aware text chunks, tables and figures. Chunks, tables and figures are embedded with Gemini embeddings (768 dimensions) and stored in PostgreSQL with pgvector HNSW indexes and a full-text index.
 2. **Retrieval.** A question is matched with hybrid search, combining vector similarity and keyword full-text search. Candidate passages and documents are then reranked by a local cross-encoder (`cross-encoder/ms-marco-MiniLM-L6-v2`, running on the CPU).
 3. **Gating.** Relevance thresholds drop weak matches. Results are diversified across documents, and the best passages, tables and figures are kept for each paper.
-4. **Summaries.** Summaries are generated per paper and focused on the question. Groq is the primary provider and Gemini the secondary; if neither is available, an extractive summary is used, so a result always has a summary.
+4. **Summaries.** Summaries are generated per paper and focused on the question. Groq is the primary provider and Gemini the secondary, with OpenAI as an optional last backup; if none is available, an extractive summary is used, so a result always has a summary.
 
 API keys are pooled: every `GEMINI_API_KEY*` and `GROQ_API_KEY*` in `.env` joins a pool that rotates keys and pauses rate-limited ones (see `backend/key_pool.py`).
+
+Research chat and the gap tools use Gemini, then Groq, then OpenAI (see `backend/chat_backup.py`). Prompts that contain a PDF stay on Gemini.
 
 ---
 
@@ -96,7 +106,7 @@ API keys are pooled: every `GEMINI_API_KEY*` and `GROQ_API_KEY*` in `.env` joins
 | PDF processing | PyMuPDF / pymupdf4llm |
 | Embeddings | Google Gemini (`gemini-embedding-2`) |
 | Reranking | sentence-transformers cross-encoder (runs locally) |
-| Summaries and analysis | Groq (`openai/gpt-oss-120b` / `-20b`), Google Gemini |
+| Summaries and analysis | Groq (`openai/gpt-oss-120b` / `-20b`), Google Gemini, OpenAI (`gpt-6-luna`) as backup |
 | Speech-to-text | Whisper (`whisper-large-v3-turbo`) on Groq |
 | Email | SMTP (verification codes and password reset) |
 
@@ -117,19 +127,28 @@ ideoscribe/
 │   │   ├── models/              # SQLAlchemy models
 │   │   └── *_repository.py      # Data access
 │   ├── migrations/              # Alembic migrations
-│   ├── metadata/sources/        # arXiv, CORE, Crossref, OpenAlex, PubMed, Semantic Scholar
-│   ├── pdf_processing/          # PDF text and layout extraction
-│   ├── chunking/                # Section-aware chunking
-│   ├── embeddings/              # Gemini embeddings (batched, key-pooled)
-│   ├── figure_extraction/       # Figure detection, captions, storage
-│   ├── search/                  # Hybrid retrieval, reranking, gating, summaries
+│   ├── discovery/               # FIND papers: scholarly APIs, ranking, dedup, PDF download
+│   │   └── sources/             # arXiv, CORE, Crossref, OpenAlex, PubMed, Semantic Scholar
+│   ├── ingestion/               # WRITE path: PDF → chunks/tables/figures + embeddings
+│   │   ├── pipeline.py          # LangGraph ingestion workflow (process_document)
+│   │   ├── batch.py             # Process all pending documents
+│   │   ├── extraction/          # PDF text, layout, headings, tables (PyMuPDF)
+│   │   ├── figures/             # Figure detection, captions, storage
+│   │   ├── chunking.py          # Lines → sections → provenance-aware chunks
+│   │   └── embedding.py         # Batch embedding of chunks, tables, figures
+│   ├── embeddings/gemini.py     # LangChain Embeddings: Gemini, batched, key-pooled
+│   ├── retrieval/               # READ path: question → ranked papers with evidence
+│   │   ├── pipeline.py          # LangGraph query pipeline (search_research_papers)
+│   │   ├── candidates.py        # LangGraph parallel hybrid retrieval
+│   │   ├── retrievers.py        # LangChain retrievers: pgvector, full-text, hybrid
+│   │   ├── fusion.py            # Reciprocal Rank Fusion, per-paper diversification
+│   │   ├── reranker.py          # Cross-encoder reranking
+│   │   └── gating.py, passages.py, evidence_filtering.py, cache.py, table_display.py
+│   ├── summarization/           # Question-aware summaries, research briefs, chat titles
 │   ├── speech/                  # Voice transcription
 │   ├── evaluation/              # Retrieval evaluation dataset and runner
 │   ├── scripts/                 # Admin and maintenance scripts
 │   ├── tests/                   # pytest suite
-│   ├── document_processor.py    # Processing pipeline for one document
-│   ├── process_pending_documents.py
-│   ├── register_local_pdfs.py
 │   └── requirements.txt
 └── frontend/
     └── src/
@@ -219,14 +238,26 @@ Search only returns papers that have been processed, so a new install starts emp
 
 ```bash
 # Register PDFs already placed in backend/downloads/
-python register_local_pdfs.py
+python scripts/register_local_pdfs.py
 
 # Extract, chunk and embed pending documents (also recovers jobs stuck > 30 min)
-python process_pending_documents.py
+python -m ingestion.batch            # add --limit N to process more than 10
 
 # Extract figures for documents processed before figure extraction existed
 python scripts/backfill_figures.py
 ```
+
+### Monitoring AI token usage
+
+Every Gemini and Groq text or embedding call is saved in the `ai_usage` table with its token counts (no prompts or content). Run from `backend/`:
+
+```bash
+python scripts/usage_report.py               # tokens per action, last 7 days
+python scripts/usage_report.py --by step     # or: model, day
+python scripts/usage_report.py --recent 10   # the latest single actions
+```
+
+Set `AI_USAGE_TRACKING=off` to turn recording off.
 
 ---
 
@@ -248,9 +279,14 @@ All backend settings live in `backend/.env`; start from `backend/.env.example`.
 | `GEMINI_API_KEY2`, `GEMINI_API_KEY_3`, `GEMINI_API_KEYS` | none | Extra keys for the rotating pool (`*_KEYS` takes a comma-separated list) |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini generation model |
 | `GEMINI_FALLBACK_MODEL` | none | Model tried when the primary fails |
-| `GROQ_API_KEY` (+ numbered / `GROQ_API_KEYS`) | none | Groq keys for summaries and voice input |
+| `GROQ_API_KEY` (+ numbered / `GROQ_API_KEYS`) | none | Groq keys for summaries, voice input and the research chat backup |
 | `GROQ_MODEL` / `GROQ_FAST_MODEL` | `openai/gpt-oss-120b` / `openai/gpt-oss-20b` | Groq models |
 | `GROQ_TIMEOUT_SECONDS` | `25` | Groq request timeout |
+| `GROQ_BACKUP` | `on` | Set to `off` to stop research chat and gap tools from using Groq when Gemini fails |
+| `OPENAI_API_KEY` | none | Last backup when Groq and Gemini fail (summaries, titles, research chat and gap tools; never embeddings) |
+| `OPENAI_MODEL` | `gpt-6-luna` | OpenAI model |
+| `OPENAI_TIMEOUT_SECONDS` | `60` | OpenAI request timeout |
+| `OPENAI_BACKUP` | `on` | Set to `off` to never call OpenAI |
 | `SUMMARIZATION_ENABLED` | `true` | Set to `false` to turn off per-paper summaries |
 | `MAX_PARALLEL_PAPERS` | none | How many papers are summarized at once |
 | `CORE_API_KEY` | none | Required by the CORE discovery source ([get a free key](https://core.ac.uk/services/api)) |
@@ -353,5 +389,5 @@ npm run lint
 | Browser shows CORS errors | Serve the frontend from `localhost:5173`, or add your origin to `allow_origins` in `backend/main.py`. |
 | Verification emails never arrive | Without SMTP settings, codes are printed in the backend console. For Gmail, use an App Password, not your account password. |
 | Searches return nothing | The library is empty or unprocessed. See [Building the paper library](#building-the-paper-library). |
-| Documents stuck in "processing" | Run `python process_pending_documents.py`; it recovers jobs stuck for more than 30 minutes. |
+| Documents stuck in "processing" | Run `python -m ingestion.batch`; it recovers jobs stuck for more than 30 minutes. |
 | First search is slow | The cross-encoder model downloads and loads on first use; startup warm-up normally covers this. |

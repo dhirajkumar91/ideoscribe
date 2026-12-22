@@ -23,8 +23,8 @@ from sqlalchemy import exists, select  # noqa: E402
 from database.content_repository import replace_document_figures  # noqa: E402
 from database.models import Document, DocumentFigure, DocumentTable  # noqa: E402
 from database.session import SessionLocal  # noqa: E402
-from figure_extraction import config  # noqa: E402
-from figure_extraction.pipeline import run_figure_stage  # noqa: E402
+from ingestion.figures import config  # noqa: E402
+from ingestion.figures.pipeline import run_figure_stage  # noqa: E402
 
 
 def _documents(document_id=None, include_existing=False, limit=None):

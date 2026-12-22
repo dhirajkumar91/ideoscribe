@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from api.routes.search import search_endpoint
 from api.schemas.search import SearchRequest, SearchResponse
-from search.document_search_service import (
+from retrieval.pipeline import (
     _document_reranker_score,
     _is_relevant_document,
     _is_relevant_table,
@@ -69,12 +69,12 @@ def test_table_filter_requires_qualified_parent_doc_and_relevance():
     )
 
 
-@patch("search.document_search_service.get_document_summary_fallbacks")
-@patch("search.document_search_service.get_original_pages_for_chunks")
-@patch("search.document_search_service.rerank_documents")
-@patch("search.document_search_service.rerank_tables")
-@patch("search.document_search_service.rerank_chunks")
-@patch("search.document_search_service.search_document_content")
+@patch("retrieval.pipeline.get_document_summary_fallbacks")
+@patch("retrieval.pipeline.get_original_pages_for_chunks")
+@patch("retrieval.pipeline.rerank_documents")
+@patch("retrieval.pipeline.rerank_tables")
+@patch("retrieval.pipeline.rerank_chunks")
+@patch("retrieval.pipeline.search_document_content")
 def test_search_research_papers_and_api_schema_compatibility(
     mock_search_content,
     mock_rerank_chunks,
@@ -241,7 +241,7 @@ def test_search_research_papers_and_api_schema_compatibility(
 
 
 def test_covid_india_regression_rejects_negative_reranker_distractors_and_unaligned_docs():
-    from search.relevance_gating import (
+    from retrieval.gating import (
         compute_document_alignment,
         filter_relevant_passages,
     )

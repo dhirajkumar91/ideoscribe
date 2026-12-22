@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 def _default_literature_search(topic: str, max_results: int) -> dict[str, Any]:
-    from search.search_orchestrator import SearchOrchestrator
+    from discovery.orchestrator import SearchOrchestrator
 
     orchestrator = SearchOrchestrator()
     return orchestrator.search(topic=topic, max_results=max_results)

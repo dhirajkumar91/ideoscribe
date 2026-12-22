@@ -1,4 +1,4 @@
-from search.research_brief import (
+from summarization.research_brief import (
     brief_to_legacy,
     build_brief_prompt,
     clean_brief,
@@ -120,7 +120,7 @@ def test_legacy_fields_have_no_boilerplate():
 
 
 # Real shapes seen in saved summaries.
-from search.research_brief import scrub_ids, split_points, tidy_legacy_text  # noqa: E402
+from summarization.research_brief import scrub_ids, split_points, tidy_legacy_text  # noqa: E402
 
 
 def test_scrub_ids_handles_model_id_variants():
@@ -158,7 +158,7 @@ def test_tidy_legacy_text_puts_each_point_on_its_own_line():
 
 
 def test_brief_evidence_reaches_every_section_of_a_long_paper():
-    from search.search_summarizer import _paper_outline, _select_brief_chunks
+    from summarization.summarizer import _paper_outline, _select_brief_chunks
 
     sections = ["Abstract", "Introduction", "Related Work", "Data", "Methods",
                 "Experiments", "Results", "Discussion", "Conclusion", "References"]

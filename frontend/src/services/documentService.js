@@ -41,8 +41,9 @@ export async function startSingleProcessing(documentId) {
   return data
 }
 
-// Start batch processing of pending documents.
-export async function startBatchProcessing(limit = 3) {
+// Start batch processing: the given pending documents (`documentIds`), or the
+// `limit` oldest pending ones.
+export async function startBatchProcessing({ limit, documentIds }) {
   const response = await authFetch(
     `${API_BASE_URL}/api/processing/batch`,
     {
@@ -50,7 +51,7 @@ export async function startBatchProcessing(limit = 3) {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ limit }),
+      body: JSON.stringify(documentIds ? { document_ids: documentIds } : { limit }),
     }
   )
 

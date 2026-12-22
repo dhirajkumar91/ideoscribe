@@ -1,7 +1,7 @@
 from pydantic import ValidationError
 
 from api.schemas.discovery import DiscoveryRequest
-from search.discovery_relevance import (
+from discovery.relevance import (
     BACKFILL_MINIMUM_COUNT,
     clean_abstract,
     clean_paper_metadata,
@@ -12,8 +12,8 @@ from search.discovery_relevance import (
     is_clear_outlier,
     rank_and_filter_papers,
 )
-from search.deduplication import deduplicate_papers
-from search.search_orchestrator import (
+from discovery.deduplication import deduplicate_papers
+from discovery.orchestrator import (
     DEFAULT_MAX_RESULTS_PER_SOURCE,
     MAX_RESULTS_PER_SOURCE,
     SearchOrchestrator,

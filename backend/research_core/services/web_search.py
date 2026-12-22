@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import requests
 
 from research_core.exceptions import ResearchCoreError
+from usage_tracking import record_gemini
 
 logger = logging.getLogger(__name__)
 
@@ -427,6 +428,8 @@ class WebSearchService:
         except Exception as exc:
             logger.warning("Gemini web search failed: %s", type(exc).__name__)
             raise _classify_provider_exception(exc, default_provider="gemini") from exc
+
+        record_gemini(response, model, step="web_search")
 
         candidates = getattr(response, "candidates", None) or []
         grounding = getattr(candidates[0], "grounding_metadata", None) if candidates else None

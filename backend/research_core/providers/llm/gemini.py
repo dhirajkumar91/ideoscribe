@@ -18,6 +18,8 @@ from research_core.exceptions import (
     ProviderConfigurationError,
     ProviderGenerationError,
 )
+from usage_tracking import record_gemini
+
 from .base import LLMProvider, LLMResponse
 
 logger = logging.getLogger(__name__)
@@ -953,6 +955,9 @@ class GeminiProvider(LLMProvider):
                     max_output_tokens=max_output_tokens,
                 )
 
+                # Before the empty check: an empty answer still used tokens.
+                record_gemini(response, selected, step=self.lane)
+
                 response_text = getattr(response, "text", None)
 
                 if not response_text:
@@ -1075,24 +1080,30 @@ class GeminiProvider(LLMProvider):
                 lane_sem = _get_lane_semaphore(self.lane, self.max_concurrency)
                 model_sem = _get_model_semaphore(model, self.max_concurrency)
                 last_usage: dict[str, Any] | None = None
-                with lane_sem:
-                    with model_sem:
-                        stream = self.client.models.generate_content_stream(
-                            model=model,
-                            contents=contents,
-                            config=config,
-                        )
-                        for chunk in stream:
-                            chunk_usage = _usage_dict(chunk)
-                            if chunk_usage:
-                                last_usage = chunk_usage
-                            chunk_text = getattr(chunk, "text", None)
+                last_usage_chunk: Any = None
+                try:
+                    with lane_sem:
+                        with model_sem:
+                            stream = self.client.models.generate_content_stream(
+                                model=model,
+                                contents=contents,
+                                config=config,
+                            )
+                            for chunk in stream:
+                                chunk_usage = _usage_dict(chunk)
+                                if chunk_usage:
+                                    last_usage = chunk_usage
+                                    last_usage_chunk = chunk
+                                chunk_text = getattr(chunk, "text", None)
 
-                            if not chunk_text:
-                                continue
+                                if not chunk_text:
+                                    continue
 
-                            received_text = True
-                            yield chunk_text
+                                received_text = True
+                                yield chunk_text
+                finally:
+                    # Also when the reader stops early: those tokens were used.
+                    record_gemini(last_usage_chunk, model, step=self.lane)
 
                 if last_usage:
                     self.last_call_metrics["input_tokens"] = int(last_usage.get("input_tokens") or 0)
@@ -1294,6 +1305,7 @@ def create_research_provider(
 ) -> GeminiProvider:
     """Create or reuse a pooled GeminiProvider configured for research workflows."""
     from research_core.config import PlatformSettings
+    from research_core.providers.llm.gemini_with_backup import GeminiWithBackupProvider
 
     llm = PlatformSettings.from_env().llm
     selected_model = model_override or (
@@ -1308,7 +1320,7 @@ def create_research_provider(
             else llm.effective_research_fallback_model
         )
     )
-    return GeminiProvider(
+    return GeminiWithBackupProvider(
         model=selected_model,
         fallback_model=selected_fallback,
         max_retries=llm.max_retries,

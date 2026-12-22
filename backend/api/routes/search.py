@@ -1,5 +1,6 @@
 import copy
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import date, datetime
 from uuid import UUID
 
@@ -27,16 +28,16 @@ from database.research_session_repository import (
     create_search_session,
     set_generated_title,
 )
-from search.document_search_service import search_research_papers
-from search.table_display import build_table_display
-from search.session_titles import fallback_title, generate_session_title
-from search.search_cache import (
+from retrieval.pipeline import search_research_papers
+from retrieval.table_display import build_table_display
+from summarization.session_titles import fallback_title, generate_session_title
+from retrieval.cache import (
     cache_document_summary,
     cache_search_result,
     get_cached_document_summary,
     get_cached_search_result,
 )
-from search.search_summarizer import (
+from summarization.summarizer import (
     build_summary,
     load_full_document_evidence,
 )
@@ -237,10 +238,18 @@ def _build_summaries(query, document_results, table_results, total_results):
             )
 
     workers = max(1, min(4, 1 + len(per_doc_jobs)))
+    # copy_context: worker threads keep the request's token-usage action.
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        overall_future = executor.submit(build_overall)
+        overall_future = executor.submit(copy_context().run, build_overall)
         per_doc_futures = [
-            executor.submit(build_per_document, doc_id, paper, doc_tables, doc_evidence)
+            executor.submit(
+                copy_context().run,
+                build_per_document,
+                doc_id,
+                paper,
+                doc_tables,
+                doc_evidence,
+            )
             for doc_id, paper, doc_tables, doc_evidence in per_doc_jobs
         ]
         summary = overall_future.result()

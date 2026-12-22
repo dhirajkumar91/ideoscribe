@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 from api.routes.figures import serialize_figure
 from database.figure_repository import lexical_figure_search
-from search.document_search_service import search_research_papers
-from search.relevance_gating import has_visual_intent, is_relevant_figure
+from retrieval.pipeline import search_research_papers
+from retrieval.gating import has_visual_intent, is_relevant_figure
 
 
 def _figure(figure_id, document_id="doc-a", number=1, **extra):
@@ -84,7 +84,7 @@ def _search(figures, passages, cited=None):
     ]
     with (
         patch(
-            "search.document_search_service.search_document_content",
+            "retrieval.pipeline.search_document_content",
             return_value={
                 "chunks": CHUNKS,
                 "tables": [],
@@ -92,20 +92,20 @@ def _search(figures, passages, cited=None):
             },
         ),
         patch(
-            "search.document_search_service.rerank_chunks",
+            "retrieval.pipeline.rerank_chunks",
             return_value=[{**CHUNKS[0], "reranker_score": 6.0, "reranker_rank": 1}],
         ),
-        patch("search.document_search_service.rerank_tables", return_value=[]),
-        patch("search.document_search_service.rerank_figures", return_value=reranked_figures),
+        patch("retrieval.pipeline.rerank_tables", return_value=[]),
+        patch("retrieval.pipeline.rerank_figures", return_value=reranked_figures),
         patch(
-            "search.document_search_service.rerank_documents",
+            "retrieval.pipeline.rerank_documents",
             return_value=[{"document_id": "doc-a", "document_header_reranker_score": 5.0}],
         ),
-        patch("search.document_search_service.get_document_summary_fallbacks", return_value={}),
-        patch("search.document_search_service.get_original_pages_for_chunks", return_value={}),
-        patch("search.document_search_service.get_original_passages", return_value=passages),
-        patch("search.document_search_service.filter_relevant_passages", side_effect=lambda p, limit: p[:limit]),
-        patch("search.document_search_service.get_figures_by_number", return_value=cited or {}) as lookup,
+        patch("retrieval.pipeline.get_document_summary_fallbacks", return_value={}),
+        patch("retrieval.pipeline.get_original_pages_for_chunks", return_value={}),
+        patch("retrieval.pipeline.get_original_passages", return_value=passages),
+        patch("retrieval.pipeline.filter_relevant_passages", side_effect=lambda p, limit: p[:limit]),
+        patch("retrieval.pipeline.get_figures_by_number", return_value=cited or {}) as lookup,
     ):
         result = search_research_papers(
             query="learning curve accuracy",
@@ -156,12 +156,12 @@ def test_cited_figures_respect_the_per_paper_limit_and_do_not_duplicate():
 def test_search_without_figures_key_still_works():
     with (
         patch(
-            "search.document_search_service.search_document_content",
+            "retrieval.pipeline.search_document_content",
             return_value={"chunks": [], "tables": []},
         ),
-        patch("search.document_search_service.rerank_chunks", return_value=[]),
-        patch("search.document_search_service.rerank_tables", return_value=[]),
-        patch("search.document_search_service.get_original_pages_for_chunks", return_value={}),
+        patch("retrieval.pipeline.rerank_chunks", return_value=[]),
+        patch("retrieval.pipeline.rerank_tables", return_value=[]),
+        patch("retrieval.pipeline.get_original_pages_for_chunks", return_value={}),
     ):
         result = search_research_papers(query="anything at all", limit=3)
     assert result["relevant_figures"] == []

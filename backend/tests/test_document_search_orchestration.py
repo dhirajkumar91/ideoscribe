@@ -1,8 +1,8 @@
 
 from unittest.mock import Mock, call, patch
 
-from search.document_search_service import search_research_papers
-from search.semantic_search_service import diversify_chunks_by_document
+from retrieval.pipeline import search_research_papers
+from retrieval.fusion import diversify_chunks_by_document
 
 
 def test_cross_encoder_reranking_happens_before_diversification():
@@ -62,36 +62,36 @@ def test_cross_encoder_reranking_happens_before_diversification():
 
     with (
         patch(
-            "search.document_search_service.search_document_content",
+            "retrieval.pipeline.search_document_content",
             return_value={
                 "chunks": retrieved_candidates,
                 "tables": [],
             },
         ),
         patch(
-            "search.document_search_service.rerank_chunks",
+            "retrieval.pipeline.rerank_chunks",
         ) as mock_rerank,
         patch(
-            "search.document_search_service.rerank_tables",
+            "retrieval.pipeline.rerank_tables",
             return_value=[],
         ),
         patch(
-            "search.document_search_service.rerank_documents",
+            "retrieval.pipeline.rerank_documents",
             return_value=[
                 {"document_id": "doc-b", "document_header_reranker_score": 5.0},
                 {"document_id": "doc-a", "document_header_reranker_score": 4.0},
             ],
         ),
         patch(
-            "search.document_search_service.get_document_summary_fallbacks",
+            "retrieval.pipeline.get_document_summary_fallbacks",
             return_value={},
         ),
         patch(
-            "search.document_search_service.diversify_chunks_by_document",
+            "retrieval.pipeline.diversify_chunks_by_document",
             wraps=diversify_chunks_by_document,
         ) as mock_diversify,
         patch(
-            "search.document_search_service.get_original_pages_for_chunks",
+            "retrieval.pipeline.get_original_pages_for_chunks",
             return_value={},
         ),
     ):

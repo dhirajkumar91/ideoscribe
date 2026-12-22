@@ -4,10 +4,10 @@ import json
 from unittest.mock import patch
 
 import pytest
-import search.search_summarizer as summarizer
+import summarization.summarizer as summarizer
 from key_pool import KeyPool
 
-from search.search_summarizer import (
+from summarization.summarizer import (
     STATUS_EXTRACTIVE,
     STATUS_GENERATED,
     STATUS_NO_RESULTS,
@@ -262,7 +262,7 @@ def model_response():
     class _Response:
         text = json.dumps(MODEL_SUMMARY)
 
-    return _Response(), "gemini-3.8-flash"
+    return _Response()
 
 
 @pytest.fixture
@@ -332,23 +332,23 @@ def test_score_chunk_relevance_prefers_query_matches():
 def test_summary_uses_full_document_content(monkeypatch, model_response, full_doc_evidence):
     """The summarizer should load and use full stored chunks, not just snippets."""
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
+        "summarization.summarizer._run_with_timeout",
         lambda client, model, contents: model_response,
     )
 
@@ -385,24 +385,24 @@ def test_summary_strips_uncitable_hallucinations(monkeypatch, model_response, fu
         text = json.dumps(lying_summary)
 
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
-        lambda client, model, contents: (_Response(), "gemini-3.8-flash"),
+        "summarization.summarizer._run_with_timeout",
+        lambda client, model, contents: _Response(),
     )
 
     summary = build_summary(
@@ -426,24 +426,24 @@ def test_citations_deduplicated_and_word_boundary(monkeypatch, full_doc_evidence
         text = json.dumps(dupe_summary)
 
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
-        lambda client, model, contents: (_Response(), "gemini-3.8-flash"),
+        "summarization.summarizer._run_with_timeout",
+        lambda client, model, contents: _Response(),
     )
 
     summary = build_summary(
@@ -476,23 +476,23 @@ def test_summary_model_failure_falls_back_to_smart_extractive(
     monkeypatch, full_doc_evidence
 ):
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
+        "summarization.summarizer._run_with_timeout",
         lambda client, model, contents: (_ for _ in ()).throw(
             RuntimeError("model exploded")
         ),
@@ -524,7 +524,7 @@ def test_summary_model_failure_falls_back_to_smart_extractive(
 
 
 def test_summary_unconfigured_model_falls_back_to_extractive(monkeypatch, full_doc_evidence):
-    import search.search_summarizer as summarizer
+    import summarization.summarizer as summarizer
 
     original_key = summarizer.API_KEY
     original_groq_key = summarizer.GROQ_API_KEY
@@ -532,13 +532,13 @@ def test_summary_unconfigured_model_falls_back_to_extractive(monkeypatch, full_d
     summarizer.GROQ_API_KEY = None
     try:
         monkeypatch.setattr(
-            "search.search_summarizer.get_document_chunks",
+            "summarization.summarizer.get_document_chunks",
             lambda document_ids, limit_per_document=None: {
                 document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
             } if document_ids and document_ids[0] in full_doc_evidence else {},
         )
         monkeypatch.setattr(
-            "search.search_summarizer.get_document_tables",
+            "summarization.summarizer.get_document_tables",
             lambda document_ids: {
                 document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
             } if document_ids and document_ids[0] in full_doc_evidence else {},
@@ -599,24 +599,24 @@ def test_groq_primary_path_when_key_set(monkeypatch, full_doc_evidence, groq_res
     monkeypatch.setattr(summarizer, "GROQ_API_KEY", "test-groq-key")
     monkeypatch.setattr(summarizer, "GROQ_KEY_POOL", KeyPool(["test-groq-key"]))
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: groq_response,
     )
     # Gemini should NOT be called.
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
+        "summarization.summarizer._run_with_timeout",
         lambda client, model, contents: (_ for _ in ()).throw(
             RuntimeError("gemini should not be called")
         ),
@@ -633,23 +633,23 @@ def test_groq_primary_path_when_key_set(monkeypatch, full_doc_evidence, groq_res
 def test_groq_to_gemini_fallback_on_429(monkeypatch, full_doc_evidence, model_response):
     """When Groq fails (e.g. 429), fall back to Gemini secondary."""
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("429 rate limited")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
+        "summarization.summarizer._run_with_timeout",
         lambda client, model, contents: model_response,
     )
 
@@ -665,23 +665,23 @@ def test_both_providers_fail_falls_to_extractive(
 ):
     """When both Groq and Gemini fail, fall back to extractive."""
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq down")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
+        "summarization.summarizer._run_with_timeout",
         lambda client, model, contents: (_ for _ in ()).throw(
             RuntimeError("gemini down")
         ),
@@ -772,23 +772,23 @@ def test_no_unavailable_when_llm_fails_and_results_exist(
     """When total_results > 0 and the LLM fails, status must be 'extractive',
     never 'unavailable'."""
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
+        "summarization.summarizer._run_with_timeout",
         lambda client, model, contents: (_ for _ in ()).throw(
             RuntimeError("model exploded")
         ),
@@ -803,7 +803,7 @@ def test_no_unavailable_when_llm_fails_and_results_exist(
 
 def test_unavailable_only_when_summarization_disabled(monkeypatch):
     """status 'unavailable' should only appear when SUMMARIZATION_ENABLED=false."""
-    import search.search_summarizer as summarizer
+    import summarization.summarizer as summarizer
 
     original_enabled = summarizer.SUMMARIZATION_ENABLED
     summarizer.SUMMARIZATION_ENABLED = False
@@ -822,23 +822,23 @@ def test_two_stage_extractive_produces_all_sections(
     """Extractive fallback must produce all four substantive sections with
     real content (no boilerplate filler)."""
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_chunks",
+        "summarization.summarizer.get_document_chunks",
         lambda document_ids, limit_per_document=None: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["chunks"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer.get_document_tables",
+        "summarization.summarizer.get_document_tables",
         lambda document_ids: {
             document_ids[0]: full_doc_evidence[document_ids[0]]["tables"]
         } if document_ids and document_ids[0] in full_doc_evidence else {},
     )
     monkeypatch.setattr(
-        "search.search_summarizer._generate_with_groq",
+        "summarization.summarizer._generate_with_groq",
         lambda prompt, **_: (_ for _ in ()).throw(RuntimeError("groq unavailable")),
     )
     monkeypatch.setattr(
-        "search.search_summarizer._run_with_timeout",
+        "summarization.summarizer._run_with_timeout",
         lambda client, model, contents: (_ for _ in ()).throw(
             RuntimeError("model down")
         ),

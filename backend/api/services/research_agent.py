@@ -56,12 +56,13 @@ def build_general_agent(
     from research_core.agents.graph import create_research_agent
     from research_core.agents.runtime import ResearchAgentRuntime
     from research_core.config import PlatformSettings
-    from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
+    from research_core.providers.llm.gemini import create_research_provider
+    from research_core.providers.llm.gemini_with_backup import GeminiWithBackupProvider
 
     llm = PlatformSettings.from_env().llm
     use_fast_lane = not web_search_enabled
     provider = (
-        GeminiProvider(
+        GeminiWithBackupProvider(
             model=llm.effective_fast_chat_model,
             fallback_model=llm.effective_fast_chat_fallback_model,
             max_retries=llm.max_retries,

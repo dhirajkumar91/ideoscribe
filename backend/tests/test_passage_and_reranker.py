@@ -1,11 +1,11 @@
 
-from search.cross_encoder_reranker import (
+from retrieval.reranker import (
     _build_document_text,
     _build_passage_text,
     _build_table_text,
     rerank_chunks,
 )
-from search.document_search_service import get_original_passages
+from retrieval.pipeline import get_original_passages
 
 
 def test_build_passage_text_dehyphenates_and_bounds_length():
@@ -95,7 +95,7 @@ def test_reranker_skips_invalid_candidates_before_applying_top_k(monkeypatch):
             return [1.5, 3.5]
 
     monkeypatch.setattr(
-        "search.cross_encoder_reranker._get_model",
+        "retrieval.reranker._get_model",
         lambda: FakeModel(),
     )
 
@@ -170,7 +170,7 @@ def test_reranker_preserves_metadata_and_does_not_mutate_candidates(
             return [2.75]
 
     monkeypatch.setattr(
-        "search.cross_encoder_reranker._get_model",
+        "retrieval.reranker._get_model",
         lambda: FakeModel(),
     )
 
