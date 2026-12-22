@@ -8,6 +8,7 @@ from research_core.exceptions import AnalysisParsingError
 
 
 def _candidate(text: str) -> str:
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.I | re.S).strip()
     text = re.sub(r"^\s*```(?:json)?\s*", "", text, flags=re.I)
     text = re.sub(r"\s*```\s*$", "", text)
     start = next((i for i, char in enumerate(text) if char in "[{"), None)

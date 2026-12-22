@@ -11,8 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from research_core.agents.registry import ResearchTool, ResearchToolRegistry
 from research_core.agents.state import ResearchAgentState
-from research_core.exceptions import ResearchCoreError
+from research_core.exceptions import AnalysisParsingError, ResearchCoreError
 from research_core.services.web_search import WebSearchError
+from research_core.utils.json_parser import parse_json_response
 
 logger = logging.getLogger(__name__)
 
@@ -359,9 +360,12 @@ def _context_prompt(
         "cite sources inline using the exact global indices [index] from GLOBAL SOURCE LEDGER and list them using '[index] Source title — domain (URL)' with ONLY URLs returned by web_search, "
         "and never invent URLs or sources if web_search returns no usable results or fails."
         if has_web_search
-        else " When calling any tool, output action='tool', set tool_name to the exact tool name from AVAILABLE TOOLS, "
-        "and encode ONLY arguments declared in that tool's parameters schema as a valid JSON object string in arguments_json; "
-        "omit parameters belonging to other tools, and when action='final', set tool_name='' and arguments_json='{}'."
+        else (
+            ' When calling any tool, output a JSON object with exact keys {"action": "tool" | "final", "tool_name": str, "arguments_json": str, "response": str, "user_status": str}. '
+            "Set action='tool', tool_name to the exact tool name from AVAILABLE TOOLS, "
+            "and encode ONLY arguments declared in that tool's parameters schema as a valid JSON object string in arguments_json; "
+            "omit parameters belonging to other tools, and when action='final', set tool_name='', arguments_json='{}', and write the complete user-facing answer in response."
+        )
     )
 
     status_instruction = ""
@@ -383,6 +387,32 @@ def _context_prompt(
         else ""
     )
 
+    compact_observations: list[dict[str, Any]] = []
+    for obs in observations:
+        if not isinstance(obs, dict):
+            compact_observations.append(obs)
+            continue
+        item = dict(obs)
+        raw_res = item.get("result")
+        if raw_res is not None:
+            res_str = raw_res if isinstance(raw_res, str) else json.dumps(raw_res, ensure_ascii=False, default=str)
+            if len(res_str) > 2200:
+                item["result"] = res_str[:2200] + "... [truncated for context budget]"
+        compact_observations.append(item)
+
+    compact_tools = [
+        {
+            "name": tool["name"],
+            "description": str(tool.get("description") or "")[:110],
+            "params": {
+                k: (v.get("type", "any") if isinstance(v, dict) else "any")
+                for k, v in ((tool.get("parameters") or {}).get("properties") or {}).items()
+            },
+            "required": (tool.get("parameters") or {}).get("required") or [],
+        }
+        for tool in registry.descriptions()
+    ]
+
     return (
         system_instruction + " "
         "Never expose private chain-of-thought. "
@@ -390,7 +420,7 @@ def _context_prompt(
         + web_instruction
         + status_instruction
         + "\n\nAVAILABLE TOOLS:\n"
-        + json.dumps(registry.descriptions(), ensure_ascii=False)
+        + json.dumps(compact_tools, ensure_ascii=False)
         + "\n\nAUTHORIZED CONTEXT:\n"
         + json.dumps(
             state.get("context") or {},
@@ -401,7 +431,7 @@ def _context_prompt(
         + json.dumps(history, ensure_ascii=False)
         + "\n\nTOOL OBSERVATIONS:\n"
         + json.dumps(
-            observations,
+            compact_observations,
             ensure_ascii=False,
             default=str,
         )
@@ -511,8 +541,8 @@ def create_research_agent(
 
         try:
             assert result is not None
-            decision = AgentDecision.model_validate_json(result.text)
-        except (ValidationError, ValueError) as exc:
+            decision = AgentDecision.model_validate(parse_json_response(result.text))
+        except (ValidationError, ValueError, AnalysisParsingError) as exc:
             logger.warning(
                 "Invalid agent decision: %s",
                 type(exc).__name__,

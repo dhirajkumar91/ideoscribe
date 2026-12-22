@@ -313,19 +313,55 @@ class HypothesisService:
             raise ResearchInputValidationError("Invalid hypothesis update", validation_errors=validation_issues(exc)) from exc
 
         payload = existing.model_dump()
-        for field in (
+        content_fields = (
             "title",
             "problem_statement",
             "hypothesis_statement",
             "expected_outcome",
             "assumptions",
             "validation_criteria",
+        )
+        changed_fields: list[str] = []
+        for field in (
+            *content_fields,
             "status",
             "review_notes",
         ):
             val = getattr(update, field)
             if val is not None:
-                payload[field] = val.strip() if isinstance(val, str) else val
+                norm = val.strip() if isinstance(val, str) else val
+                if field in content_fields and norm != payload.get(field):
+                    changed_fields.append(field)
+                payload[field] = norm
         if update.measurable_variables is not None:
-            payload["measurable_variables"] = _normalize_variables(update.measurable_variables)
+            norm_vars = _normalize_variables(update.measurable_variables)
+            if norm_vars != payload.get("measurable_variables"):
+                changed_fields.append("measurable_variables")
+            payload["measurable_variables"] = norm_vars
+        if changed_fields:
+            from research_core.services.copilot.revision_engine import (
+                RevisionComparisonService,
+                build_revision_history_entry,
+            )
+
+            prev_snapshot = RevisionComparisonService.extract_snapshot(
+                "hypothesis", existing.model_dump()
+            )
+            new_version = int(existing.version or 1) + 1
+            history = list(existing.version_history or [])
+            history.append(
+                build_revision_history_entry(
+                    previous_version=int(existing.version or 1),
+                    new_version=new_version,
+                    previous_content=prev_snapshot,
+                    changed_fields=changed_fields,
+                    source="manual_edit",
+                    summary=f"Manual update to {', '.join(changed_fields)}",
+                    prior_status=existing.status,
+                )
+            )
+            payload["version"] = new_version
+            payload["version_history"] = history
+            if update.status is None or existing.status == "approved":
+                payload["status"] = "proposed"
         return HypothesisData.model_validate(payload)

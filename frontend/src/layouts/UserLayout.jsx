@@ -7,6 +7,7 @@ import { GuestHeaderActions, GuestSidebarPrompt } from '../components/GuestPromp
 import { useAuth } from '../auth/authContext'
 import useDocumentTitle from '../hooks/useDocumentTitle'
 import ThemeToggle from '../components/ThemeToggle'
+import TokenUsageIndicator from '../components/TokenUsageIndicator'
 import BrandMark, { BrandLockup, BRAND_INK } from '../components/BrandMark'
 import ConfirmDialog from '../components/ConfirmDialog'
 import ChatSearchDialog from '../components/ChatSearchDialog'
@@ -653,6 +654,7 @@ export default function UserLayout() {
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 <span className="hidden sm:inline">Research Agent</span>
               </div>
+              {!isGuest && <TokenUsageIndicator projectId={projectId || null} scope={projectId ? 'project' : 'general'} />}
               <ThemeToggle />
               {/* An open saved chat can be shared as a read-only link */}
               {!isGuest && chatId && (

@@ -66,3 +66,7 @@ class AnalysisNotFoundError(ResearchCoreError):
 
 class InsufficientAnalysisInputError(ResearchCoreError):
     """There are not enough valid analyses for the requested operation."""
+
+
+class RevisionConflictError(ResearchCoreError):
+    """An artifact was modified concurrently since the revision proposal was created."""

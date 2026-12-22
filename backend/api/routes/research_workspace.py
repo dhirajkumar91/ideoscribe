@@ -26,8 +26,8 @@ from api.schemas.research_workspace import (
 )
 from database.session import DATABASE_URL
 from research_core.config import PlatformSettings
-from research_core.exceptions import DocumentValidationError, ResearchCoreError
-from research_core.providers.llm.gemini import GeminiProvider
+from research_core.exceptions import DocumentValidationError, ProviderConfigurationError, ProviderGenerationError, ResearchCoreError
+from research_core.providers.llm.errors import ClassifiedProviderError, redact_secrets
 from research_core.services.chat import (
     ChatExecutionDispatcher,
     ChatIntentRouter,
@@ -36,6 +36,7 @@ from research_core.services.chat import (
     ChatRoutingContext,
     DirectChatService,
     LazyContextLoader,
+    ResearchChatOrchestrator,
     generate_instant_response,
     invalidate_project_context_cache,
 )
@@ -697,15 +698,30 @@ def stream_chat(conversation_id: str, body: ChatRequest,
 
     def events() -> Iterator[str]:
         complete = False
+        persisted = False
         assistant_parts: list[str] = []
         selected_tools: list[str] = []
         web_sources: list[dict] = []
         final_status = "completed"
         correlation_id = str(uuid4())
         task_id: str | None = None
+        routing_meta: dict[str, Any] = {
+            "correlation_id": correlation_id,
+            "conversation_id": conversation_id,
+            "selected_supervisor": "master_supervisor" if effective_route != ChatRoute.INSTANT else None,
+            "selected_specialist": None,
+            "selected_provider": "deterministic" if effective_route == ChatRoute.INSTANT else None,
+            "selected_model": "instant" if effective_route == ChatRoute.INSTANT else None,
+            "routing_reason": decision.reason,
+            "fallback_attempts": 0,
+            "provider_latency_ms": None,
+            "token_usage": None,
+        }
         yield _sse("message_start", {
             "execution_id": execution_id,
             "user_message_id": user_message["id"],
+            "correlation_id": correlation_id,
+            "conversation_id": conversation_id,
             "route": tracker.route,
             "route_reason": decision.reason,
         })
@@ -714,6 +730,20 @@ def stream_chat(conversation_id: str, body: ChatRequest,
             nonlocal final_status, web_sources, task_id
             ev_name = event["event"]
             ev_data = event.get("data") or {}
+            for key in (
+                "selected_supervisor",
+                "selected_specialist",
+                "selected_provider",
+                "selected_model",
+                "routing_reason",
+                "fallback_attempts",
+                "provider_latency_ms",
+                "token_usage",
+            ):
+                if ev_data.get(key) is not None:
+                    routing_meta[key] = ev_data[key]
+            if ev_data.get("task_id"):
+                task_id = str(ev_data["task_id"])
             if ev_name == "message_delta":
                 content = ev_data.get("content", "")
                 if content and "llm_first_token" not in tracker.timestamps:
@@ -723,8 +753,6 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                 final_status = ev_data.get("status", "completed")
                 if ev_data.get("sources"):
                     web_sources = list(ev_data["sources"])
-                if ev_data.get("task_id"):
-                    task_id = str(ev_data["task_id"])
             elif ev_name == "tool_result":
                 tracker.tool_call_count += 1
                 selected_tools.append(ev_data.get("tool", ""))
@@ -772,46 +800,48 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                             if not _CHECKPOINTER_READY:
                                 checkpointer.setup()
                                 _CHECKPOINTER_READY = True
-                    if scope == "general":
-                        runtime = agent_service_mod.build_general_agent(
-                            web_search_enabled=persisted_web_search,
-                            checkpointer=checkpointer,
-                            cancel_event=cancel_event,
-                        )
-                        context = {}
-                    else:
-                        runtime, _chat_repo, context = agent_service_mod.build_project_agent(
-                            owner_id=owner_id,
-                            project=project,
-                            scope=scope,
-                            selected_paper_ids=conversation.get("selected_paper_ids", []),
-                            web_search_enabled=persisted_web_search,
-                            checkpointer=checkpointer,
-                            cancel_event=cancel_event,
-                            active_gap=active_gap,
-                            **(
-                                {"intent_message": body.message}
-                                if getattr(agent_service_mod.build_project_agent, "__module__", "") == "api.services.research_agent"
-                                else {}
-                            ),
-                        )
-                    tracker.llm_call_count += 1
-                    for event in runtime.stream(body.message, context=context, history=history, thread_id=conversation_id, cancel_event=cancel_event):
+                    orchestrator = ResearchChatOrchestrator()
+                    for event in orchestrator.stream_chat_turn(
+                        owner_id=owner_id,
+                        conversation_id=conversation_id,
+                        correlation_id=correlation_id,
+                        message=body.message,
+                        scope=scope,
+                        conversation=conversation,
+                        project=project,
+                        history=history,
+                        loaded_papers=loaded.get("context", {}).get("cached_papers_summary") if isinstance(loaded.get("context"), dict) else None,
+                        active_gap=active_gap,
+                        web_search_enabled=persisted_web_search,
+                        ui_action=body.ui_action,
+                        checkpointer=checkpointer,
+                        cancel_event=cancel_event,
+                        agent_service_mod=agent_service_mod,
+                        tracker=tracker,
+                        enable_db_telemetry=isinstance(repo, PostgresResearchChatRepository),
+                    ):
                         yield from _forward_event(event)
                 tracker.mark("llm_completed")
 
             answer = "".join(assistant_parts)
-            assistant_metadata: dict = {"execution_id": execution_id, "route": tracker.route}
+            assistant_metadata: dict = {
+                "execution_id": execution_id,
+                "route": tracker.route,
+                "execution_status": final_status,
+                **{k: v for k, v in routing_meta.items() if v is not None},
+            }
             if web_sources:
                 assistant_metadata["sources"] = web_sources
             if task_id:
                 assistant_metadata["task_id"] = task_id
-            assistant = _persist_assistant_turn(
-                answer,
-                status=final_status,
-                metadata=assistant_metadata,
-                selected_tools=selected_tools,
-            )
+            if not persisted:
+                assistant = _persist_assistant_turn(
+                    answer,
+                    status=final_status,
+                    metadata=assistant_metadata,
+                    selected_tools=selected_tools,
+                )
+                persisted = True
             tracker.mark("response_completed")
             tracker.log_summary(conversation_id=conversation_id, execution_id=execution_id)
             complete = True
@@ -820,7 +850,9 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                 "message_id": assistant["id"],
                 "content": answer,
                 "status": final_status,
+                "execution_status": final_status,
                 "route": tracker.route,
+                **{k: v for k, v in routing_meta.items() if v is not None},
             }
             if web_sources:
                 complete_payload["sources"] = web_sources
@@ -831,38 +863,57 @@ def stream_chat(conversation_id: str, body: ChatRequest,
             yield _sse("message_complete", complete_payload)
         except GeneratorExit:
             cancel_event.set()
-            tracker.error_category = "cancelled"
-            tracker.mark("response_completed")
-            tracker.log_summary(conversation_id=conversation_id, execution_id=execution_id)
-            cancelled_metadata = {"execution_id": execution_id, "partial": True, "route": tracker.route}
-            if web_sources:
-                cancelled_metadata["sources"] = web_sources
-            assistant = _persist_assistant_turn(
-                "".join(assistant_parts),
-                status="cancelled",
-                metadata=cancelled_metadata,
-                selected_tools=selected_tools,
-            )
+            if not persisted:
+                tracker.error_category = "cancelled"
+                tracker.mark("response_completed")
+                tracker.log_summary(conversation_id=conversation_id, execution_id=execution_id)
+                cancelled_metadata = {
+                    "execution_id": execution_id,
+                    "partial": True,
+                    "route": tracker.route,
+                    "execution_status": "cancelled",
+                    **{k: v for k, v in routing_meta.items() if v is not None},
+                }
+                if web_sources:
+                    cancelled_metadata["sources"] = web_sources
+                assistant = _persist_assistant_turn(
+                    "".join(assistant_parts),
+                    status="cancelled",
+                    metadata=cancelled_metadata,
+                    selected_tools=selected_tools,
+                )
+                persisted = True
             raise
         except Exception as exc:
-            from research_core.exceptions import ProviderGenerationError
-
             diag = getattr(exc, "diagnostics", None) if isinstance(exc, ProviderGenerationError) else None
             diag = diag if isinstance(diag, dict) else {}
-            error_category = str(diag.get("provider_error_classification") or "agent_execution_failed")
+            if isinstance(exc, ClassifiedProviderError):
+                error_category = exc.category
+                retryable = bool(exc.retryable)
+            elif isinstance(exc, ProviderConfigurationError):
+                error_category = "provider_unconfigured"
+                retryable = False
+            else:
+                error_category = str(diag.get("provider_error_classification") or "agent_execution_failed")
+                retryable = bool(diag.get("retryable", error_category in {"rate_limited", "transient_server_error", "network_or_dns_failure", "timeout", "provider_timeout", "connection_error"}))
             tracker.error_category = error_category
             tracker.mark("response_completed")
             tracker.log_summary(conversation_id=conversation_id, execution_id=execution_id)
-            retryable = bool(diag.get("retryable", error_category in {"rate_limited", "transient_server_error", "network_or_dns_failure", "timeout"}))
             safe_messages = {
                 "invalid_structured_output_schema": "The AI structured output schema was rejected by the model provider. Retry with a simpler query or report reference.",
                 "invalid_model_request": "The AI model rejected the request parameters.",
+                "invalid_model": "Configured model is unavailable or invalid on the selected provider.",
                 "authentication_failed": "AI provider authentication failed. Check server API key configuration.",
+                "provider_unconfigured": redact_secrets(str(exc))[:300] or "Required AI provider is not configured on this server.",
                 "daily_quota_exceeded": "Daily AI provider quota exceeded. Try again later or adjust model settings.",
+                "quota_exhausted": "AI provider quota exceeded for the current free-tier window. Retry later.",
                 "rate_limited": "AI provider rate limit reached. Wait briefly and retry.",
                 "transient_server_error": "The AI provider experienced a temporary service error. Retry shortly.",
+                "provider_unavailable": "The selected AI provider is temporarily unavailable. Retry shortly.",
                 "network_or_dns_failure": "Could not connect to the AI provider (network or DNS resolution failure). Verify connectivity and retry.",
+                "connection_error": "Could not connect to the AI provider. Verify network connectivity and retry.",
                 "timeout": "The AI provider request timed out. Retry shortly.",
+                "provider_timeout": "The AI provider request timed out. Retry shortly.",
                 "malformed_model_response": "The AI provider returned an empty or malformed response. Please retry.",
             }
             safe_user_message = safe_messages.get(
@@ -882,16 +933,20 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                 "error_category": error_category,
                 "retryable": retryable,
                 "partial": bool(assistant_content),
+                "execution_status": "failed",
+                **{k: v for k, v in routing_meta.items() if v is not None},
             }
             if web_sources:
                 failed_metadata["sources"] = web_sources
-            assistant = _persist_assistant_turn(
-                assistant_content,
-                status="failed",
-                metadata=failed_metadata,
-                error_code=error_category.upper()[:60],
-                selected_tools=selected_tools,
-            )
+            if not persisted:
+                assistant = _persist_assistant_turn(
+                    assistant_content,
+                    status="failed",
+                    metadata=failed_metadata,
+                    error_code=error_category.upper()[:60],
+                    selected_tools=selected_tools,
+                )
+                persisted = True
             error_payload = {
                 "execution_id": execution_id,
                 "code": error_category.upper(),
@@ -900,6 +955,9 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                 "correlation_id": correlation_id,
                 "retryable": retryable,
                 "can_resume": bool(assistant_content) or retryable,
+                "selected_supervisor": routing_meta.get("selected_supervisor"),
+                "selected_provider": routing_meta.get("selected_provider"),
+                "selected_model": routing_meta.get("selected_model"),
             }
             if web_sources:
                 error_payload["sources"] = web_sources
