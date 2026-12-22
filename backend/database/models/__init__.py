@@ -89,6 +89,15 @@ from database.models.candidate_copilot import (
     CandidateEvidenceReference,
     CandidateRevisionProposal,
 )
+from database.models.multi_agent import (
+    AgentProviderUsage,
+    AgentTask,
+    AgentTaskEvent,
+    PaperAnalysisBatch,
+    PaperAnalysisBatchItem,
+    ResearchContextPackage,
+    ResearchContextPackageVersion,
+)
 
 __all__ = [
     "Document",
