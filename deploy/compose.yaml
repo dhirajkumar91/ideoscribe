@@ -20,6 +20,9 @@ x-api: &api
     DB_PORT: "5432"
     XDG_DATA_HOME: /data
     RESEARCH_GAP_CONFIG_FILE: /data/research_gap_config.json
+    # Limited even when .env does not mention it. Set 0 there for no limit.
+    AI_DAILY_TOKENS_PER_USER: ${AI_DAILY_TOKENS_PER_USER:-100000}
+    AI_DAILY_TOKENS_PER_GUEST: ${AI_DAILY_TOKENS_PER_GUEST:-30000}
   logging: *logging
 
 services:

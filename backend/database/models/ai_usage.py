@@ -18,6 +18,8 @@ class AIUsage(Base):
     # Every call caused by one user action (one search, one PDF) shares this ID.
     action_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     action: Mapped[str] = mapped_column(String(100), nullable=False)
+    # User ID, "guest:..." (scrambled IP address), or empty outside a request.
+    used_by: Mapped[str | None] = mapped_column(String(80))
     step: Mapped[str] = mapped_column(String(50), nullable=False)
     provider: Mapped[str] = mapped_column(String(30), nullable=False)
     model: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -32,4 +34,5 @@ class AIUsage(Base):
     __table_args__ = (
         Index("ix_ai_usage_created_at", "created_at"),
         Index("ix_ai_usage_action_id", "action_id"),
+        Index("ix_ai_usage_used_by_created_at", "used_by", "created_at"),
     )

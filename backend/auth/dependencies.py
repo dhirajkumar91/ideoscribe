@@ -18,6 +18,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from auth.repository import user_for_token
 from database.models.user import ROLE_ADMIN
+from usage_tracking import set_current_user
 
 # Ensure backend/.env settings (including DEV_AUTH_BYPASS=true and APP_ENV=development)
 # are loaded before evaluating auth bypass dependencies.
@@ -76,6 +77,12 @@ def get_bearer_token(credentials: HTTPAuthorizationCredentials | None = Depends(
 
 
 def get_current_user(token: str = Depends(get_bearer_token)):
+    user = _user_for_request(token)
+    set_current_user(user)  # AI use in this request counts towards their daily limit
+    return user
+
+
+def _user_for_request(token):
     # Turning off token enforcement when dev auth bypass is enabled for fast local development.
     if is_dev_auth_bypass_enabled():
         if token == "dev-token":
@@ -100,6 +107,7 @@ def require_admin(user: dict = Depends(get_current_user)):
 def get_optional_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
     if credentials is None or not credentials.credentials:
         if is_dev_auth_bypass_enabled():
+            set_current_user(DEV_USER)
             return DEV_USER
         return None
     return get_current_user(get_bearer_token(credentials))

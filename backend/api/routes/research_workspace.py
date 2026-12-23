@@ -25,6 +25,7 @@ from api.schemas.research_workspace import (
     ChatRequest, ConversationCreateRequest, ConversationUpdateRequest,
     ProjectSyncRequest, ProjectResearchRequest, ResearchNoteRequest,
 )
+from auth.ai_limit import check_daily_ai_limit
 from database.session import DATABASE_URL
 from research_core.config import PlatformSettings
 from research_core.exceptions import DocumentValidationError, ProviderConfigurationError, ProviderGenerationError, ResearchCoreError
@@ -241,6 +242,7 @@ def analyze_project_paper(project_external_id: str, paper_id: str,
             saved = research_repo.get_paper_analysis(paper["analysis_id"])
             if saved:
                 return saved
+        check_daily_ai_limit()
         result = paper_service.analyze(paper["file_path"])
         repo.attach_analysis(paper_id, result.metadata.analysis_id)
         repo.attach_report(project["id"], result.metadata.analysis_id, "paper_analysis")
@@ -257,6 +259,7 @@ def analyze_project_gaps(project_external_id: str, body: ProjectResearchRequest,
     project = _project_or_404(repo, owner_id, project_external_id)
     if len(set(body.paper_ids)) != len(body.paper_ids):
         raise HTTPException(status_code=422, detail="Paper IDs must be distinct.")
+    check_daily_ai_limit()
     try:
         research_repo, paper_service, gap_service, _comparison, workflow = __import__("api.services.quick_tools", fromlist=["_services"])._services()
         papers = [repo.get_paper(project["id"], paper_id) for paper_id in body.paper_ids]
@@ -333,6 +336,7 @@ def compare_project_papers(project_external_id: str, body: ProjectResearchReques
     project = _project_or_404(repo, owner_id, project_external_id)
     if len(set(body.paper_ids)) < 2:
         raise HTTPException(status_code=422, detail="Select at least two distinct project papers.")
+    check_daily_ai_limit()
     try:
         _research_repo, paper_service, _gap, comparison_service, _workflow = __import__("api.services.quick_tools", fromlist=["_services"])._services()
         papers = [repo.get_paper(project["id"], paper_id) for paper_id in body.paper_ids]
@@ -540,6 +544,7 @@ def stream_chat(conversation_id: str, body: ChatRequest,
                 owner_id: str = Depends(required_client_id)):
     if os.getenv("RESEARCH_REPOSITORY_BACKEND", "postgres").strip().lower() != "postgres":
         raise HTTPException(status_code=503, detail="Project chat requires the PostgreSQL research repository.")
+    check_daily_ai_limit()  # before the message is saved
     tracker = ChatPerformanceTracker()
     tracker.mark("request_received")
     llm_cfg = PlatformSettings.from_env().llm

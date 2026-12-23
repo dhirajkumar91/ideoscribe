@@ -65,6 +65,13 @@ export async function getDocumentSummary(query, documentId, entryId = null) {
   })
 
   if (!response.ok) {
+    // 429: today's AI allowance is used up; the message is for the user.
+    if (response.status === 429) {
+      const data = await response.json().catch(() => ({}))
+      const error = new Error(data?.detail || "Today's AI allowance is used up. Please come back tomorrow.")
+      error.code = 'ai_limit'
+      throw error
+    }
     throw new Error(`Document summary failed: ${response.status}`)
   }
 

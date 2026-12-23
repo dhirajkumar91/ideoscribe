@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from adapters.persistence.postgres_lifecycle import PostgresLifecycleRepository
 from api.client_identity import required_client_id
+from auth.ai_limit import check_daily_ai_limit
 from api.schemas.research_lifecycle import (
     GapVerifyRequest,
     HypothesisCreateRequest,
@@ -116,6 +117,7 @@ def verify_project_gap(
     repo = _repository()
     project = _require_project(repo, owner_id, project_id)
     ctx = OwnershipContext(owner_id=owner_id, project_id=project["id"], scope="project")
+    check_daily_ai_limit()
     service = _gap_verification_service()
     try:
         report = service.verify(
@@ -171,6 +173,7 @@ def create_project_hypothesis(
             source_gap_id=body.source_gap_id,
         )
         if body.mode == "generate":
+            check_daily_ai_limit()
             verification = repo.get_latest_verification_report(owner_id, project["id"], body.source_gap_id)
             gap_title = body.gap_title or (
                 eligible.snapshot["title"]
@@ -314,6 +317,7 @@ def create_solution_designs(
     service = _solution_design_service()
     try:
         if body.mode == "generate":
+            check_daily_ai_limit()
             generated = service.generate_solutions(
                 hypothesis,
                 domain_id=body.domain_id,
@@ -408,6 +412,7 @@ def create_methodology_for_solution(
     service = _methodology_service()
     try:
         if body.mode == "generate":
+            check_daily_ai_limit()
             built = service.generate_methodology(solution, ownership_context=ctx)
         else:
             built = service.create_methodology(

@@ -319,7 +319,7 @@ function ThinkingDots({ label }) {
 // One question and its results. Filter and sort are per question, so
 // changing them on an earlier answer leaves the others alone.
 function SearchTurn({ turn }) {
-  const { query, results, relevantTables, summaryPending, status, error } = turn
+  const { query, results, relevantTables, summaryPending, summaryNotice, status, error } = turn
   const [sourceFilter, setSourceFilter] = useState('all')
   const [sortBy, setSortBy] = useState('relevance')
 
@@ -434,6 +434,12 @@ function SearchTurn({ turn }) {
                 </div>
               )}
             </div>
+
+            {summaryNotice && (
+              <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                {summaryNotice}
+              </p>
+            )}
 
             <div className="space-y-4">
               {visibleResults.map(({ paper, rank, relevance }, index) => (
@@ -554,8 +560,9 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
     }))
 
     let nextIndex = 0
+    let limitReached = false
     const worker = async () => {
-      while (nextIndex < pendingDocs.length) {
+      while (nextIndex < pendingDocs.length && !limitReached) {
         if (!aliveRef.current) return
 
         const docId = pendingDocs[nextIndex].document_id
@@ -564,7 +571,14 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
         let summary = null
         try {
           summary = await getDocumentSummary(turn.query, docId, turn.entryId)
-        } catch {
+        } catch (err) {
+          if (err.code === 'ai_limit') {
+            // The other papers would be refused too: stop and say why.
+            limitReached = true
+            if (!aliveRef.current) return
+            updateTurn(turn.key, (current) => ({ ...current, summaryPending: {}, summaryNotice: err.message }))
+            return
+          }
           // Leave the summary empty (card shows its fallback once the
           // skeleton clears); retrieval results are unaffected.
         }

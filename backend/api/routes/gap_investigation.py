@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from adapters.persistence.postgres_chat import PostgresResearchChatRepository
 from adapters.persistence.postgres_gap_investigation import PostgresGapInvestigationRepository
 from api.client_identity import required_client_id
+from auth.ai_limit import check_daily_ai_limit
 from research_core.config import PlatformSettings
 from research_core.exceptions import (
     AnalysisNotFoundError,
@@ -55,6 +56,7 @@ def _repo() -> PostgresGapInvestigationRepository:
 
 
 def _llm_provider() -> GeminiProvider:
+    check_daily_ai_limit()
     return create_research_provider()
 
 
@@ -66,6 +68,8 @@ def _service(*, with_llm: bool = True) -> GapInvestigationService:
 
 
 def _handle_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
     if isinstance(exc, AnalysisNotFoundError):
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, OwnershipViolationError):

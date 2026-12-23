@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from adapters.persistence.postgres_copilot import PostgresCopilotRepository
 from api.client_identity import required_client_id
+from auth.ai_limit import check_daily_ai_limit
 from execution.sandbox import redact_sensitive_text
 from research_core.exceptions import (
     AnalysisNotFoundError,
@@ -151,6 +152,7 @@ def stream_candidate_copilot_chat(
     if not body.message.strip() and not (body.action_key or "").strip():
         raise HTTPException(status_code=422, detail="Provide a message or quick action_key.")
 
+    check_daily_ai_limit()
     svc = _service()
     # Pre-validate ownership, workspace, and artifact before opening SSE stream
     try:
@@ -199,6 +201,7 @@ def create_candidate_revision_proposal(
     body: CopilotRevisionCreateBody,
     client_id: str = Depends(required_client_id),
 ) -> dict[str, Any]:
+    check_daily_ai_limit()
     try:
         return _service().propose_revision(
             client_id,

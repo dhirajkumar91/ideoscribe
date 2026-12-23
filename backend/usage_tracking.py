@@ -9,6 +9,8 @@ which step it was, and how many tokens it used. View it with::
 * ``track_action`` names the action. API requests are named automatically
   after their endpoint by :class:`UsageActionMiddleware`.
 * ``track_step`` names the step within the action.
+* ``set_current_user`` says whose request it is (called at sign-in checks), for
+  the daily limit in auth/ai_limit.py. Without it the visitor is a guest.
 * ``record_*`` functions are called right after a provider responds.
 
 Recording never fails or noticeably delays the caller: errors are printed and
@@ -17,7 +19,10 @@ recording pauses for a minute. Set AI_USAGE_TRACKING=off to disable it.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import secrets
 import time
 import uuid
 from contextlib import contextmanager
@@ -30,6 +35,9 @@ CHARS_PER_TOKEN = 4
 _action: ContextVar[dict | None] = ContextVar("ai_usage_action", default=None)
 _step: ContextVar[str | None] = ContextVar("ai_usage_step", default=None)
 _paused_until = 0.0
+# Guests are saved as a scrambled IP address. The key is new at every start and
+# never stored, so the address cannot be worked out from the database.
+_guest_key = secrets.token_bytes(32)
 
 
 # --------------------------------------------------
@@ -75,6 +83,27 @@ class UsageActionMiddleware:
             await self.app(scope, receive, send)
         finally:
             _action.reset(token)
+
+
+def set_current_user(user):
+    """Note the signed-in user of the current API request."""
+    action = _action.get()
+    if action is not None:
+        action["user"] = user
+
+
+def current_person():
+    """(ID to count under, user) of the current API request. The user is None
+    for a guest; both are None outside a request."""
+    action = _action.get() or {}
+    user = action.get("user")
+    if user:
+        return str(user["id"]), user
+    client = (action.get("scope") or {}).get("client")
+    if not client:
+        return None, None
+    scrambled = hmac.new(_guest_key, client[0].encode(), hashlib.sha256).hexdigest()
+    return f"guest:{scrambled[:32]}", None
 
 
 def _current_action():
@@ -202,6 +231,7 @@ def record_usage(
         _save({
             "action_id": action_id,
             "action": action[:100],
+            "used_by": current_person()[0],
             "step": (_step.get() or step)[:50],
             "provider": provider,
             "model": model[:100],

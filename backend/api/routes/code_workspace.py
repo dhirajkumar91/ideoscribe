@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from adapters.persistence.postgres_code_workspace import PostgresCodeWorkspaceRepository
 from api.client_identity import required_client_id
+from auth.ai_limit import check_daily_ai_limit
 from api.schemas.code_workspace import (
     ApproveCodeProjectRequest,
     CreateWorkspaceFileRequest,
@@ -36,6 +37,7 @@ def _workspace_manager() -> CodeWorkspaceProjectManager:
 
 
 def _llm_provider() -> GeminiProvider:
+    check_daily_ai_limit()
     return create_research_provider()
 
 

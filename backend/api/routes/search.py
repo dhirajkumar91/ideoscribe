@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from api.client_identity import optional_client_id
+from auth.ai_limit import check_daily_ai_limit, daily_ai_limit_reached
 from auth.guest_quota import guest_search_quota
 from api.routes.figures import serialize_figure
 from api.schemas.search import (
@@ -267,6 +268,8 @@ def _build_document_summary(query, document_id):
     if cached is not None:
         return cached
 
+    check_daily_ai_limit()
+
     metadata = get_document_metadata(document_id)
     if metadata is None:
         raise HTTPException(
@@ -326,6 +329,8 @@ def document_summary_endpoint(
 def _store_generated_title(session_id, query, paper_titles):
     """Background task: replace the fallback title with a model-written one."""
     try:
+        if daily_ai_limit_reached():
+            return  # the chat keeps its fallback title
         title = generate_session_title(query, paper_titles)
         if title:
             set_generated_title(session_id, title)
@@ -451,6 +456,10 @@ def _run_search(request: SearchRequest):
         )
         if cached_payload is not None:
             return cached_payload
+
+        # Searching itself is always allowed; only summaries use the allowance.
+        if request.include_summaries:
+            check_daily_ai_limit()
 
         search_data = search_research_papers(
             query=request.query,

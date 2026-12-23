@@ -10,6 +10,7 @@ from api.services.quick_tools import (
     run_cross_paper,
     run_research_gap,
 )
+from auth.ai_limit import check_daily_ai_limit
 
 router = APIRouter()
 
@@ -20,6 +21,7 @@ def _upload_payload(upload: UploadFile):
 
 @router.post("/paper-analysis")
 def paper_analysis(file: UploadFile = File(...)):
+    check_daily_ai_limit()
     return analyze_paper(*_upload_payload(file))
 
 
@@ -34,9 +36,11 @@ def research_gap(
             config_data = ResearchGapConfig.model_validate(json.loads(config)).model_dump()
         except (json.JSONDecodeError, ValidationError, TypeError) as error:
             raise HTTPException(status_code=422, detail=f"Invalid research-gap config: {error}") from error
+    check_daily_ai_limit()
     return run_research_gap([_upload_payload(upload) for upload in files], config_data)
 
 
 @router.post("/cross-paper-analysis")
 def cross_paper_analysis(files: list[UploadFile] = File(...)):
+    check_daily_ai_limit()
     return run_cross_paper([_upload_payload(upload) for upload in files])

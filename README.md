@@ -270,6 +270,8 @@ python scripts/usage_report.py --recent 10   # the latest single actions
 
 Set `AI_USAGE_TRACKING=off` to turn recording off.
 
+**Daily limit per person.** `AI_DAILY_TOKENS_PER_USER` and `AI_DAILY_TOKENS_PER_GUEST` (per IP address) stop summaries, chat and analysis for the rest of the day (India time) once someone has used that many tokens. Searching and saved work stay available, and admins are not limited. The default is 0 (no limit) in development and 100,000 / 30,000 on the live site. The limit counts from the recorded usage, so it needs `AI_USAGE_TRACKING=on`.
+
 ---
 
 ## Configuration

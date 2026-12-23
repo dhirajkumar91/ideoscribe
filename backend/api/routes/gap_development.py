@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from adapters.persistence.postgres_gap_development import PostgresGapDevelopmentRepository
 from api.client_identity import required_client_id
+from auth.ai_limit import check_daily_ai_limit
 from api.schemas.evaluation import EvaluationCreateInput
 from execution.jobs import ExecutionEligibilityError
 from execution.sandbox import SandboxRuntimeUnavailableError, SecurityPolicyViolationError, redact_sensitive_text
@@ -42,6 +43,7 @@ def _repo() -> PostgresGapDevelopmentRepository:
 
 
 def _llm_provider() -> GeminiProvider:
+    check_daily_ai_limit()
     return create_research_provider()
 
 
@@ -58,6 +60,8 @@ def _safe_err(exc: Exception) -> str:
 
 
 def _handle_err(exc: Exception) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
     if isinstance(exc, AnalysisNotFoundError):
         return HTTPException(status_code=404, detail=_safe_err(exc))
     if isinstance(exc, OwnershipViolationError):
