@@ -38,7 +38,7 @@ const PAGE_SIZES = [10, 25, 50, 100]; // 100 is the API's maximum.
 const DEFAULT_PAGE_SIZE = 25;
 const PAGE_SIZE_KEY = "topicdoc-documents-page-size";
 const SEARCH_DEBOUNCE_MS = 300;
-const BATCH_SIZES = [1, 2, 3, 5];
+const BATCH_SIZES = [1, 2, 3, 5, 10];
 // Used until the server reports its own limit (max_batch_size).
 const DEFAULT_MAX_SELECTION = 10;
 
@@ -648,7 +648,7 @@ function Documents() {
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-slate-500">Batch size</span>
               <div role="radiogroup" aria-label="Batch size" className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-                {BATCH_SIZES.map((size) => (
+                {BATCH_SIZES.filter((size) => size <= maxSelection).map((size) => (
                   <button
                     key={size}
                     type="button"
