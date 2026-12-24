@@ -24,3 +24,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Created by the Catalyst CLI (Slate link)
+.catalyst/
+cli-config.json

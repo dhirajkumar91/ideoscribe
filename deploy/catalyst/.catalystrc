@@ -1,0 +1,30 @@
+{
+  "defaults": {
+    "project": 1,
+    "env": 1
+  },
+  "actives": {
+    "project": 1,
+    "env": 1
+  },
+  "projects": [
+    {
+      "idx": 1,
+      "id": "115665000000016001",
+      "name": "ideoscribe",
+      "domain": {
+        "id": "50049378299",
+        "name": "ideoscribe-60102102464.development"
+      },
+      "timezone": "Asia/Kolkata",
+      "env": [
+        {
+          "idx": 1,
+          "id": "60102102464",
+          "name": "Development",
+          "type": 3
+        }
+      ]
+    }
+  ]
+}
