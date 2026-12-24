@@ -1,16 +1,14 @@
 import { Link, useLocation } from 'react-router-dom'
 import { LogIn } from 'lucide-react'
-import ThemeToggle from './ThemeToggle'
 
 // Shown to guests (signed out). Guests can search, but nothing is saved, so
 // these invite them to sign in, as ChatGPT does for logged-out visitors.
 
-// Top-right of the user workspace: theme, Log in, Sign up.
+// Top-right of the user workspace: Log in, Sign up. The header shows the theme toggle itself.
 export function GuestHeaderActions() {
   const location = useLocation()
   return (
     <div className="flex items-center gap-2">
-      <ThemeToggle />
       <Link
         to="/login"
         state={{ from: location }}
