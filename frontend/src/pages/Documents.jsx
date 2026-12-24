@@ -627,7 +627,7 @@ function Documents() {
       {/* Processing */}
       <section className="mb-8 rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 items-start gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
               <Cpu size={19} />
             </div>
@@ -643,7 +643,8 @@ function Documents() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          {/* Kept on one line on wide screens, however long the text beside it */}
+          <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:flex-nowrap">
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-slate-500">Batch size</span>
               <div role="radiogroup" aria-label="Batch size" className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
