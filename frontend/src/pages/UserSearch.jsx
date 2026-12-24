@@ -23,6 +23,7 @@ import DocumentResultCard from '../components/DocumentResultCard'
 import ErrorBoundary from '../components/ErrorBoundary'
 import { MicButton, VoiceOrb, VoiceRecordingStrip } from '../components/VoiceInput'
 import useVoiceInput from '../hooks/useVoiceInput'
+import Snowfall from '../components/snow/Snowfall'
 
 const EXAMPLE_PROMPTS = [
   'Machine learning in healthcare',
@@ -508,6 +509,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
   const aliveRef = useRef(true)
   const formRef = useRef(null)
   const inputRef = useRef(null)
+  const searchBarRef = useRef(null) // the seasonal snow settles on its top edge
 
   // Voice prompts: the transcript is added to whatever is already typed and
   // left in the box to review; it is never searched automatically.
@@ -905,7 +907,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
           // on the landing page it takes its own space above the bar.
           <VoiceOrb voice={voice} className={isCompact ? 'absolute inset-x-0 bottom-full z-10 mb-6' : 'mb-6'} />
         )}
-        <div className="flex w-full min-w-0 items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] transition-colors focus-within:border-slate-300">
+        <div ref={searchBarRef} className="flex w-full min-w-0 items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] transition-colors focus-within:border-slate-300">
           <Sparkles className="ml-3 shrink-0 text-slate-400" size={20} aria-hidden="true" />
 
           {voice.active ? (
@@ -1091,6 +1093,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
       )}
       </div>
       </div>
+      {/* Seasonal snow, on the home view only */}
+      {!isCompact && <Snowfall surfaceRef={searchBarRef} />}
       {isCompact && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-slate-50 to-slate-50/0" />
       )}
