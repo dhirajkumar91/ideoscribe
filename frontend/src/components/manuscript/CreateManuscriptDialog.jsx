@@ -41,7 +41,7 @@ export default function CreateManuscriptDialog({ open, onClose, onCreate }) {
       <form onSubmit={handleSubmit} className="ws-modal w-full max-w-lg overflow-hidden shadow-2xl">
         <div className="flex items-center justify-between border-b ws-border-subtle px-6 py-4">
           <div>
-            <h3 className="text-base font-semibold ws-title">Create Research Manuscript</h3>
+            <h3 className="text-base font-semibold ws-title">Start a new manuscript</h3>
             <p className="mt-0.5 text-xs ws-muted">Configure target venue, document format, and citation style.</p>
           </div>
           <button type="button" onClick={onClose} className="ws-btn-ghost px-2 py-1 text-xs">Close</button>

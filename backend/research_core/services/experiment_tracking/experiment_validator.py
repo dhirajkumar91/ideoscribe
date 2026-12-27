@@ -6,6 +6,7 @@ from typing import Any
 
 from research_core.exceptions import AnalysisNotFoundError, ResearchInputValidationError
 from research_core.schemas.experiment_tracking import ExperimentConfigSnapshot
+from research_core.utils.frameworks import normalize_framework
 
 
 def validate_experiment_references(
@@ -97,9 +98,9 @@ def validate_experiment_references(
     if env.get("validation_status") not in {"valid", "valid_with_warnings"}:
         raise ResearchInputValidationError("Selected research environment must pass validation first.")
 
-    cfg_fw = config.framework.strip().lower()
-    cp_fw = str(code_proj.get("framework") or "").strip().lower()
-    env_fw = str(env.get("framework") or "").strip().lower()
+    cfg_fw = normalize_framework(config.framework)
+    cp_fw = normalize_framework(code_proj.get("framework"))
+    env_fw = normalize_framework(env.get("framework"))
     if cp_fw and cfg_fw != cp_fw:
         raise ResearchInputValidationError(f"Configured framework '{cfg_fw}' does not match code project framework '{cp_fw}'.")
     if env_fw and env_fw not in {"none", "all", cfg_fw}:

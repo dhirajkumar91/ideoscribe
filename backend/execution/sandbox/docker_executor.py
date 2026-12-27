@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +20,21 @@ from execution.sandbox.security_policy import (
     validate_sandbox_runtime_inputs,
 )
 from research_core.exceptions import ResearchCoreError
+
+# On the plain Python (CPU) image, "pip install torch" fetches the CUDA build with
+# ~2.5 GB of NVIDIA libraries that a CPU container cannot use. The CPU-only wheels
+# (~200 MB) come from PyTorch's own index; their "+cpu" versions rank above the
+# same PyPI versions, so pip picks them while other packages still come from PyPI.
+_CPU_IMAGES = {tiers["cpu"] for tiers in APPROVED_BASE_IMAGES.values()}
+_TORCH_CPU_INDEX = "--index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple"
+
+
+def _build_timeout_seconds() -> int:
+    """How long the one-time image build may take: it downloads the framework."""
+    try:
+        return max(120, int(os.getenv("EXECUTION_IMAGE_BUILD_TIMEOUT_SECONDS", "1800")))
+    except ValueError:
+        return 1800
 
 
 class SandboxRuntimeUnavailableError(ResearchCoreError):
@@ -60,7 +76,7 @@ class DockerSandboxExecutor(SandboxExecutor):
         self,
         *,
         image_spec: dict[str, Any],
-        timeout_seconds: int = 120,
+        timeout_seconds: int | None = None,
     ) -> dict[str, Any]:
         base_image = str(image_spec.get("base_image") or "").strip()
         if base_image not in _allowed_base_images_flat():
@@ -68,6 +84,9 @@ class DockerSandboxExecutor(SandboxExecutor):
         exe = self._require_docker_exe()
         tag = str(image_spec.get("image_tag") or "").strip()
         packages = list(image_spec.get("packages") or [])
+        uses_torch_cpu = base_image in _CPU_IMAGES and any(
+            str(pkg).strip().lower().startswith("torch") for pkg in packages
+        )
 
         with tempfile.TemporaryDirectory(prefix="td_env_build_") as build_dir:
             df_lines = [f"FROM {base_image}", "WORKDIR /workspace"]
@@ -76,7 +95,9 @@ class DockerSandboxExecutor(SandboxExecutor):
                 req_path.write_text("\n".join(packages) + "\n", encoding="utf-8")
                 df_lines.extend([
                     "COPY requirements.lock.txt /tmp/requirements.lock.txt",
-                    "RUN pip install --no-cache-dir -r /tmp/requirements.lock.txt && rm -f /tmp/requirements.lock.txt",
+                    "RUN pip install --no-cache-dir "
+                    + (f"{_TORCH_CPU_INDEX} " if uses_torch_cpu else "")
+                    + "-r /tmp/requirements.lock.txt && rm -f /tmp/requirements.lock.txt",
                 ])
             (Path(build_dir) / "Dockerfile").write_text("\n".join(df_lines) + "\n", encoding="utf-8")
 
@@ -84,7 +105,7 @@ class DockerSandboxExecutor(SandboxExecutor):
                 [exe, "build", "--no-cache", "-t", tag, str(build_dir)],
                 capture_output=True,
                 text=True,
-                timeout=timeout_seconds,
+                timeout=timeout_seconds or _build_timeout_seconds(),
                 check=False,
             )
             if build_proc.returncode != 0:

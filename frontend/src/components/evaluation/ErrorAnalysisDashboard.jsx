@@ -13,7 +13,7 @@ export default function ErrorAnalysisDashboard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Bug size={15} style={{ color: 'var(--ws-error)' }} />
-          <h3 className="text-sm font-semibold ws-title">Sample-Level & Pseudonymous Group Error Analysis</h3>
+          <h3 className="text-sm font-semibold ws-title">Where does the model go wrong?</h3>
         </div>
         {evaluation && (
           <button

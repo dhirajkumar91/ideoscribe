@@ -21,6 +21,7 @@ import {
   SectionPanel,
   StageHeader,
   StatusBadge,
+  DialogLayer,
 } from '../ui/DevPrimitives'
 import {
   compareModelDesigns,
@@ -69,7 +70,7 @@ function ArchitectureGraphView({ spec }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs">
           <GitBranch size={13} className="text-purple-400" />
-          <span className="font-medium ws-title">Architecture Computation Graph</span>
+          <span className="font-medium ws-title">How the layers connect</span>
           <span className="font-mono text-[11px] ws-subtle-text">
             {components.length} nodes · {connections.length} connections
           </span>
@@ -307,8 +308,8 @@ export default function Stage4Architecture({
     <div className="space-y-4">
       <StageHeader
         stageNumber={4}
-        title="Model Architecture Design"
-        description="Generate, inspect, visualize, and validate custom-from-scratch, hybrid, or justified pretrained architectures. Specification validity does not imply runtime executability."
+        title="Model design"
+        description="Generate model designs, see how their layers connect, and approve one. A design that passes the checks still needs its code tested in step 6."
         status={approvedCount > 0 ? 'approved' : modelDesigns.length > 0 ? 'in_progress' : 'not_started'}
         metrics={
           <div className="flex items-center gap-2">
@@ -331,18 +332,18 @@ export default function Stage4Architecture({
       {!approvedSolutions.length || !activeMethodology ? (
         <EmptyState
           icon={Layers}
-          title="Stage 4 requires an approved Solution and Methodology"
-          description="Complete Stage 2 Solution Design and Stage 3 Methodology Approval to unlock Model Architecture generation."
+          title="Approve your approach and method first"
+          description="Finish steps 2 and 3 to unlock model design."
         />
       ) : (
         <>
           {!readOnly && (
             <DevelopmentCard
-              title="Architecture Generator Configuration"
+              title="Generate model designs"
               subtitle={`Paired Methodology: ${activeMethodology.title} (v${activeMethodology.version}) · Evaluated metrics: ${(activeMethodology.evaluation_metrics || []).join(', ') || 'configured'}`}
             >
-              <div className="grid gap-3 md:grid-cols-5">
-                <label className="space-y-1 md:col-span-2">
+              <div className="grid gap-3 @2xl:grid-cols-5">
+                <label className="space-y-1 @2xl:col-span-2">
                   <span className="ws-label">Approved Solution Design</span>
                   <select
                     value={selectedArchSolution?.id || ''}
@@ -418,7 +419,7 @@ export default function Stage4Architecture({
                   className="ws-btn-primary px-4 py-2 text-xs"
                 >
                   {busyAction === 'generate architectures' ? <LoaderCircle size={13} className="animate-spin" /> : <Layers size={13} />}
-                  Generate Candidate Architectures
+                  Generate candidate architectures
                 </button>
               </div>
             </DevelopmentCard>
@@ -427,14 +428,14 @@ export default function Stage4Architecture({
           {registryOpen && (
             <DevelopmentCard
               title={`Supported Component Registry (${registryItems.length})`}
-              subtitle="Components verified by the backend registry for architecture generation."
+              subtitle="Building blocks the app can use"
               actions={
                 <button type="button" onClick={() => setRegistryOpen(false)} className="ws-btn-ghost !min-h-7 px-2">
                   <X size={13} />
                 </button>
               }
             >
-              <div className="grid max-h-64 gap-2 overflow-y-auto ws-scrollbar sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid max-h-64 gap-2 overflow-y-auto ws-scrollbar @xl:grid-cols-2 @4xl:grid-cols-3">
                 {registryItems.map((comp) => (
                   <div key={comp.key} className="ws-card-inset p-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
@@ -453,7 +454,7 @@ export default function Stage4Architecture({
 
           {compareData && (
             <DevelopmentCard
-              title="Architecture Comparison Matrix"
+              title="Compare the designs"
               actions={
                 <button type="button" onClick={() => setCompareData(null)} className="ws-btn-ghost !min-h-7 px-2"><X size={13} /></button>
               }
@@ -466,7 +467,7 @@ export default function Stage4Architecture({
                       <th className="py-2 px-3 font-medium">Strategy / Framework</th>
                       <th className="py-2 px-3 font-medium">Est. Parameters</th>
                       <th className="py-2 px-3 font-medium">Est. Train Memory</th>
-                      <th className="py-2 pl-3 font-medium">Spec Valid</th>
+                      <th className="py-2 pl-3 font-medium">Design checks pass</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y" style={{ borderColor: 'var(--ws-divider)' }}>
@@ -496,8 +497,8 @@ export default function Stage4Architecture({
           {modelDesigns.length === 0 ? (
             <EmptyState
               icon={Layers}
-              title="No model architecture candidates generated yet"
-              description="Configure framework and strategy above and click Generate Candidate Architectures."
+              title="No model designs yet"
+              description="Choose a framework above and click “Generate candidate architectures”."
             />
           ) : (
             <div className="space-y-4">
@@ -559,27 +560,27 @@ export default function Stage4Architecture({
                     <div className="space-y-4">
                       {spec.description && <p className="text-xs leading-relaxed ws-muted">{spec.description}</p>}
 
-                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="grid gap-2.5 @xl:grid-cols-2 @4xl:grid-cols-4">
                         <MetricCard
-                          label="Est. Parameters"
+                          label="Estimated size"
                           value={est.estimated_parameters != null ? Number(est.estimated_parameters).toLocaleString() : '—'}
                           subvalue="Pre-runtime estimate"
                         />
                         <MetricCard
-                          label="Est. Train Memory"
+                          label="Estimated memory"
                           value={est.estimated_training_memory_mb != null ? `${est.estimated_training_memory_mb} MB` : '—'}
                           subvalue={`Batch ${est.assumed_batch_size || 32}`}
                         />
-                        <MetricCard label="Input Contract" value={inShape} />
-                        <MetricCard label="Output Contract" value={outShape} />
+                        <MetricCard label="Input shape" value={inShape} />
+                        <MetricCard label="Output shape" value={outShape} />
                       </div>
 
                       {/* Real component-connection graph / structured table */}
                       <ArchitectureGraphView spec={spec} />
 
                       {/* Separated Spec Validation vs Execution Readiness */}
-                      <SectionPanel title="Specification vs. Execution Readiness (Separated)" defaultOpen>
-                        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                      <SectionPanel title="Is it ready to run?" defaultOpen>
+                        <div className="grid gap-2 @xl:grid-cols-3 @4xl:grid-cols-6">
                           <div className="ws-card p-2.5">
                             <div className="text-[10px] ws-muted">1. Spec Validation</div>
                             <div className="mt-1"><StatusBadge status={readiness.specificationValidation} /></div>
@@ -611,7 +612,7 @@ export default function Stage4Architecture({
                         </p>
                       </SectionPanel>
 
-                      <div className="grid gap-3 text-xs sm:grid-cols-2">
+                      <div className="grid gap-3 text-xs @xl:grid-cols-2">
                         {m.candidate_summary?.technical_rationale && (
                           <div className="ws-card-inset p-3">
                             <div className="text-[11px] font-medium ws-muted">Technical Reasoning</div>
@@ -655,89 +656,93 @@ export default function Stage4Architecture({
       )}
 
       {detailDesign && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <div className="ws-modal max-h-[85vh] w-full max-w-3xl overflow-y-auto p-5 ws-scrollbar space-y-4">
-            <div className="flex items-start justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold ws-title">{detailDesign.model_name}</h3>
-                  <StatusBadge status={detailDesign.review_status} />
+        <DialogLayer>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+            <div className="ws-modal max-h-[85vh] w-full max-w-3xl overflow-y-auto p-5 ws-scrollbar space-y-4">
+              <div className="flex items-start justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold ws-title">{detailDesign.model_name}</h3>
+                    <StatusBadge status={detailDesign.review_status} />
+                  </div>
+                  <p className="mt-0.5 font-mono text-[11px] ws-subtle-text">
+                    ID: {detailDesign.id} · Snapshot: {detailDesign.finalized_snapshot_id || workspace.finalized_snapshot_id}
+                  </p>
                 </div>
-                <p className="mt-0.5 font-mono text-[11px] ws-subtle-text">
-                  ID: {detailDesign.id} · Snapshot: {detailDesign.finalized_snapshot_id || workspace.finalized_snapshot_id}
-                </p>
+                <button type="button" onClick={() => setDetailDesign(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
               </div>
-              <button type="button" onClick={() => setDetailDesign(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
-            </div>
-            {(detailDesign.validation_report?.passed_checks || []).length > 0 && (
-              <div>
-                <div className="ws-label">Validation Checks</div>
-                <div className="space-y-1.5">
-                  {detailDesign.validation_report.passed_checks.map((chk, i) => (
-                    <div key={i} className="ws-card-inset flex items-center gap-2 px-3 py-2 text-xs">
-                      <ShieldCheck size={13} className="text-emerald-400 shrink-0" />
-                      <span className="font-mono text-[11px] ws-title">{chk.check}</span>
-                      <span className="ws-muted">— {chk.detail}</span>
-                    </div>
-                  ))}
-                  {(detailDesign.validation_report.warnings || []).map((w, i) => (
-                    <div key={i} className="ws-alert-warning px-3 py-2 text-xs">
-                      <strong>{w.code}:</strong> {w.detail}
-                    </div>
-                  ))}
+              {(detailDesign.validation_report?.passed_checks || []).length > 0 && (
+                <div>
+                  <div className="ws-label">Validation Checks</div>
+                  <div className="space-y-1.5">
+                    {detailDesign.validation_report.passed_checks.map((chk, i) => (
+                      <div key={i} className="ws-card-inset flex items-center gap-2 px-3 py-2 text-xs">
+                        <ShieldCheck size={13} className="text-emerald-400 shrink-0" />
+                        <span className="font-mono text-[11px] ws-title">{chk.check}</span>
+                        <span className="ws-muted">— {chk.detail}</span>
+                      </div>
+                    ))}
+                    {(detailDesign.validation_report.warnings || []).map((w, i) => (
+                      <div key={i} className="ws-alert-warning px-3 py-2 text-xs">
+                        <strong>{w.code}:</strong> {w.detail}
+                      </div>
+                    ))}
+                  </div>
                 </div>
+              )}
+              <div>
+                <div className="ws-label">Design file (JSON, advanced)</div>
+                <pre
+                  className="ws-scrollbar max-h-80 overflow-auto rounded-lg border p-3 font-mono text-[11px] ws-title"
+                  style={{ backgroundColor: '#111111', borderColor: 'var(--ws-border-subtle)' }}
+                >
+                  {JSON.stringify(detailDesign.architecture_spec || {}, null, 2)}
+                </pre>
               </div>
-            )}
-            <div>
-              <div className="ws-label">Machine-Readable ArchitectureSpecification JSON</div>
-              <pre
-                className="ws-scrollbar max-h-80 overflow-auto rounded-lg border p-3 font-mono text-[11px] ws-title"
-                style={{ backgroundColor: '#111111', borderColor: 'var(--ws-border-subtle)' }}
-              >
-                {JSON.stringify(detailDesign.architecture_spec || {}, null, 2)}
-              </pre>
             </div>
           </div>
-        </div>
+        </DialogLayer>
       )}
 
       {editDesign && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleSaveSpec} className="ws-modal max-h-[85vh] w-full max-w-3xl overflow-y-auto p-5 ws-scrollbar space-y-3">
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
-                <Pencil size={14} /> Edit Architecture Specification ({editDesign.model_name})
-              </h3>
-              <button type="button" onClick={() => setEditDesign(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
-            </div>
-            <label className="block space-y-1">
-              <span className="ws-label">Change Summary</span>
-              <input value={editSummary} onChange={(e) => setEditSummary(e.target.value)} className="ws-input text-xs" />
-            </label>
-            <label className="block space-y-1">
-              <span className="ws-label">ArchitectureSpecification JSON</span>
-              <textarea
-                rows={14}
-                value={editSpecRaw}
-                onChange={(e) => {
-                  setEditSpecRaw(e.target.value)
-                  setEditParseErr('')
-                }}
-                className="ws-textarea font-mono text-[11px]"
-              />
-            </label>
-            {editParseErr && <p className="text-xs text-red-400">{editParseErr}</p>}
-            <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <button type="button" onClick={() => setEditDesign(null)} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
-              <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs"><Check size={13} /> Save Revision</button>
-            </div>
-          </form>
-        </div>
+        <DialogLayer>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+            <form onSubmit={handleSaveSpec} className="ws-modal max-h-[85vh] w-full max-w-3xl overflow-y-auto p-5 ws-scrollbar space-y-3">
+              <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
+                  <Pencil size={14} /> Edit Architecture Specification ({editDesign.model_name})
+                </h3>
+                <button type="button" onClick={() => setEditDesign(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
+              </div>
+              <label className="block space-y-1">
+                <span className="ws-label">Change Summary</span>
+                <input value={editSummary} onChange={(e) => setEditSummary(e.target.value)} className="ws-input text-xs" />
+              </label>
+              <label className="block space-y-1">
+                <span className="ws-label">Design file (JSON)</span>
+                <textarea
+                  rows={14}
+                  value={editSpecRaw}
+                  onChange={(e) => {
+                    setEditSpecRaw(e.target.value)
+                    setEditParseErr('')
+                  }}
+                  className="ws-textarea font-mono text-[11px]"
+                />
+              </label>
+              {editParseErr && <p className="text-xs text-red-400">{editParseErr}</p>}
+              <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <button type="button" onClick={() => setEditDesign(null)} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
+                <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs"><Check size={13} /> Save Revision</button>
+              </div>
+            </form>
+          </div>
+        </DialogLayer>
       )}
 
       <ConfirmationDialog
         open={Boolean(rejectTarget)}
-        title="Reject Architecture Design"
+        title="Reject this design?"
         message={`Reject "${rejectTarget?.model_name}"? Rejected architectures cannot proceed to code generation.`}
         confirmLabel="Reject Architecture"
         tone="danger"

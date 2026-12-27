@@ -10,7 +10,7 @@ export default function EvidenceExplorer({
     <div className="ws-card p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-semibold ws-title">Evidence Explorer & Coverage</h4>
+          <h4 className="text-sm font-semibold ws-title">Sources the paper can use</h4>
           <p className="text-[11px] ws-muted">
             Verified: {coverage?.verified_records ?? 0} | Unverified: {coverage?.unverified_records ?? 0} | Conflicting: {coverage?.conflicting_records ?? 0}
           </p>

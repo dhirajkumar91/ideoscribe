@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
-  Activity, AlertCircle, ArrowUp, BookOpen,
-  Check, FolderOpen, GitFork, Globe, LoaderCircle, Menu,
-  MessageSquare, Paperclip, Plus, ShieldCheck, Sparkles, Star,
+  Activity, AlertCircle, ArrowUp,
+  Check, FolderOpen, Globe, LoaderCircle, Menu,
+  MessageSquare, Paperclip, Plus, Sparkles,
 } from 'lucide-react'
 import ThemeToggle from '../components/ThemeToggle'
 import TokenUsageIndicator from '../components/TokenUsageIndicator'
 import ResearchSubNav from '../components/ui/ResearchSubNav'
+import MoreMenu from '../components/ui/MoreMenu'
+import GapActions from '../components/journey/GapActions'
+import NextSteps from '../components/journey/NextSteps'
+import { gapStatusLabel, gettingStartedChecklist, suggestNextSteps } from '../utils/researchJourney'
 import WorkspaceMessageContent from '../components/WorkspaceMessageContent'
-import WorkspaceRightPanel from '../components/WorkspaceRightPanel'
+import ProjectViews, { ProjectViewTabs } from '../components/project/ProjectViews'
 import {
   GapDecisionModal, GapEditModal, GapFinalizeModal,
   GapSplitModal, GapVerifyModal, RelatedGapModal,
@@ -89,6 +93,15 @@ function removeSavedPaper(id) {
   }))
 }
 
+// Which supervisor and model answered, shown only as a tooltip.
+function answeredBy(rawMetadata) {
+  const metadata = rawMetadata || {}
+  const model = metadata.selected_provider && metadata.selected_model
+    ? `${metadata.selected_provider} · ${metadata.selected_model}`
+    : metadata.selected_provider
+  return [metadata.selected_supervisor, metadata.selected_specialist, model].filter(Boolean).join(' / ') || undefined
+}
+
 function mapSavedMessage(message) {
   return {
     role: message.role,
@@ -111,7 +124,8 @@ export default function ProjectWorkspace() {
   const [papers, setPapers] = useState([])
   const [selectedPaperId, setSelectedPaperId] = useState(null)
   const [selectedPaperIds, setSelectedPaperIds] = useState([])
-  const [activeTab, setActiveTab] = useState('documents')
+  // Which project page fills the centre: the chat, or the papers, gaps or summaries.
+  const [activeTab, setActiveTab] = useState('chat')
   const [selectedGapIndex, setSelectedGapIndex] = useState(0)
   const [chatInput, setChatInput] = useState('')
   const [chatMessages, setChatMessages] = useState([])
@@ -132,7 +146,6 @@ export default function ProjectWorkspace() {
   const [executionId, setExecutionId] = useState(null)
   const [analyzingPaperIds, setAnalyzingPaperIds] = useState([])
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [mobilePanelOpen, setMobilePanelOpen] = useState(false)
   const [persistedGaps, setPersistedGaps] = useState([])
   const [activeGapDetail, setActiveGapDetail] = useState(null)
   const [inspectedGapDetail, setInspectedGapDetail] = useState(null)
@@ -584,12 +597,13 @@ export default function ProjectWorkspace() {
 
   async function analyzePaper(paper) {
     if (!paper.serverPaperId || analyzingPaperIds.includes(paper.id)) return
-    if (paper.analysis) { setSelectedPaperId(paper.id); setActiveTab('analysis'); return }
+    if (paper.analysis) { setSelectedPaperId(paper.id); setActiveTab('summaries'); return }
     setAnalyzingPaperIds((ids) => [...ids, paper.id]); setError('')
     try {
       const response = await analyzeProjectPaper(projectId, paper.serverPaperId)
       setPapers((items) => items.map((item) => item.id === paper.id ? { ...item, analysis: response.analysis, analysisId: response.metadata?.analysis_id, analysisStatus: 'complete' } : item))
-      setSelectedPaperId(paper.id); setReportKind('Paper Analysis'); setActiveTab('analysis')
+      // Show the new summary if the user started it from the papers list; never pull them out of the chat.
+      setSelectedPaperId(paper.id); setReportKind('Paper Analysis'); setActiveTab((view) => (view === 'papers' ? 'summaries' : view))
     } catch (analysisError) {
       setPapers((items) => items.map((item) => item.id === paper.id ? { ...item, analysisStatus: 'failed' } : item))
       setError(analysisError.message || 'Paper analysis failed.')
@@ -604,6 +618,9 @@ export default function ProjectWorkspace() {
     }
     const targetPapers = selectedPaperIds.length ? papers.filter((paper) => selectedPaperIds.includes(paper.id)) : visiblePapers
     setLoading(true); setError('')
+    // Show the request in the chat at once, so a long analysis is not silent.
+    if (question) setChatMessages((items) => [...items, { role: 'user', content: question }, { role: 'assistant', content: '', status: 'Working on it… this can take a minute or two.', pending: true }])
+    const settle = (content) => setChatMessages((items) => items.map((item) => item.pending ? { role: 'assistant', content } : item))
     try {
       let resultData
       let kind
@@ -636,11 +653,13 @@ export default function ProjectWorkspace() {
         resultData = { report_id: response.metadata?.analysis_id, report: response.report }
         kind = 'Cross Paper Comparison'
       }
-      setReport(resultData); setReportKind(kind); setActiveTab(action === 'gaps' ? 'gaps' : 'analysis')
-      if (question) setChatMessages((items) => [...items, { role: 'user', content: question }, { role: 'assistant', content: `${kind} completed using ${targetPapers.length} project paper${targetPapers.length === 1 ? '' : 's'}. Open the Analysis Detail or Comparison tab to review the full report.` }])
+      setReport(resultData); setReportKind(kind)
+      if (question) settle(kind === 'Research Gaps'
+        ? `Done. I looked for research gaps across ${targetPapers.length} paper${targetPapers.length === 1 ? '' : 's'}. Open the Gaps tab above to see them and pick one, or ask me which to start with.`
+        : `Done: ${kind} for ${targetPapers.length} paper${targetPapers.length === 1 ? '' : 's'}. Open the Summaries tab above to read it.`)
     } catch (requestError) {
       setError(requestError.message || 'The project analysis could not be completed.')
-      if (question) setChatMessages((items) => [...items, { role: 'user', content: question }, { role: 'assistant', content: requestError.message || 'The analysis could not be completed.' }])
+      if (question) settle(requestError.message || 'The analysis could not be completed.')
     } finally { setLoading(false) }
   }
 
@@ -676,7 +695,8 @@ export default function ProjectWorkspace() {
       setConversationConfigWarning('')
       await loadConversationMessages(conv.id, restoreConversationWebSearch(conv))
       await refreshProjectGapsAndDetail(gap.id)
-      setGapBannerNotice(`Investigating: ${gapDetail.title} (v${gapDetail.current_version_number || 1})`)
+      setActiveTab('chat')
+      setGapBannerNotice(`Now working on “${gapDetail.title}”. Follow the suggested steps below each answer.`)
     } catch (err) {
       setError(err.message || 'Could not start gap investigation.')
     } finally {
@@ -729,17 +749,17 @@ export default function ProjectWorkspace() {
     try {
       if (action === 'reopen') {
         await reopenGap(gap.id, { reason: 'Reopened investigation from Gap Dashboard' })
-        setGapBannerNotice('Gap reopened for investigation.')
+        setGapBannerNotice('Gap reopened. You can keep refining it.')
       } else if (action === 'restore') {
         await restoreGap(gap.id, { reason: 'Restored from discarded gaps' })
-        setGapBannerNotice('Discarded gap restored to active workspace.')
+        setGapBannerNotice('Gap restored.')
       } else if (action === 'develop') {
         if (!gap.development_eligible || !gap.approved_snapshot_id) {
           const detail = await getGapDetail(gap.id).catch(() => gap)
           setInspectedGapDetail(detail)
           setGapBannerNotice(
             gap.development_eligibility_reason ||
-              'Verified research gap is missing an approved immutable snapshot. Complete snapshot approval to continue.',
+              'This gap is confirmed but its locked version is missing. Finish confirming it to continue.',
           )
           setGapModal({ type: 'finalize', gap: detail || gap })
           return
@@ -936,8 +956,6 @@ export default function ProjectWorkspace() {
             const latest = items[0]
             setReport(latest.result)
             setReportKind(latest.report_type === 'comparison' ? 'Cross Paper Comparison' : latest.report_type === 'research_gap' ? 'Research Gaps' : 'Paper Analysis')
-            if (latest.report_type === 'comparison') setActiveTab('analysis')
-            else if (latest.report_type !== 'paper_analysis') setActiveTab('analysis')
           }).catch(() => {})
         }
         if (streamEvent === 'error') {
@@ -1073,6 +1091,31 @@ export default function ProjectWorkspace() {
     })
   }
 
+  const nextSteps = suggestNextSteps({
+    scope,
+    paperCount: visiblePapers.length,
+    gaps: visibleGaps,
+    activeGap,
+  })
+  const checklist = gettingStartedChecklist({ paperCount: visiblePapers.length, gaps: visibleGaps })
+
+  function pickNextStep(step) {
+    if (step.type === 'prompt') sendDirectPrompt(step.prompt)
+    else if (step.type === 'gap') {
+      if (step.action === 'work_on_gap') handleInvestigateGap(step.gap)
+      else handleGapAction(step.action, step.gap)
+    } else if (step.type === 'upload') fileInput.current?.click()
+    else if (step.type === 'find_gaps') runAction('gaps', step.label)
+    else if (step.type === 'compare') runAction('cross', step.label)
+    else if (step.type === 'open_gaps') setActiveTab('gaps')
+  }
+
+  // A chat without a project has no papers or gaps to show, so it has only the chat view.
+  const showProjectViews = !isGeneralRoute && Boolean(projectId)
+  const centreView = showProjectViews ? activeTab : 'chat'
+
+  const lastAssistantIndex = chatMessages.reduce((last, message, index) => (message.role === 'assistant' ? index : last), -1)
+
   const composerPlaceholder = isGeneralScope
     ? (webSearch ? 'Ask anything or search the web…' : 'Ask anything…')
     : visiblePapers.length
@@ -1093,27 +1136,23 @@ export default function ProjectWorkspace() {
           </button>
         )}
         <h1 className="truncate text-base font-semibold tracking-tight ws-title sm:text-lg">
-          {isGeneralScope ? 'General Workspace' : (project?.name || 'Research Workspace')}
+          {isGeneralScope ? 'General chat' : (project?.name || 'Research project')}
         </h1>
         {!isGeneralScope && project && (
-          <span className="ws-badge hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium sm:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--ws-success)' }} />
-            Active <span className="ws-subtle-text">·</span> {visiblePapers.length} {scope === 'selected' ? 'Selected' : 'Papers'} <span className="ws-subtle-text">·</span> {visibleGaps.length} Gaps
+          <span className="hidden text-xs ws-subtle-text sm:inline">
+            {visiblePapers.length} paper{visiblePapers.length === 1 ? '' : 's'} · {visibleGaps.length} gap{visibleGaps.length === 1 ? '' : 's'}
           </span>
         )}
-        {webSearch && (
-          <span className="ws-badge-accent hidden items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex">
-            <Globe size={11} /> Web Search
-          </span>
-        )}
-        <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
         <select
           aria-label="Research conversation"
+          title="Switch between your saved chats"
           value={conversationId || ''}
           onChange={(event) => switchConversation(event.target.value)}
           className="ws-select !min-h-8 max-w-44 !py-1 text-xs"
         >
-          <option value="" disabled>Conversation</option>
+          <option value="" disabled>Your chats</option>
           {conversations.map((conversation) => (
             <option key={conversation.id} value={conversation.id}>{conversation.title}</option>
           ))}
@@ -1123,23 +1162,36 @@ export default function ProjectWorkspace() {
           onClick={startNewConversation}
           className="ws-btn-secondary inline-flex !min-h-8 items-center gap-1 px-2.5 text-xs font-medium"
         >
-          <Plus size={13} /> New
+          <Plus size={13} /> New chat
         </button>
-        {!isGeneralScope && projectId && (
-          <>
-            <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
-            <ResearchSubNav projectId={projectId} activeKey="workspace" />
-          </>
-        )}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
         <TokenUsageIndicator projectId={!isGeneralScope ? projectId : null} scope={isGeneralScope ? 'general' : 'project'} />
         <ThemeToggle />
       </div>
+      {!isGeneralScope && projectId && (
+        <div className="w-full">
+          <ResearchSubNav projectId={projectId} activeKey="workspace" />
+        </div>
+      )}
     </header>
 
-    <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
-      <section className="flex min-h-0 min-w-0 flex-col border-b ws-border-subtle lg:border-b-0 lg:border-r">
+    {showProjectViews && (
+      <ProjectViewTabs view={centreView} setView={setActiveTab} paperCount={visiblePapers.length} gapCount={visibleGaps.length} />
+    )}
+
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {gapBannerNotice && (
+        <div className="ws-alert-success mx-4 mt-2 flex shrink-0 items-center justify-between gap-2 text-xs">
+          <span>{gapBannerNotice}</span>
+          <button type="button" onClick={() => setGapBannerNotice('')} className="ws-btn-ghost !min-h-5 px-1.5 text-[10px]">
+            Dismiss
+          </button>
+        </div>
+      )}
+      {centreView !== 'chat' && error && (
+        <p role="alert" className="ws-alert-error mx-4 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"><AlertCircle size={14} />{error}</p>
+      )}
+      {/* The chat stays mounted while another view is open, so its scroll position and draft survive. */}
+      <section className={`${centreView === 'chat' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col`}>
         {!isGeneralScope && activeGap && (
           <div
             data-testid="active-gap-banner"
@@ -1148,54 +1200,21 @@ export default function ProjectWorkspace() {
             <div className="flex min-w-0 items-center gap-2">
               <span className="ws-badge-accent shrink-0 px-2 py-0.5 text-[10px] font-semibold">
                 <MessageSquare size={10} className="mr-1 inline" />
-                Investigating
+                Working on gap
               </span>
               <span className="truncate font-semibold ws-title" title={activeGap.title}>
                 {activeGap.title}
               </span>
-              <span className="ws-badge shrink-0 px-1.5 py-0.5 text-[10px]">
-                v{activeGap.current_version_number || 1} · {String(activeGap.status || '').replaceAll('_', ' ')}
+              <span className="ws-badge shrink-0 px-1.5 py-0.5 text-[10px]" title={`Version ${activeGap.current_version_number || 1}`}>
+                {gapStatusLabel(activeGap.status)}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1">
-              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('verify', activeGap)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[11px]">
-                <ShieldCheck size={11} /> Verify
-              </button>
-              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('edit', activeGap)} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
-                Edit
-              </button>
-              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('split', activeGap)} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
-                <GitFork size={11} /> Split
-              </button>
-              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('create_related', activeGap)} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
-                <Plus size={11} /> Related Gap
-              </button>
-              {activeGap.status !== 'verified' ? (
-                <button type="button" disabled={gapBusy} onClick={() => handleGapAction('finalize', activeGap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[11px]">
-                  <Check size={11} /> Approve as Verified
-                </button>
-              ) : (
-                <>
-                  <button type="button" disabled={gapBusy} onClick={() => handleGapAction('reopen', activeGap)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[11px]">
-                    Reopen investigation
-                  </button>
-                  <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-6 px-2 py-0.5 text-[11px]">
-                    Proceed to Development
-                  </button>
-                </>
-              )}
-              <button type="button" onClick={returnToProjectChat} className="ws-btn-ghost !min-h-6 px-2 py-0.5 text-[11px]">
-                Project Chat
+              <GapActions gap={activeGap} inChat busy={gapBusy} onAction={handleGapAction} />
+              <button type="button" onClick={returnToProjectChat} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
+                ← Back to project chat
               </button>
             </div>
-          </div>
-        )}
-        {gapBannerNotice && (
-          <div className="ws-alert-success mx-4 mt-2 flex shrink-0 items-center justify-between gap-2 text-xs">
-            <span>{gapBannerNotice}</span>
-            <button type="button" onClick={() => setGapBannerNotice('')} className="ws-btn-ghost !min-h-5 px-1.5 text-[10px]">
-              Dismiss
-            </button>
           </div>
         )}
         <div
@@ -1208,7 +1227,33 @@ export default function ProjectWorkspace() {
           className="ws-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5"
         >
           <div className={`mx-auto flex w-full max-w-3xl flex-1 flex-col ${chatMessages.length === 0 && (isGeneralScope || !report) ? 'justify-center py-8' : 'justify-end py-6'}`}>
-            {chatMessages.length === 0 && (isGeneralScope || !report) ? (
+            {chatMessages.length === 0 && !isGeneralScope && !report ? (
+              <div data-testid="getting-started" className="mx-auto w-full max-w-xl">
+                <h2 className="text-2xl font-semibold tracking-tight ws-title">Let’s start your research</h2>
+                <p className="mt-2 text-sm leading-6 ws-muted">
+                  Ask me anything about your papers, or follow these steps. I’ll suggest what to do next after every answer.
+                </p>
+                <ol className="mt-5 space-y-2">
+                  {checklist.map((item, index) => (
+                    <li key={item.key} className="ws-card-inset flex items-center gap-3 px-3 py-2.5 text-sm">
+                      <span
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+                        style={item.done
+                          ? { backgroundColor: 'var(--ws-success)', color: '#fff' }
+                          : { border: '1px solid var(--ws-border)', color: 'var(--ws-text-secondary)' }}
+                      >
+                        {item.done ? <Check size={13} /> : index + 1}
+                      </span>
+                      <span className={item.done ? 'ws-muted line-through' : 'ws-title'}>{item.label}</span>
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-3 text-xs ws-subtle-text">
+                  After that: plan and build your method, run experiments, review results and write your paper. The numbered steps at the top take you there.
+                </p>
+                <NextSteps steps={nextSteps} onPick={pickNextStep} disabled={loading || gapBusy} title="Start here" />
+              </div>
+            ) : chatMessages.length === 0 && (isGeneralScope || !report) ? (
               <div className="mx-auto max-w-xl text-center">
                 <div className="ws-badge-accent relative mx-auto flex h-16 w-16 items-center justify-center rounded-2xl">
                   <Sparkles size={28} />
@@ -1249,68 +1294,15 @@ export default function ProjectWorkspace() {
                   >
                     {message.role === 'assistant' && (
                       <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <Sparkles size={15} style={{ color: 'var(--ws-accent)' }} />
-                        {(message.metadata?.selected_provider || message.metadata?.selected_supervisor) && (
-                          <span
-                            className="rounded-md border px-1.5 py-0.5 text-[10px] font-medium ws-subtle-text"
-                            style={{ borderColor: 'var(--ws-border-subtle, #2b2b2b)', backgroundColor: 'var(--ws-surface-muted, #1a1a1a)' }}
-                            title={message.metadata?.routing_reason || undefined}
-                          >
-                            {[
-                              message.metadata?.selected_supervisor,
-                              message.metadata?.selected_specialist,
-                              message.metadata?.selected_provider && message.metadata?.selected_model
-                                ? `${message.metadata.selected_provider} · ${message.metadata.selected_model}`
-                                : message.metadata?.selected_provider,
-                            ].filter(Boolean).join(' / ')}
-                          </span>
-                        )}
+                        {/* Which model answered is kept as a tooltip: useful to us, noise to a new user. */}
+                        <span title={answeredBy(message.metadata)}>
+                          <Sparkles size={15} style={{ color: 'var(--ws-accent)' }} aria-hidden="true" />
+                        </span>
                       </div>
                     )}
                     <WorkspaceMessageContent content={message.content} sources={message.sources} />
-                    {message.metadata?.kind === 'gap_investigation_intro' && activeGap && (
-                      <div className="ws-card-inset mt-3 space-y-2 p-3">
-                        <p className="text-[11px] font-semibold uppercase tracking-wide ws-subtle-text">
-                          Interactive Investigation Controls
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          <button type="button" onClick={() => sendDirectPrompt('Explain this research gap in detail with technical challenges.')} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
-                            Explain gap & challenges
-                          </button>
-                          <button type="button" onClick={() => sendDirectPrompt('Identify alternative explanations or confounding factors for this gap.')} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
-                            Alternative explanations
-                          </button>
-                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('verify', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
-                            <ShieldCheck size={11} /> Verify (LLM / Web / Both)
-                          </button>
-                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('edit', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
-                            Edit scope
-                          </button>
-                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('split', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
-                            Split gap
-                          </button>
-                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('create_related', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
-                            New related gap
-                          </button>
-                          <button type="button" disabled={gapBusy} onClick={() => handleGapAction('discard', activeGap)} className="ws-btn-ghost !min-h-7 px-2 text-[11px]">
-                            Discard
-                          </button>
-                          {activeGap.status !== 'verified' ? (
-                            <button type="button" disabled={gapBusy} onClick={() => handleGapAction('finalize', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
-                              <Check size={11} /> Approve as Verified
-                            </button>
-                          ) : (
-                            <>
-                              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('reopen', activeGap)} className="ws-btn-secondary !min-h-7 px-2.5 text-[11px]">
-                                Reopen investigation
-                              </button>
-                              <button type="button" disabled={gapBusy} onClick={() => handleGapAction('develop', activeGap)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
-                                Proceed to Development
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
+                    {index === lastAssistantIndex && !loading && !message.pending && (
+                      <NextSteps steps={nextSteps} onPick={pickNextStep} disabled={gapBusy} />
                     )}
                     {message.status && <p className="mt-2 text-xs" style={{ color: 'var(--ws-accent)' }}>{message.status}</p>}
                   </article>
@@ -1324,15 +1316,18 @@ export default function ProjectWorkspace() {
                 <div id="research-chat-end" />
                 {!isGeneralScope && report && (
                   <div className="border-t ws-border-subtle py-4">
-                    <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--ws-accent)' }}>Latest report · {reportKind}</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--ws-accent)' }}>Latest result · {reportKind}</p>
                     <button
                       type="button"
-                      onClick={() => setActiveTab(reportKind.includes('Gaps') ? 'gaps' : 'analysis')}
+                      onClick={() => setActiveTab(reportKind.includes('Gaps') ? 'gaps' : 'summaries')}
                       className="mt-2 inline-flex items-center gap-2 text-sm font-medium hover:underline"
                       style={{ color: 'var(--ws-accent)' }}
                     >
-                      Open report <ArrowUp className="rotate-45" size={15} />
+                      {reportKind.includes('Gaps') ? 'See the gaps' : 'Read the summary'} <ArrowUp className="rotate-45" size={15} />
                     </button>
+                    {lastAssistantIndex === -1 && !loading && (
+                      <NextSteps steps={nextSteps} onPick={pickNextStep} disabled={gapBusy} />
+                    )}
                   </div>
                 )}
               </div>
@@ -1369,35 +1364,44 @@ export default function ProjectWorkspace() {
             />
             <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t ws-border-subtle pt-2">
               {!isGeneralScope && project && (
-                <>
-                  <button type="button" onClick={() => runAction('cross')} disabled={visiblePapers.length < 2 || loading} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs disabled:opacity-40">
-                    <ArrowUp className="rotate-45" size={13} style={{ color: 'var(--ws-accent)' }} />Compare Papers
-                  </button>
-                  <button type="button" onClick={() => fileInput.current?.click()} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs">
-                    <Paperclip size={13} />Upload Paper
-                  </button>
-                  <button type="button" onClick={saveNote} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs">
-                    <Star size={13} style={{ color: 'var(--ws-warning)' }} />{savedNote ? 'Note Saved' : 'Save Note'}
-                  </button>
-                </>
+                <button type="button" onClick={() => fileInput.current?.click()} title="Add a PDF paper to this project" className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs">
+                  <Paperclip size={13} />Add paper
+                </button>
               )}
-              <button type="button" onClick={() => setMobilePanelOpen(true)} className="ws-btn-ghost inline-flex items-center gap-1.5 px-2.5 text-xs lg:hidden">
-                <BookOpen size={13} />Research panel
-              </button>
-              <span className="hidden h-5 w-px ws-divider sm:block" />
-              <label className="flex items-center gap-1.5 px-1 text-xs ws-muted">
-                <span>Scope</span>
+              <label className="flex items-center gap-1.5 px-1 text-xs ws-muted" title="Choose what the assistant should use to answer">
+                <span>Ask about</span>
                 <select
                   aria-label="Workspace scope"
                   value={scope}
                   onChange={(event) => changeScope(event.target.value)}
                   className="ws-select !min-h-7 !px-2 !py-0.5 text-xs"
                 >
-                  <option value="general">General</option>
-                  <option value="project">Project</option>
-                  <option value="selected">Selected papers</option>
+                  <option value="project">All my papers</option>
+                  <option value="selected">Only ticked papers</option>
+                  <option value="general">Anything (no papers)</option>
                 </select>
               </label>
+              {!isGeneralScope && project && (
+                <MoreMenu
+                  label=""
+                  align="left"
+                  items={[
+                    {
+                      key: 'compare',
+                      label: 'Compare my papers',
+                      hint: visiblePapers.length < 2 ? 'Add at least two papers first.' : 'Side-by-side comparison of methods and findings.',
+                      disabled: visiblePapers.length < 2 || loading,
+                      onClick: () => runAction('cross', 'Compare my papers'),
+                    },
+                    {
+                      key: 'note',
+                      label: savedNote ? 'Note saved' : 'Save last answer as a note',
+                      hint: 'Keep the latest answer in this project’s notes.',
+                      onClick: saveNote,
+                    },
+                  ]}
+                />
+              )}
               <button
                 type="button"
                 role="switch"
@@ -1412,7 +1416,7 @@ export default function ProjectWorkspace() {
                 style={webSearch ? { color: 'var(--ws-accent)', borderColor: 'var(--ws-accent-border)' } : undefined}
               >
                 <Globe size={13} style={{ color: webSearch ? 'var(--ws-accent)' : 'var(--ws-text-secondary)' }} />
-                <span>{webSearch ? 'Web Search On' : 'Web Search'}</span>
+                <span>{webSearch ? 'Web search on' : 'Search the web'}</span>
                 <span
                   className="relative h-4 w-8 rounded-full transition-colors"
                   style={{ backgroundColor: webSearch ? 'var(--ws-accent)' : 'var(--ws-border)' }}
@@ -1444,12 +1448,11 @@ export default function ProjectWorkspace() {
         </div>
       </section>
 
-      <WorkspaceRightPanel
+      {centreView !== 'chat' && (
+      <ProjectViews
+        view={centreView}
+        setView={setActiveTab}
         scope={scope}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        mobilePanelOpen={mobilePanelOpen}
-        setMobilePanelOpen={setMobilePanelOpen}
         papers={visiblePapers}
         allProjectPapersCount={papers.length}
         selectedPaperId={selectedPaper?.id || null}
@@ -1484,6 +1487,7 @@ export default function ProjectWorkspace() {
         onInvestigateGap={handleInvestigateGap}
         onGapAction={handleGapAction}
       />
+      )}
     </div>
 
     {gapModal.type === 'verify' && (
@@ -1495,7 +1499,7 @@ export default function ProjectWorkspace() {
           setGapBusy(true); setError('')
           try {
             const res = await verifyGapInteractive(gapModal.gap.id, { ...payload, conversation_id: conversationId })
-            setGapBannerNotice(`Verification (${payload.mode}) finished: ${res.verification_report?.verification_status || 'complete'}.`)
+            setGapBannerNotice(`Check finished: ${String(res.verification_report?.verification_status || 'complete').replaceAll('_', ' ')}. Read the result in the chat, then confirm the gap if you are happy with it.`)
             await refreshProjectGapsAndDetail(gapModal.gap.id)
             if (conversationId) await loadConversationMessages(conversationId, webSearch)
             setGapModal({ type: null, gap: null })
@@ -1534,7 +1538,7 @@ export default function ProjectWorkspace() {
             } else {
               await editGapDirectly(gapModal.gap.id, payload)
             }
-            setGapBannerNotice('Saved new gap version while preserving prior versions.')
+            setGapBannerNotice('Saved. The earlier wording stays in the gap’s history.')
             await refreshProjectGapsAndDetail(gapModal.gap.id)
             setGapModal({ type: null, gap: null })
           } catch (err) {
@@ -1567,7 +1571,7 @@ export default function ProjectWorkspace() {
               pid = prop.id
             }
             await approveGapProposal(pid)
-            setGapBannerNotice(`Split gap into ${children.length} linked child gaps.`)
+            setGapBannerNotice(`Split into ${children.length} smaller gaps. You’ll find them in the gap list.`)
             await refreshProjectGapsAndDetail(gapModal.gap.id)
             setGapModal({ type: null, gap: null })
           } catch (err) {
@@ -1587,7 +1591,7 @@ export default function ProjectWorkspace() {
           try {
             const prop = await proposeRelatedGap(projectId, gapModal.gap?.id || null, { ...payload, use_llm: false, conversation_id: conversationId })
             await approveGapProposal(prop.id)
-            setGapBannerNotice(`Added new related gap "${payload.title}" to Gap Dashboard.`)
+            setGapBannerNotice(`Added the related gap "${payload.title}" to your gap list.`)
             await refreshProjectGapsAndDetail(gapModal.gap?.id || null)
             setGapModal({ type: null, gap: null })
           } catch (err) {
@@ -1607,7 +1611,7 @@ export default function ProjectWorkspace() {
           setGapBusy(true); setError('')
           try {
             await discardGap(gapModal.gap.id, payload)
-            setGapBannerNotice('Gap discarded (soft delete).')
+            setGapBannerNotice('Gap discarded. You can bring it back from the Discarded filter.')
             await refreshProjectGapsAndDetail(gapModal.gap.id)
             setGapModal({ type: null, gap: null })
           } catch (err) {
@@ -1628,7 +1632,7 @@ export default function ProjectWorkspace() {
           setGapBusy(true); setError('')
           try {
             const finalized = await finalizeGap(gapModal.gap.id, payload)
-            setGapBannerNotice('Research Gap Verified and Approved — immutable snapshot created.')
+            setGapBannerNotice('Gap confirmed and locked. You can now start building on it.')
             await refreshProjectGapsAndDetail(gapModal.gap.id)
             setGapModal({ type: 'finalize', gap: finalized || gapModal.gap, approvedResult: finalized || true })
           } catch (err) {

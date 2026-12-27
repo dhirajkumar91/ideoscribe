@@ -178,6 +178,24 @@ def record_model_transient_failure(
         return False
 
 
+def record_model_quota_exhausted(model: str, cooldown_seconds: float) -> None:
+    """Open the model's circuit at once until its daily quota resets.
+
+    A daily-quota error will repeat on every call until the reset time Google
+    gives, so waiting for several failures would only delay the fallback.
+    """
+    with _HEALTH_LOCK:
+        entry = _circuit_entry(model)
+        entry["failure_count"] += 1
+        entry["consecutive_transient_failures"] += 1
+        entry["last_error_classification"] = "daily_quota_exceeded"
+        entry["state"] = "open"
+        entry["opened_until"] = time.monotonic() + max(1.0, cooldown_seconds)
+    logger.warning(
+        "Daily quota used up for model=%s; skipping it for %.0f s", model, cooldown_seconds
+    )
+
+
 def get_provider_health_snapshot() -> dict[str, dict[str, Any]]:
     """Return thread-safe snapshot of tracked provider model health and circuit states."""
     now = time.monotonic()
@@ -733,6 +751,32 @@ class GeminiProvider(LLMProvider):
         )
 
     @staticmethod
+    def _quota_reset_seconds(error: Exception) -> float:
+        """Seconds until a used-up daily quota resets, from Google's error text.
+
+        Reads `retryDelay: '71508s'` or `retry in 19h51m48.4s`. Falls back to
+        GEMINI_QUOTA_COOLDOWN_SECONDS (default one hour); never above a day.
+        """
+        text = str(error)
+        seconds: float | None = None
+        match = re.search(r"""retryDelay['"]?\s*:\s*['"](\d+(?:\.\d+)?)s""", text)
+        if match:
+            seconds = float(match.group(1))
+        else:
+            match = re.search(
+                r"retry in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s)?", text, re.IGNORECASE
+            )
+            if match and any(match.groups()):
+                hours, minutes, secs = (float(part or 0) for part in match.groups())
+                seconds = hours * 3600 + minutes * 60 + secs
+        if not seconds:
+            try:
+                seconds = float(os.getenv("GEMINI_QUOTA_COOLDOWN_SECONDS", "3600"))
+            except ValueError:
+                seconds = 3600.0
+        return min(max(seconds, 60.0), 86400.0)
+
+    @staticmethod
     def _retry_after(error: Exception) -> float | None:
         error_text = str(error)
 
@@ -1002,7 +1046,9 @@ class GeminiProvider(LLMProvider):
                 status = self._status(exc)
                 classification = self._failure_classification(exc, status)
                 retryable = classification in _RETRYABLE_CLASSIFICATIONS
-                if classification in _RETRYABLE_CLASSIFICATIONS or classification == "daily_quota_exceeded":
+                if classification == "daily_quota_exceeded":
+                    record_model_quota_exhausted(self._circuit_key(selected), self._quota_reset_seconds(exc))
+                elif classification in _RETRYABLE_CLASSIFICATIONS:
                     record_model_transient_failure(
                         self._circuit_key(selected),
                         classification,
@@ -1239,7 +1285,9 @@ class GeminiProvider(LLMProvider):
                     status,
                 )
                 retryable = classification in _RETRYABLE_CLASSIFICATIONS
-                if classification in _RETRYABLE_CLASSIFICATIONS or classification == "daily_quota_exceeded":
+                if classification == "daily_quota_exceeded":
+                    record_model_quota_exhausted(self._circuit_key(selected_model), self._quota_reset_seconds(exc))
+                elif classification in _RETRYABLE_CLASSIFICATIONS:
                     record_model_transient_failure(
                         self._circuit_key(selected_model),
                         classification,

@@ -104,7 +104,7 @@ test('ExperimentRunDetails and ExperimentLineageGraph render safely', () => {
       onRefreshRun: () => {},
     })
   )
-  assert.match(runHtml, /RUN-002 Details/)
+  assert.match(runHtml, /Run 2 details/)
   assert.match(runHtml, /Out of memory/)
 
   const linHtml = renderToStaticMarkup(

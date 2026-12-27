@@ -10,6 +10,7 @@ from research_core.services.model_management.component_registry import (
     create_default_component_registry,
 )
 from research_core.services.model_management.model_estimator import estimate_model_resources
+from research_core.utils.frameworks import normalize_framework
 
 
 def _in_dim(comp: dict[str, Any]) -> int | None:
@@ -251,8 +252,8 @@ def validate_architecture_specification(
     # 6. Environment & resource check
     estimates = estimate_model_resources(spec, environment=environment)
     if environment:
-        env_fw = str(environment.get("framework") or "").strip().lower()
-        if env_fw and env_fw != "none" and env_fw != framework:
+        env_fw = normalize_framework(environment.get("framework"))
+        if env_fw and env_fw != "none" and env_fw != normalize_framework(framework):
             warnings.append({
                 "code": "environment_framework_mismatch",
                 "detail": f"Target environment uses framework '{env_fw}', while architecture targets '{framework}'.",

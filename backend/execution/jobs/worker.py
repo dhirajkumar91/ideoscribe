@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -19,6 +20,7 @@ from execution.sandbox.dataset_mounter import stage_verified_dataset_for_job
 from execution.sandbox.docker_executor import SandboxRuntimeUnavailableError
 from execution.sandbox.environment_preparer import prepare_execution_environment
 from execution.sandbox.log_collector import BoundedLogCollector, redact_sensitive_text
+from execution.sandbox.synthetic_harness import HARNESS_SOURCE, SYNTHETIC_ENTRY_POINT, is_synthetic_request
 from research_core.config import PlatformSettings
 from research_core.schemas.execution import ExecutionRequestConfig, SandboxSecurityPolicy
 from research_core.storage.base import DatasetStore, ExperimentArtifactStore
@@ -112,22 +114,32 @@ class ExecutionWorker:
                 job["code_project_id"],
                 version_id=job["code_generation_version_id"],
             )
-            dataset_version = self._repo.get_dataset_version(owner_id, job["dataset_version_id"])
-            dataset_split = self._repo.get_dataset_split(owner_id, job["dataset_split_id"])
+            synthetic = is_synthetic_request(req_cfg)
+            dataset_version = dataset_split = None
+            if not synthetic:
+                dataset_version = self._repo.get_dataset_version(owner_id, job["dataset_version_id"])
+                dataset_split = self._repo.get_dataset_split(owner_id, job["dataset_split_id"])
             environment = self._repo.get_environment(owner_id, job["environment_id"])
 
-            if not all([code_version, dataset_version, dataset_split, environment]):
+            if not all([code_version, environment]) or (not synthetic and not all([dataset_version, dataset_split])):
                 raise ValueError("Missing approved execution dependency snapshot during worker preparation.")
 
-            _verify_code_snapshot_integrity(code_version, req_cfg.entry_point)
+            _verify_code_snapshot_integrity(code_version, None if synthetic else req_cfg.entry_point)
             _stage_verified_code_snapshot(code_version["files_snapshot"], code_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
-            stage_verified_dataset_for_job(
-                dataset_version=dataset_version,
-                dataset_split=dataset_split,
-                staging_dir=data_dir,
-                dataset_store=self._dataset_store,
-            )
+            if synthetic:
+                # The app's own check script, added beside the verified snapshot; no dataset is mounted.
+                harness_path = code_dir / SYNTHETIC_ENTRY_POINT
+                harness_path.parent.mkdir(parents=True, exist_ok=True)
+                harness_path.write_text(HARNESS_SOURCE, encoding="utf-8")
+                data_dir.mkdir(parents=True, exist_ok=True)
+            else:
+                stage_verified_dataset_for_job(
+                    dataset_version=dataset_version,
+                    dataset_split=dataset_split,
+                    staging_dir=data_dir,
+                    dataset_store=self._dataset_store,
+                )
 
             # Controlled image build / cache reuse BEFORE network-disabled execution starts
             from execution.sandbox.environment_preparer import compute_environment_cache_key, parse_approved_requirements, resolve_approved_base_image
@@ -190,6 +202,8 @@ class ExecutionWorker:
                 output_mount=SandboxMount(host_path=output_dir, container_path="/workspace/output", read_only=False),
                 env_vars={
                     "PYTHONUNBUFFERED": "1",
+                    # Run a file such as src/training/trainer.py directly and still import "src.…".
+                    "PYTHONPATH": "/workspace/code",
                     "TOPICDOC_JOB_ID": job_id,
                     "TOPICDOC_SEED": str(req_cfg.seed),
                     "TOPICDOC_BATCH_SIZE": str(req_cfg.batch_size),
@@ -270,6 +284,15 @@ class ExecutionWorker:
             final_status = run_result.status
             if final_status not in {"succeeded", "failed", "timed_out", "cancelled"}:
                 final_status = "failed"
+            error_summary = run_result.error_summary
+            if synthetic and final_status == "failed":
+                # The quick check writes the real reason; show it instead of "exited with code 1".
+                try:
+                    report = json.loads((output_dir / "synthetic_validation.json").read_text(encoding="utf-8"))
+                    if report.get("error"):
+                        error_summary = f"Quick test failed: {str(report['error'])[:450]}"
+                except (OSError, ValueError):
+                    pass
 
             return self._queue.transition(
                 job_id,
@@ -280,7 +303,7 @@ class ExecutionWorker:
                     "exit_code": run_result.exit_code,
                     "duration_seconds": run_result.duration_seconds,
                     "failure_category": run_result.failure_category,
-                    "error_summary": run_result.error_summary,
+                    "error_summary": error_summary,
                     "output_manifest": output_manifest,
                 },
             )

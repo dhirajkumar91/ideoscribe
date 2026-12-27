@@ -36,7 +36,7 @@ test.after(async () => {
   await viteServer?.close()
 })
 
-test('GapFinalizeModal displays Research Gap Verified and Approved confirmation with Proceed CTA', () => {
+test('GapFinalizeModal shows the gap-confirmed message with a start-building button', () => {
   const html = renderToStaticMarkup(
     React.createElement(GapFinalizeModal, {
       gap: { id: 'gap-1', title: 'Dysarthric Speaker Shift', description: 'Gap desc', current_version_number: 2 },
@@ -57,9 +57,10 @@ test('GapFinalizeModal displays Research Gap Verified and Approved confirmation 
       onClose: () => {},
     }),
   )
-  assert.match(html, /Research Gap Verified and Approved/)
-  assert.match(html, /immutable snapshot has been created/i)
-  assert.match(html, /Proceed to Research Development/)
+  assert.match(html, /Gap confirmed and locked/)
+  assert.match(html, /plan your hypothesis, method and model/i)
+  assert.match(html, /Start building on this gap/)
+  assert.match(html, /Technical details/)
   assert.doesNotMatch(html, /Finalized/)
 })
 
@@ -129,8 +130,9 @@ test('GapDevelopmentWorkspace renders initial SSR shell safely', () => {
       ),
     ),
   )
-  assert.match(html, /Project Workspace/)
-  assert.match(html, /Loading immutable verified gap snapshot/)
+  assert.match(html, /Papers &amp; gaps/)
+  assert.match(html, /aria-current="step"[^>]*>.*Plan &amp; build/)
+  assert.match(html, /Loading your confirmed gap/)
 })
 
 test('stageAccessMap enforces prerequisite approvals and deriveArchitectureReadiness separates spec from runtime', () => {
@@ -228,12 +230,14 @@ test('WorkspaceStepper, SnapshotContextDrawer, and Stage 1-7 modules render clea
   const noop = () => Promise.resolve(null)
 
   const stepperHtml = renderToStaticMarkup(React.createElement(WorkspaceStepper, { workspace: ws, activeStage: 'architecture', accessMap, progress, onSelectStage: () => {} }))
-  assert.match(stepperHtml, /Research Development Pipeline/)
+  assert.match(stepperHtml, /Plan &amp; build your research/)
+  assert.match(stepperHtml, /3 of 7 steps done/)
   assert.match(stepperHtml, /43%/)
 
   const drawerHtml = renderToStaticMarkup(React.createElement(SnapshotContextDrawer, { workspace: ws, snapMeta, open: true, onToggle: () => {} }))
-  assert.match(drawerHtml, /Immutable Snapshot Binding/)
-  assert.match(drawerHtml, /Snapshot Provenance Integrity/)
+  assert.match(drawerHtml, /Your confirmed gap/)
+  assert.match(drawerHtml, /Technical details/)
+  assert.match(drawerHtml, /Link check \(technical\)/)
 
   const s1 = renderToStaticMarkup(React.createElement(Stage1Hypothesis, { workspace: ws, snapMeta, hypotheses: ws.artifacts.hypotheses, runAction: noop }))
   const s2 = renderToStaticMarkup(React.createElement(Stage2Solution, { workspace: ws, snapMeta, approvedHypotheses: ws.artifacts.hypotheses, solutions: ws.artifacts.solution_designs, runAction: noop }))
@@ -243,17 +247,18 @@ test('WorkspaceStepper, SnapshotContextDrawer, and Stage 1-7 modules render clea
   const s6 = renderToStaticMarkup(React.createElement(Stage6Implementation, { workspace: ws, approvedModels: ws.artifacts.model_designs, runAction: noop }))
   const s7 = renderToStaticMarkup(React.createElement(MemoryRouter, null, React.createElement(Stage7Evaluation, { projectId: 'proj-1', workspace: ws, snapMeta, runAction: noop })))
 
-  assert.match(s1, /Hypothesis Generation/)
+  assert.match(s1, /Hypotheses: what do you expect to find\?/)
+  assert.match(s1, /Step 1/)
   assert.match(s1, /Discuss with AI/)
-  assert.match(s2, /Solution Design/)
+  assert.match(s2, /Approach: how will you tackle it\?/)
   assert.match(s2, /Discuss with AI/)
-  assert.match(s3, /Methodology Design/)
+  assert.match(s3, /Method: how will you test it\?/)
   assert.match(s3, /Discuss Methodology with AI/)
   assert.match(s4, /ScatterEncoder/)
-  assert.match(s4, /Specification vs\. Execution Readiness/)
+  assert.match(s4, /Is it ready to run\?/)
   assert.match(s5, /No datasets uploaded for this project/)
-  assert.match(s6, /Code Generation &amp; Implementation Workspace/)
-  assert.match(s7, /No evaluation results measured yet/)
+  assert.match(s6, /The app writes the model code from your approved design/)
+  assert.match(s7, /No results yet/)
 })
 
 test('Shared ResearchCopilotPanel and RevisionReviewPanel render diffs, stances, and explicit approval reminder', async () => {

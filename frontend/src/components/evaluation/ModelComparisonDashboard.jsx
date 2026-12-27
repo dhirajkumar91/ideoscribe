@@ -37,7 +37,7 @@ export default function ModelComparisonDashboard({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b ws-border-subtle pb-2.5">
         <div className="flex items-center gap-2">
           <GitCompareArrows size={15} style={{ color: 'var(--ws-accent)' }} />
-          <h3 className="text-sm font-semibold ws-title">Model &amp; External Baseline Comparison</h3>
+          <h3 className="text-sm font-semibold ws-title">Compare models and baselines</h3>
         </div>
         <button
           type="button"

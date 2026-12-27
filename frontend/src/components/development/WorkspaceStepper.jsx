@@ -2,13 +2,13 @@ import { CheckCircle2, CircleDot, Lock } from 'lucide-react'
 import { DEVELOPMENT_STAGES } from '../../utils/gapDevelopment'
 
 const STAGE_DESCRIPTIONS = {
-  hypothesis: 'Formulate & approve falsifiable claims',
-  solution_design: 'Select scratch, hybrid, or adapted strategy',
-  methodology: 'Specify data, splits, metrics & ablations',
-  architecture: 'Design & statically validate neural graph',
-  experiment_planning: 'Bind dataset, split & compute environment',
-  implementation: 'Generate code & run sandbox validation',
-  evaluation: 'Execute experiments & analyze metrics',
+  hypothesis: 'What do you expect to find?',
+  solution_design: 'Choose your overall approach',
+  methodology: 'Plan how you will test it',
+  architecture: 'Design the model',
+  experiment_planning: 'Pick the data and computer setup',
+  implementation: 'Generate and check the code',
+  evaluation: 'Run it and read the results',
 }
 
 export default function WorkspaceStepper({
@@ -21,15 +21,15 @@ export default function WorkspaceStepper({
   const statuses = workspace?.stage_statuses || {}
 
   return (
-    <div className="ws-card overflow-hidden">
+    <div className="ws-card @container overflow-hidden">
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5"
         style={{ borderColor: 'var(--ws-border-subtle)' }}
       >
         <div className="flex items-center gap-2">
-          <span className="text-xs font-medium ws-title">Research Development Pipeline</span>
+          <span className="text-xs font-medium ws-title">Plan & build your research</span>
           <span className="font-mono text-[11px] tabular-nums ws-muted">
-            {progress.completedCount}/{progress.totalCount} stages completed
+            {progress.completedCount} of {progress.totalCount} steps done
           </span>
         </div>
         <div className="flex items-center gap-3">
@@ -45,7 +45,7 @@ export default function WorkspaceStepper({
         </div>
       </div>
 
-      <nav aria-label="Development workflow stages" className="ws-scrollbar flex gap-2 overflow-x-auto p-3 lg:grid lg:grid-cols-7 lg:overflow-visible">
+      <nav aria-label="Plan and build steps" className="ws-scrollbar flex gap-2 overflow-x-auto p-3 @4xl:grid @4xl:grid-cols-7 @4xl:overflow-visible">
         {DEVELOPMENT_STAGES.map((stage) => {
           const st = statuses[stage.key] || 'not_started'
           const access = accessMap?.[stage.key] || { accessible: true, blockedReason: '' }
@@ -83,12 +83,12 @@ export default function WorkspaceStepper({
               onClick={() => {
                 if (!blocked) onSelectStage(stage.key)
               }}
-              className="flex min-w-[155px] shrink-0 flex-col items-start justify-between rounded-lg border px-3 py-2.5 text-left transition-colors lg:min-w-0 disabled:cursor-not-allowed disabled:opacity-50 hover:enabled:bg-[#292929]"
+              className="flex min-w-[155px] shrink-0 flex-col items-start justify-between rounded-lg border px-3 py-2.5 text-left transition-colors @4xl:min-w-0 disabled:cursor-not-allowed disabled:opacity-50 hover:enabled:bg-[#292929]"
               style={{ borderColor, backgroundColor: bgColor }}
             >
               <div className="flex w-full items-center justify-between gap-1.5">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider ws-muted">
-                  Stage {stage.order}
+                  Step {stage.order}
                 </span>
                 {iconEl}
               </div>

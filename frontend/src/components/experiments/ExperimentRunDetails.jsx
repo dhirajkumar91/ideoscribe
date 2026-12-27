@@ -20,7 +20,7 @@ export default function ExperimentRunDetails({
     <section className="ws-card space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold ws-title">RUN-{String(run.run_number).padStart(3, '0')} Details</h3>
+          <h3 className="text-sm font-semibold ws-title">Run {run.run_number} details</h3>
           <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusBadgeClass(run.status)}`}>
             {run.status}
           </span>

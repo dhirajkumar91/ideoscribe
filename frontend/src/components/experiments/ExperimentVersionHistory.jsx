@@ -25,7 +25,7 @@ export default function ExperimentVersionHistory({
     <section className="ws-card p-4">
       <div className="flex items-center gap-2">
         <GitCommitHorizontal size={15} style={{ color: 'var(--ws-accent)' }} />
-        <h3 className="text-sm font-semibold ws-title">Immutable Configuration Versions ({versions.length})</h3>
+        <h3 className="text-sm font-semibold ws-title">Saved settings versions ({versions.length})</h3>
       </div>
 
       {versions.length === 0 ? (

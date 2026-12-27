@@ -923,23 +923,39 @@ class GapDevelopmentService:
         owner_id: str,
         workspace_id: str,
         *,
-        dataset_version_id: str,
-        dataset_split_id: str,
+        dataset_version_id: str | None = None,
+        dataset_split_id: str | None = None,
         environment_id: str,
         mark_completed: bool = True,
     ) -> dict[str, Any]:
+        """Bind the dataset, split and computer to the workspace.
+
+        Locking the plan (mark_completed) needs all three. Without it, the
+        computer can be saved on its own, so the generated code can be
+        test-run on synthetic data before a dataset exists.
+        """
         ws, bundle = self._require_eligible_for_workspace(owner_id, workspace_id)
-        dver = self.dataset_repo.get_version(owner_id, dataset_version_id)
-        if dver is None or dver["project_id"] != bundle.project_id:
-            raise AnalysisNotFoundError("Dataset version was not found in this project.")
-        split = self.dataset_repo.get_split(owner_id, dataset_split_id)
-        if split is None or split["project_id"] != bundle.project_id or split["version_id"] != dver["id"]:
-            raise ResearchInputValidationError("Dataset split does not belong to the selected dataset version.")
+        if mark_completed and not (dataset_version_id and dataset_split_id):
+            raise ResearchInputValidationError("Locking the experiment plan needs a dataset version and a split.")
+        if bool(dataset_version_id) != bool(dataset_split_id):
+            raise ResearchInputValidationError("Choose both a dataset version and a split, or neither.")
+        dver = split = None
+        if dataset_version_id:
+            dver = self.dataset_repo.get_version(owner_id, dataset_version_id)
+            if dver is None or dver["project_id"] != bundle.project_id:
+                raise AnalysisNotFoundError("Dataset version was not found in this project.")
+            split = self.dataset_repo.get_split(owner_id, dataset_split_id)
+            if split is None or split["project_id"] != bundle.project_id or split["version_id"] != dver["id"]:
+                raise ResearchInputValidationError("Dataset split does not belong to the selected dataset version.")
         env = self.env_repo.get(owner_id, environment_id)
         if env is None or (env.get("project_id") and env["project_id"] != bundle.project_id):
             raise AnalysisNotFoundError("Research environment was not found for this project.")
 
-        stage_patch: dict[str, str] = {"experiment_planning": "completed" if mark_completed else "in_progress"}
+        already_locked = (ws.get("stage_statuses") or {}).get("experiment_planning") == "completed"
+        stage_patch: dict[str, str] = {
+            # Changing only the computer must not unlock a plan that was already locked.
+            "experiment_planning": "completed" if (mark_completed or already_locked) else "in_progress"
+        }
         next_stage: str | None = None
         if mark_completed:
             if (ws.get("stage_statuses") or {}).get("implementation") in {None, "not_started"}:
@@ -947,22 +963,26 @@ class GapDevelopmentService:
             if ws["current_stage"] == "experiment_planning":
                 next_stage = "implementation"
 
+        selected_updates = {"selected_environment_id": env["id"]}
+        if dver is not None:
+            selected_updates["selected_dataset_version_id"] = dver["id"]
+            selected_updates["selected_dataset_split_id"] = split["id"]
+            note = f"Bound dataset v{dver['version_number']}, split '{split['name']}', env '{env['environment_name']}'."
+        else:
+            note = f"Chose computer '{env['environment_name']}'."
+
         hydrated = self.repo.update_workspace_state(
             owner_id,
             ws["id"],
             current_stage=next_stage,
             stage_statuses_patch=stage_patch,
-            selected_updates={
-                "selected_dataset_version_id": dver["id"],
-                "selected_dataset_split_id": split["id"],
-                "selected_environment_id": env["id"],
-            },
+            selected_updates=selected_updates,
             history_entry=self._history(
                 "experiment_plan_saved",
                 from_stage=ws["current_stage"],
                 to_stage=next_stage or "experiment_planning",
                 actor=owner_id,
-                note=f"Bound dataset v{dver['version_number']}, split '{split['name']}', env '{env['environment_name']}'.",
+                note=note,
             ),
         )
         return {"workspace": hydrated}

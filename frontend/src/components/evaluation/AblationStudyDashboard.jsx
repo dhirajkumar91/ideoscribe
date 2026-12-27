@@ -5,7 +5,7 @@ export default function AblationStudyDashboard({ studies }) {
     <section className="ws-card p-5 space-y-3 text-xs">
       <div className="flex items-center gap-2">
         <Layers size={15} style={{ color: 'var(--ws-accent)' }} />
-        <h3 className="text-sm font-semibold ws-title">Controlled Ablation Studies ({studies.length})</h3>
+        <h3 className="text-sm font-semibold ws-title">Ablation studies: what happens if you remove a part ({studies.length})</h3>
       </div>
 
       {studies.length === 0 ? (

@@ -18,7 +18,7 @@ export default function MetricResultsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Award size={15} style={{ color: 'var(--ws-success)' }} />
-          <h3 className="text-sm font-semibold ws-title">Verified Evaluation Metrics</h3>
+          <h3 className="text-sm font-semibold ws-title">Measured results</h3>
           <span
             className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
               evaluation.is_final_test_evaluation ? 'ws-alert-warning' : 'ws-badge-accent'

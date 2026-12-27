@@ -5,7 +5,7 @@ export default function ExperimentArtifactsPanel({ artifacts }) {
     <section className="ws-card space-y-3 p-4">
       <div className="flex items-center gap-2">
         <Package size={15} style={{ color: 'var(--ws-accent)' }} />
-        <h3 className="text-sm font-semibold ws-title">Immutable Run Artifacts ({artifacts.length})</h3>
+        <h3 className="text-sm font-semibold ws-title">Files saved by this run ({artifacts.length})</h3>
       </div>
 
       {artifacts.length === 0 ? (

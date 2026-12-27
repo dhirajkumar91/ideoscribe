@@ -11,7 +11,7 @@ export default function ExperimentComparisonView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <GitCompareArrows size={15} style={{ color: 'var(--ws-accent)' }} />
-          <h3 className="text-sm font-semibold ws-title">Descriptive Experiment Comparison</h3>
+          <h3 className="text-sm font-semibold ws-title">Compare experiments</h3>
         </div>
         <button
           type="button"

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle,
   Code2,
   FileCode2,
   GitCompare,
@@ -24,6 +23,7 @@ import {
   StageHeader,
   StatusBadge,
   VersionHistory,
+  DialogLayer,
 } from '../ui/DevPrimitives'
 import {
   approveWorkspaceCode,
@@ -42,6 +42,59 @@ import {
   submitCodeExecution,
   validateCodeProject,
 } from '../../../services/gapDevelopmentService'
+
+const QUICK_TEST_ENTRY = 'src/evaluation/validate_runtime.py'
+
+function runLabel(job) {
+  return job.entry_point === QUICK_TEST_ENTRY ? 'Quick test on fake data' : 'Full run on your data'
+}
+
+// What a run's status means for the researcher, and what to do next.
+// Full-run settings. Limits match the server's (epochs 1-200, batch size
+// 1-2048, time limit up to 3600 s).
+const RUN_LIMITS = {
+  epochs: { min: 1, max: 200, fallback: 5 },
+  minutes: { min: 1, max: 60, fallback: 5 },
+  batchSize: { min: 1, max: 2048, fallback: 32 },
+}
+
+function clampSetting(value, { min, max, fallback }) {
+  const n = Math.round(Number(value))
+  if (!Number.isFinite(n) || n <= 0) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
+function runExplanation(job) {
+  const quick = job.entry_point === QUICK_TEST_ENTRY
+  switch (job.status) {
+    case 'queued': {
+      const waitedMs = job.created_at ? Date.now() - new Date(job.created_at).getTime() : 0
+      return waitedMs > 2 * 60 * 1000
+        ? 'Still waiting to start after more than 2 minutes. The job runner is probably not running: check that Docker Desktop is open, then restart the backend. You can also cancel this run.'
+        : 'Waiting to start. The page updates by itself.'
+    }
+    case 'preparing':
+      return 'Setting up the run. The very first run downloads PyTorch, which can take a few minutes.'
+    case 'running':
+      return quick ? 'Running your model on fake data. Usually under a minute.' : 'Training on your data. This can take a while.'
+    case 'cancelling':
+      return 'Stopping…'
+    case 'succeeded':
+      return quick
+        ? 'Passed: your code builds and runs end to end. Next: upload your dataset and lock the plan in step 5, then start a full run.'
+        : 'Finished. Open “Logs & Artifacts” for its metrics and outputs, then go to step 7 to evaluate it.'
+    case 'failed':
+      return 'Your code stopped with an error. Open “Logs & Artifacts” to read it, then click “Regenerate code” or use “AI Repair Proposal”, approve the code and run the quick test again.'
+    case 'timed_out':
+      return 'Stopped because it reached its time limit. Raise “Time limit” or lower “Epochs” under “Full run on your data”, then start it again.'
+    case 'cancelled':
+      return 'Cancelled.'
+    case 'worker_interrupted':
+      return 'Interrupted because the backend restarted. Run it again.'
+    default:
+      return ''
+  }
+}
 
 export default function Stage6Implementation({
   workspace,
@@ -85,6 +138,13 @@ export default function Stage6Implementation({
   const [jobLogs, setJobLogs] = useState([])
   const [jobArtifacts, setJobArtifacts] = useState([])
   const [gpuConfirmOpen, setGpuConfirmOpen] = useState(false)
+  const [runSettings, setRunSettings] = useState({ epochs: 5, minutes: 5, batchSize: 32 })
+  const fullRun = {
+    epochs: clampSetting(runSettings.epochs, RUN_LIMITS.epochs),
+    minutes: clampSetting(runSettings.minutes, RUN_LIMITS.minutes),
+    batchSize: clampSetting(runSettings.batchSize, RUN_LIMITS.batchSize),
+  }
+  const updateRunSetting = (key) => (event) => setRunSettings((prev) => ({ ...prev, [key]: event.target.value }))
 
   const isDirty = activePath && editorContent !== savedContent
 
@@ -194,9 +254,9 @@ export default function Stage6Implementation({
       dataset_split_id: syntheticOnly ? undefined : workspace.selected_dataset_split_id || undefined,
       environment_id: workspace.selected_environment_id,
       entry_point: syntheticOnly ? 'src/evaluation/validate_runtime.py' : 'src/training/trainer.py',
-      batch_size: syntheticOnly ? 4 : 32,
-      epoch_limit: syntheticOnly ? 1 : 5,
-      timeout_seconds: syntheticOnly ? 90 : 300,
+      batch_size: syntheticOnly ? 4 : fullRun.batchSize,
+      epoch_limit: syntheticOnly ? 1 : fullRun.epochs,
+      timeout_seconds: syntheticOnly ? 90 : fullRun.minutes * 60,
       cpu_cores: 2.0,
       ram_mb: 2048,
       gpu_requested: !syntheticOnly && gpuConfirmed,
@@ -212,8 +272,8 @@ export default function Stage6Implementation({
         const job = res.execution || res.job || res
         setNotice?.(
           syntheticOnly
-            ? `Submitted synthetic sandbox validation job (${job?.id?.slice(0, 8) || 'queued'}).`
-            : `Submitted isolated sandbox execution job (${job?.id?.slice(0, 8) || 'queued'}).`,
+            ? 'Quick test started. Its result appears under “Test-run in a sandbox” below; the page updates by itself.'
+            : 'Full run started. Follow it under “Test-run in a sandbox” below; when it finishes, go to step 7 to evaluate it.',
         )
         refreshWorkspace?.()
         if (job?.id) loadJobTelemetry(job.id)
@@ -228,8 +288,8 @@ export default function Stage6Implementation({
     <div className="space-y-4">
       <StageHeader
         stageNumber={6}
-        title="Code Generation & Implementation Workspace"
-        description="Generate framework-specific PyTorch/TensorFlow/JAX modules from your approved architecture, inspect & edit source files, compare versions, and validate inside isolated sandbox containers."
+        title="Code"
+        description="The app writes the model code from your approved design. Read or edit it, test-run it safely in a sandbox, then approve it."
         status={
           activeCodeProject?.review_status === 'approved'
             ? 'approved'
@@ -239,9 +299,9 @@ export default function Stage6Implementation({
         }
         metrics={
           <div className="flex items-center gap-2">
-            <MetricCard label="Code Projects" value={codeProjects.length} />
+            <MetricCard label="Code versions" value={codeProjects.length} />
             <MetricCard label="Files" value={files.length} />
-            <MetricCard label="Sandbox Jobs" value={projectJobs.length} />
+            <MetricCard label="Test runs" value={projectJobs.length} />
           </div>
         }
       />
@@ -249,14 +309,14 @@ export default function Stage6Implementation({
       {!approvedModels.length ? (
         <EmptyState
           icon={Code2}
-          title="Stage 6 requires an approved Model Architecture"
-          description="Approve a model architecture specification in Stage 4 to generate editable framework code."
+          title="Approve a model design first"
+          description="Go back to step 4 and approve a model design."
         />
       ) : (
         <>
           {!readOnly && (
             <DevelopmentCard
-              title="Code Generation Controls"
+              title="Generate code"
               subtitle={`Methodology: ${activeMethodology?.title || 'Approved'} · Dataset Split: ${workspace.selected_dataset_split_id ? 'Bound' : 'Not yet bound (optional for synthetic checks)'}`}
               actions={
                 <div className="flex flex-wrap gap-2">
@@ -279,12 +339,12 @@ export default function Stage6Implementation({
                     className="ws-btn-primary px-3.5 py-1.5 text-xs"
                   >
                     {busyAction === 'generate code' ? <LoaderCircle size={13} className="animate-spin" /> : <Code2 size={13} />}
-                    {activeCodeProject ? 'Regenerate Code Project' : 'Generate Code from Approved Architecture'}
+                    {activeCodeProject ? 'Regenerate code' : 'Generate code'}
                   </button>
                 </div>
               }
             >
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className="grid gap-3 @2xl:grid-cols-2">
                 <label className="space-y-1">
                   <span className="ws-label">Approved Architecture</span>
                   <select
@@ -301,7 +361,7 @@ export default function Stage6Implementation({
                 </label>
                 {codeProjects.length > 0 && (
                   <label className="space-y-1">
-                    <span className="ws-label">Active Code Workspace</span>
+                    <span className="ws-label">Code files</span>
                     <select
                       value={activeCodeProject?.id || ''}
                       onChange={(e) => setSelectedCodeId(e.target.value)}
@@ -367,7 +427,7 @@ export default function Stage6Implementation({
                   </div>
                 }
               >
-                <div className="grid gap-3 lg:grid-cols-4">
+                <div className="grid gap-3 @4xl:grid-cols-4">
                   {/* File Explorer */}
                   <div
                     className="ws-card-inset flex flex-col overflow-hidden"
@@ -403,7 +463,7 @@ export default function Stage6Implementation({
                   </div>
 
                   {/* Code Editor Pane */}
-                  <div className="flex flex-col overflow-hidden rounded-lg border lg:col-span-3" style={{ backgroundColor: '#111111', borderColor: 'var(--ws-border)' }}>
+                  <div className="flex flex-col overflow-hidden rounded-lg border @4xl:col-span-3" style={{ backgroundColor: '#111111', borderColor: 'var(--ws-border)' }}>
                     {/* Open Tabs Bar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1.5" style={{ backgroundColor: '#191919', borderColor: 'var(--ws-border-subtle)' }}>
                       <div className="ws-scrollbar flex items-center gap-1 overflow-x-auto">
@@ -462,7 +522,7 @@ export default function Stage6Implementation({
                 </div>
 
                 {/* Validation Breakdown + Repair Proposal */}
-                <div className="mt-4 grid gap-3 sm:grid-cols-4 text-xs">
+                <div className="mt-4 grid gap-3 @xl:grid-cols-4 text-xs">
                   <div className="ws-card-inset p-2.5">
                     <div className="text-[10px] ws-muted">Syntax Validation</div>
                     <div className="mt-1"><StatusBadge status={valSummary.syntax_valid === false ? 'failed' : activeCodeProject.validation_status || 'pending'} /></div>
@@ -472,7 +532,7 @@ export default function Stage6Implementation({
                     <div className="mt-1"><StatusBadge status={valSummary.imports_valid === false ? 'failed' : activeCodeProject.validation_status || 'pending'} /></div>
                   </div>
                   <div className="ws-card-inset p-2.5">
-                    <div className="text-[10px] ws-muted">Sandbox Security Policy</div>
+                    <div className="text-[10px] ws-muted">Sandbox safety rules</div>
                     <div className="mt-1"><StatusBadge status={valSummary.security_passed === false ? 'failed' : 'passed'} label={valSummary.security_passed === false ? 'Blocked' : 'Isolated'} /></div>
                   </div>
                   <div className="ws-card-inset p-2.5">
@@ -482,7 +542,7 @@ export default function Stage6Implementation({
                 </div>
 
                 {repairProposal && (
-                  <SectionPanel title="AI Repair Proposal" defaultOpen>
+                  <SectionPanel title="Suggested fix from the AI" defaultOpen>
                     <div className="space-y-2 text-xs">
                       <pre className="ws-scrollbar max-h-48 overflow-auto font-mono text-[11px] ws-muted">
                         {JSON.stringify(repairProposal, null, 2)}
@@ -540,55 +600,119 @@ export default function Stage6Implementation({
 
               {/* Sandboxed Execution & Logs */}
               <DevelopmentCard
-                title="Sandboxed Execution & Synthetic Runtime Checks"
-                subtitle={`Generated code executes exclusively inside non-root network-isolated containers${capabilities?.docker_available === false ? ' (Docker runtime currently unavailable on host)' : ''}.`}
-                actions={
-                  !readOnly && (
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={activeCodeProject.review_status !== 'approved' || !workspace.selected_environment_id || Boolean(busyAction)}
-                        onClick={() => handleSubmitSandbox(true, false)}
-                        className="ws-btn-secondary px-3 py-1.5 text-xs"
-                        title={!workspace.selected_environment_id ? 'Bind an environment in Stage 5 first' : 'Run lightweight synthetic forward/backward pass'}
-                      >
-                        <Play size={12} /> Run Synthetic Validation
-                      </button>
-                      <button
-                        type="button"
-                        disabled={activeCodeProject.review_status !== 'approved' || !workspace.selected_environment_id || Boolean(busyAction)}
-                        onClick={() => setGpuConfirmOpen(true)}
-                        className="ws-btn-primary px-3 py-1.5 text-xs"
-                      >
-                        <Terminal size={12} /> Submit Sandboxed Execution
-                      </button>
+                title="Test-run in a sandbox"
+                subtitle={`Your code runs only inside an isolated Docker container with no internet access${capabilities?.docker_available === false ? ' (Docker is not running on this computer, so nothing can run yet)' : ''}.`}
+              >
+                {!readOnly && (() => {
+                  const approved = activeCodeProject.review_status === 'approved'
+                  const hasComputer = Boolean(workspace.selected_environment_id)
+                  const hasData = Boolean(workspace.selected_dataset_version_id && workspace.selected_dataset_split_id)
+                  const quickBlocked = !approved ? 'Approve the code above first.' : !hasComputer ? 'Choose a computer in step 5 first.' : ''
+                  const fullBlocked = quickBlocked || (!hasData ? 'Upload your dataset, make a split and lock the plan in step 5 first.' : '')
+                  return (
+                    <div className="mb-4 grid gap-3 @2xl:grid-cols-2">
+                      <div className="ws-card-inset flex flex-col p-3">
+                        <p className="text-sm font-semibold ws-title">1. Quick test on fake data</p>
+                        <p className="mt-1 flex-1 text-xs leading-5 ws-muted">
+                          Builds your model and sends one batch of random data through it and back. Shows in about a minute whether the code runs at all. No dataset needed.
+                        </p>
+                        {quickBlocked && <p className="mt-2 text-xs" style={{ color: 'var(--ws-warning)' }}>{quickBlocked}</p>}
+                        <button
+                          type="button"
+                          disabled={Boolean(quickBlocked) || Boolean(busyAction)}
+                          onClick={() => handleSubmitSandbox(true, false)}
+                          className="ws-btn-secondary mt-3 self-start px-3 py-1.5 text-xs"
+                        >
+                          <Play size={12} /> Run quick test
+                        </button>
+                      </div>
+                      <div className="ws-card-inset flex flex-col p-3">
+                        <p className="text-sm font-semibold ws-title">2. Full run on your data</p>
+                        <p className="mt-1 flex-1 text-xs leading-5 ws-muted">
+                          Trains the model on your locked dataset and split, and saves its logs, metrics and outputs. Do this after the quick test passes.
+                        </p>
+                        <fieldset className="mt-3 grid grid-cols-3 gap-2" disabled={Boolean(busyAction)}>
+                          <legend className="sr-only">Full run settings</legend>
+                          <label className="space-y-1">
+                            <span className="ws-label" title="How many times the model goes through all of your training data.">Epochs</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              aria-label="Epochs"
+                              min={RUN_LIMITS.epochs.min}
+                              max={RUN_LIMITS.epochs.max}
+                              value={runSettings.epochs}
+                              onChange={updateRunSetting('epochs')}
+                              onBlur={() => setRunSettings((prev) => ({ ...prev, epochs: fullRun.epochs }))}
+                              className="ws-input !min-h-8 w-full text-xs tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="ws-label" title="The run is stopped if it takes longer than this.">Time limit (min)</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              aria-label="Time limit in minutes"
+                              min={RUN_LIMITS.minutes.min}
+                              max={RUN_LIMITS.minutes.max}
+                              value={runSettings.minutes}
+                              onChange={updateRunSetting('minutes')}
+                              onBlur={() => setRunSettings((prev) => ({ ...prev, minutes: fullRun.minutes }))}
+                              className="ws-input !min-h-8 w-full text-xs tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="ws-label" title="How many examples the model looks at in one step. Lower it if the run runs out of memory.">Batch size</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              aria-label="Batch size"
+                              min={RUN_LIMITS.batchSize.min}
+                              max={RUN_LIMITS.batchSize.max}
+                              value={runSettings.batchSize}
+                              onChange={updateRunSetting('batchSize')}
+                              onBlur={() => setRunSettings((prev) => ({ ...prev, batchSize: fullRun.batchSize }))}
+                              className="ws-input !min-h-8 w-full text-xs tabular-nums"
+                            />
+                          </label>
+                        </fieldset>
+                        <p className="mt-1.5 text-[11px] leading-4 ws-subtle-text">
+                          Epochs 1–200, time limit up to 60 minutes. If the time runs out first, the run stops and is marked “Timed out”.
+                        </p>
+                        {fullBlocked && <p className="mt-2 text-xs" style={{ color: 'var(--ws-warning)' }}>{fullBlocked}</p>}
+                        <button
+                          type="button"
+                          disabled={Boolean(fullBlocked) || Boolean(busyAction)}
+                          onClick={() => setGpuConfirmOpen(true)}
+                          className="ws-btn-primary mt-3 self-start px-3 py-1.5 text-xs"
+                        >
+                          <Terminal size={12} /> Start full run
+                        </button>
+                      </div>
                     </div>
                   )
-                }
-              >
-                {activeCodeProject.review_status !== 'approved' && (
-                  <p className="mb-3 flex items-center gap-1.5 text-xs text-amber-400">
-                    <AlertTriangle size={13} /> Approve code above before submitting sandbox execution jobs.
-                  </p>
-                )}
+                })()}
 
                 {projectJobs.length === 0 ? (
                   <EmptyState
                     icon={Terminal}
-                    title="No sandbox execution jobs submitted yet"
-                    description="Approve the generated code above and select an environment in Stage 5 to launch synthetic validation or training inside a sandbox."
+                    title="No test runs yet"
+                    description="Start with the quick test. Its result and logs will appear here."
                   />
                 ) : (
                   <div className="space-y-2.5">
                     {projectJobs.map((job) => (
                       <div key={job.id} className="ws-card-inset flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-[11px] ws-title">{job.entry_point || 'trainer.py'}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold ws-title">{runLabel(job)}</span>
                             <StatusBadge status={job.status} />
-                            <span className="text-[11px] ws-subtle-text">{job.execution_type}</span>
+                            {job.created_at && <span className="text-[11px] ws-subtle-text">{new Date(job.created_at).toLocaleString()}</span>}
                           </div>
-                          {job.error_message && <p className="mt-1 text-[11px] text-red-400">{job.error_message}</p>}
+                          <p className="mt-1 text-[11px] leading-5 ws-muted">{runExplanation(job)}</p>
+                          {(job.error_summary || job.error_message) && job.status === 'failed' && (
+                            <p className="mt-1 text-[11px] text-red-400">{job.error_summary || job.error_message}</p>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button
@@ -616,7 +740,7 @@ export default function Stage6Implementation({
                 )}
 
                 {selectedJobId && (
-                  <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                  <div className="mt-4 grid gap-3 @4xl:grid-cols-2">
                     <div className="ws-card-inset p-3">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-medium ws-title">Sandbox Logs ({jobLogs.length})</span>
@@ -657,32 +781,34 @@ export default function Stage6Implementation({
       )}
 
       {diffResult && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <div className="ws-modal max-h-[85vh] w-full max-w-3xl overflow-y-auto p-5 ws-scrollbar">
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
-                <GitCompare size={14} /> Version Diff Comparison
-              </h3>
-              <button type="button" onClick={() => setDiffResult(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
+        <DialogLayer>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+            <div className="ws-modal max-h-[85vh] w-full max-w-3xl overflow-y-auto p-5 ws-scrollbar">
+              <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
+                  <GitCompare size={14} /> Version Diff Comparison
+                </h3>
+                <button type="button" onClick={() => setDiffResult(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
+              </div>
+              <pre className="ws-scrollbar mt-3 max-h-96 overflow-auto rounded border p-3 font-mono text-[11px] ws-muted" style={{ backgroundColor: '#111111', borderColor: 'var(--ws-border-subtle)' }}>
+                {JSON.stringify(diffResult, null, 2)}
+              </pre>
             </div>
-            <pre className="ws-scrollbar mt-3 max-h-96 overflow-auto rounded border p-3 font-mono text-[11px] ws-muted" style={{ backgroundColor: '#111111', borderColor: 'var(--ws-border-subtle)' }}>
-              {JSON.stringify(diffResult, null, 2)}
-            </pre>
           </div>
-        </div>
+        </DialogLayer>
       )}
 
       <ConfirmationDialog
         open={gpuConfirmOpen}
-        title="Confirm Sandboxed Model Execution"
-        message="This dispatches your approved code project against your selected dataset split and environment inside an isolated non-root sandbox container."
-        confirmLabel="Launch Sandboxed Execution"
+        title="Start the full run?"
+        message={`Your approved code trains on your locked dataset split for up to ${fullRun.epochs} epoch${fullRun.epochs === 1 ? '' : 's'} (batch size ${fullRun.batchSize}), inside an isolated container with no internet. It is stopped after ${fullRun.minutes} minute${fullRun.minutes === 1 ? '' : 's'} if it has not finished.`}
+        confirmLabel="Start full run"
         tone="primary"
         busy={Boolean(busyAction)}
         onClose={() => setGpuConfirmOpen(false)}
         onConfirm={() => {
           setGpuConfirmOpen(false)
-          handleSubmitSandbox(false, true)
+          handleSubmitSandbox(false, false)
         }}
       />
     </div>

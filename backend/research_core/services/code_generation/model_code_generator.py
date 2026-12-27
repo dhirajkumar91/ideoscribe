@@ -10,6 +10,7 @@ from typing import Any
 from research_core.providers.llm.base import LLMProvider
 from research_core.services.code_generation.template_registry import verify_components_supported_for_generation
 from research_core.utils.json_parser import parse_json_response
+from research_core.utils.llm_output import first_value, strip_code_fences
 
 
 def _safe_identifier(name: str) -> str:
@@ -59,6 +60,11 @@ def _deterministic_layer_line_pytorch(comp: dict[str, Any]) -> str:
 def _render_pytorch_model(class_name: str, spec: dict[str, Any], components: list[dict[str, Any]]) -> str:
     layer_lines = "\n".join(_deterministic_layer_line_pytorch(c) for c in components)
     forward_lines: list[str] = []
+    # Pooling depends on the tensor layout it receives: convolutions give
+    # [batch, channels, length]; embeddings, attention, recurrent and transformer
+    # layers give [batch, sequence, features]. AdaptiveAvgPool1d pools the last
+    # axis, which for a sequence layout would squash the features instead.
+    layout = "unknown"
     for comp in components:
         cid = _safe_identifier(comp["component_id"])
         cat = str(comp.get("category") or "").lower()
@@ -66,8 +72,19 @@ def _render_pytorch_model(class_name: str, spec: dict[str, Any], components: lis
             forward_lines.append(f"        x, _ = self.{cid}(x)")
         elif cat == "attention":
             forward_lines.append(f"        x, _ = self.{cid}(x, x, x)")
+        elif cat == "pooling":
+            if layout == "channels_first":
+                forward_lines.append(f"        x = self.{cid}(x).squeeze(-1)  # average over length")
+            else:
+                forward_lines.append("        x = x.mean(dim=1) if x.dim() == 3 else x  # average over the sequence")
         else:
             forward_lines.append(f"        x = self.{cid}(x)")
+        if cat == "convolution":
+            layout = "channels_first"
+        elif cat in {"embedding", "attention", "recurrent", "transformer_block"}:
+            layout = "sequence"
+        elif cat == "pooling":
+            layout = "flat"
     forward_body = "\n".join(forward_lines) if forward_lines else "        return x"
     cfg_repr = repr(spec.get("parameter_configuration") or {})
     return (
@@ -216,7 +233,9 @@ def generate_model_source(
         try:
             res = provider.generate(prompt, temperature=0.1, response_mime_type="application/json")
             parsed = parse_json_response(res.text)
-            candidate_code = str(parsed.get("code") or "")
+            candidate_code = strip_code_fences(
+                (first_value(parsed, "code", "source", "source_code") if isinstance(parsed, dict) else None) or ""
+            )
             ast.parse(candidate_code)
             if class_name in candidate_code and all(
                 _safe_identifier(c["component_id"]).lower() in candidate_code.lower()

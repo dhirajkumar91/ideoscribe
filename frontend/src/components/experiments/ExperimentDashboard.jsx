@@ -4,6 +4,15 @@ import { Link, useOutletContext, useParams } from 'react-router-dom'
 import ThemeToggle from '../ThemeToggle'
 import TokenUsageIndicator from '../TokenUsageIndicator'
 import ResearchSubNav from '../ui/ResearchSubNav'
+import SectionTabs from '../ui/SectionTabs'
+import StepGuide from '../journey/StepGuide'
+import { dashboardGuide } from '../../utils/stageGuide'
+
+const EXPERIMENT_TABS = [
+  { key: 'runs', label: 'Runs & results', hint: 'Start runs, follow their progress and see measured metrics.' },
+  { key: 'setup', label: 'Settings', hint: 'The experiment’s description, configuration and its saved versions.' },
+  { key: 'advanced', label: 'Reproducibility & lineage', hint: 'Check a run can be repeated and see how experiments relate.' },
+]
 import CreateExperimentDialog from './CreateExperimentDialog'
 import ExperimentArtifactsPanel from './ExperimentArtifactsPanel'
 import ExperimentComparisonView from './ExperimentComparisonView'
@@ -51,6 +60,7 @@ export default function ExperimentDashboard() {
 
   const [experiments, setExperiments] = useState([])
   const [selectedExperimentId, setSelectedExperimentId] = useState(null)
+  const [experimentTab, setExperimentTab] = useState('runs')
   const [selectedExperiment, setSelectedExperiment] = useState(null)
   const [selectedConfigId, setSelectedConfigId] = useState(null)
   const [selectedRunId, setSelectedRunId] = useState(null)
@@ -263,19 +273,19 @@ export default function ExperimentDashboard() {
               <Menu size={18} />
             </button>
           )}
-          <Link to={`/projects/${encodeURIComponent(projectId)}`} className="ws-btn-ghost inline-flex items-center gap-1 px-2.5 text-xs font-medium">
-            <ArrowLeft size={13} /> Workspace
-          </Link>
-          <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
           <h1 className="truncate text-base font-semibold tracking-tight ws-title sm:text-lg">
-            {project?.name ? `${project.name} · Experiments` : 'Project Experiments'}
+            {project?.name || 'Research project'}
           </h1>
-          <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
-          <ResearchSubNav projectId={projectId} activeKey="experiments" />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <TokenUsageIndicator projectId={projectId} scope="project" />
           <ThemeToggle />
+        </div>
+        <div className="w-full">
+          <ResearchSubNav projectId={projectId} activeKey="development" />
+          <Link to={`/projects/${encodeURIComponent(projectId)}/development`} className="ws-btn-ghost mt-2 inline-flex items-center gap-1 px-2 text-xs">
+            <ArrowLeft size={13} />Back to step 7 of Plan &amp; build
+          </Link>
         </div>
       </header>
 
@@ -296,12 +306,15 @@ export default function ExperimentDashboard() {
           />
 
           <main className="ws-scrollbar min-h-0 space-y-4 overflow-y-auto p-4 sm:p-5">
+            <StepGuide guide={dashboardGuide('experiments', { experiments: experiments.length })} />
             {error && (
               <p className="ws-alert-error rounded-lg px-3 py-2 text-xs">{error}</p>
             )}
 
             {selectedExperiment ? (
               <>
+                <SectionTabs tabs={EXPERIMENT_TABS} active={experimentTab} onChange={setExperimentTab} label="Experiment sections" />
+                {experimentTab === 'setup' && (<>
                 <ExperimentDetails
                   experiment={selectedExperiment}
                   onUpdate={handleUpdateExperiment}
@@ -322,7 +335,9 @@ export default function ExperimentDashboard() {
                   onSelectConfig={setSelectedConfigId}
                   onDiffConfig={diffExperimentConfig}
                 />
+                </>)}
 
+                {experimentTab === 'runs' && (<>
                 <ExperimentRunHistory
                   experiment={selectedExperiment}
                   selectedConfigVersion={activeConfigVersion}
@@ -347,7 +362,9 @@ export default function ExperimentDashboard() {
                 />
 
                 <ExperimentArtifactsPanel artifacts={runArtifacts} />
+                </>)}
 
+                {experimentTab === 'advanced' && (<>
                 <ReproducibilityPanel
                   runId={selectedRunId}
                   manifestRecord={runRepro}
@@ -360,12 +377,13 @@ export default function ExperimentDashboard() {
                   lineage={lineage}
                   onAddLineage={handleAddLineage}
                 />
+                </>)}
               </>
             ) : !loadingList && (
               <div className="ws-card p-8 text-center">
-                <h2 className="text-base font-semibold ws-title">Select or Create an Experiment</h2>
+                <h2 className="text-base font-semibold ws-title">Pick an experiment on the left, or click “New”</h2>
                 <p className="mt-1 text-xs ws-muted">
-                  Organize controlled runs, immutable hyperparameter versions, reproducibility manifests, metrics, and comparisons inside this project.
+                  Each experiment keeps its settings, runs and measured results together, so you can repeat and compare them.
                 </p>
               </div>
             )}

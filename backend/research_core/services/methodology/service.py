@@ -26,6 +26,10 @@ from research_core.schemas.lifecycle import (
     utc_now_iso,
 )
 from research_core.utils.json_parser import parse_json_response
+from research_core.utils.llm_output import as_dict, as_list, as_text, first_value, unwrap_object
+
+# Shown where the AI answer left a required part out; the researcher edits it.
+_TO_DEFINE = "To be defined by the researcher."
 
 
 class MethodologyService:
@@ -151,14 +155,11 @@ class MethodologyService:
             response_mime_type="application/json",
         )
         try:
-            parsed = parse_json_response(raw.text)
+            parsed = unwrap_object(parse_json_response(raw.text), ("methodology", "protocol"))
             if not isinstance(parsed, dict):
                 raise AnalysisParsingError("Expected a JSON object for methodology output.")
-            parsed.setdefault("project_id", solution_design.project_id)
-            parsed.setdefault("solution_design_id", solution_design.id or "draft-solution")
-            parsed.setdefault("title", f"Methodology: {solution_design.title}")
             return self.create_methodology(
-                parsed,
+                self._generated_payload(parsed, solution_design),
                 owner_id=solution_design.owner_id,
                 solution_design=solution_design,
                 require_approved_solution=require_approved,
@@ -166,6 +167,59 @@ class MethodologyService:
             )
         except (AnalysisParsingError, ValidationError) as exc:
             raise AnalysisParsingError(f"Failed to parse generated methodology: {exc}") from exc
+        except ResearchInputValidationError as exc:
+            if not getattr(exc, "validation_errors", None):
+                raise  # an ownership or approval problem, not a malformed answer
+            raise AnalysisParsingError(
+                f"Generated methodology failed validation: {exc}",
+                validation_errors=exc.validation_errors,
+            ) from exc
+
+    @staticmethod
+    def _generated_payload(parsed: dict[str, Any], solution_design: SolutionDesignData) -> dict[str, Any]:
+        """Bring an AI answer into the create-input shape.
+
+        Backup providers only see the format in the prompt, so fields come back
+        as sentences instead of lists, under other names, or missing. Missing
+        required parts are taken from the approved solution design or marked
+        for the researcher to fill in, instead of rejecting the whole answer.
+        """
+        approach = solution_design.proposed_approach
+
+        def text(*keys: str, default: str = _TO_DEFINE) -> str:
+            return as_text(first_value(parsed, *keys)) or default
+
+        def items(*keys: str, default: list[str] | None = None) -> list[str]:
+            return as_list(first_value(parsed, *keys)) or list(default or [])
+
+        components = first_value(parsed, "component_descriptions", "components")
+        if isinstance(components, list):
+            components = [c for c in components if isinstance(c, dict) or as_text(c)]
+        else:
+            components = as_list(components)
+
+        reproducibility = first_value(parsed, "reproducibility_requirements", "reproducibility")
+        resources = first_value(parsed, "expected_computational_resources", "computational_resources", "compute")
+
+        return {
+            "project_id": solution_design.project_id,
+            "solution_design_id": solution_design.id or "draft-solution",
+            "title": text("title", default=f"Methodology: {solution_design.title}")[:300],
+            "architecture_description": text("architecture_description", "architecture", default=approach),
+            "component_descriptions": components or [approach],
+            "data_preprocessing": items("data_preprocessing", "preprocessing", default=[_TO_DEFINE]),
+            "dataset_split_strategy": text("dataset_split_strategy", "data_split", "split_strategy"),
+            "baseline_methods": items("baseline_methods", "baselines", default=[_TO_DEFINE]),
+            "proposed_method": text("proposed_method", default=approach),
+            "training_strategy": text("training_strategy", "training"),
+            "hyperparameters": as_dict(first_value(parsed, "hyperparameters")),
+            "evaluation_metrics": items(
+                "evaluation_metrics", "metrics", default=solution_design.evaluation_metrics or [_TO_DEFINE]
+            ),
+            "ablation_studies": items("ablation_studies", "ablations"),
+            "reproducibility_requirements": reproducibility if isinstance(reproducibility, dict) else as_list(reproducibility),
+            "expected_computational_resources": resources if isinstance(resources, dict) else as_text(resources),
+        }
 
     def apply_update(
         self,

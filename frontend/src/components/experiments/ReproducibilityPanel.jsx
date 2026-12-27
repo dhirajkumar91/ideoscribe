@@ -41,7 +41,7 @@ export default function ReproducibilityPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldCheck size={15} style={{ color: 'var(--ws-success)' }} />
-          <h3 className="text-sm font-semibold ws-title">Reproducibility Manifest</h3>
+          <h3 className="text-sm font-semibold ws-title">Can this run be repeated?</h3>
         </div>
         <button
           type="button"

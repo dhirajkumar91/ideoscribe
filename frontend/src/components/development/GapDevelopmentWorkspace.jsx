@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
   AlertCircle,
-  ArrowLeft,
-  Check,
   CheckCircle2,
-  Copy,
   FlaskConical,
   Menu,
   RefreshCw,
@@ -13,9 +10,11 @@ import {
 import ThemeToggle from '../ThemeToggle'
 import TokenUsageIndicator from '../TokenUsageIndicator'
 import ResearchSubNav from '../ui/ResearchSubNav'
-import { EmptyState, ErrorState, LoadingState, StatusBadge } from './ui/DevPrimitives'
+import { EmptyState, ErrorState, LoadingState } from './ui/DevPrimitives'
 import WorkspaceStepper from './WorkspaceStepper'
 import SnapshotContextDrawer from './SnapshotContextDrawer'
+import StepGuide from '../journey/StepGuide'
+import { developmentStepGuide } from '../../utils/stageGuide'
 import Stage1Hypothesis from './stages/Stage1Hypothesis'
 import Stage2Solution from './stages/Stage2Solution'
 import Stage3Methodology from './stages/Stage3Methodology'
@@ -47,7 +46,6 @@ export default function GapDevelopmentWorkspace() {
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [copiedKey, setCopiedKey] = useState('')
 
   const loadWorkspaceData = useCallback(async (targetWsId = null) => {
     const listRes = await listProjectDevelopmentWorkspaces(projectId)
@@ -132,14 +130,6 @@ export default function GapDevelopmentWorkspace() {
     }
   }, [busyAction, currentWorkspaceId])
 
-  const handleCopy = (key, val) => {
-    if (!val || typeof navigator === 'undefined' || !navigator.clipboard) return
-    navigator.clipboard.writeText(val).then(() => {
-      setCopiedKey(key)
-      window.setTimeout(() => setCopiedKey(''), 1500)
-    }).catch(() => {})
-  }
-
   const snapMeta = useMemo(() => extractSnapshotCardMetadata(workspace), [workspace])
   const progress = useMemo(() => stageProgressSummary(workspace), [workspace])
   const accessMap = useMemo(() => stageAccessMap(workspace), [workspace])
@@ -153,6 +143,16 @@ export default function GapDevelopmentWorkspace() {
   const environments = useMemo(() => artifacts.environments || [], [artifacts])
   const codeProjects = useMemo(() => artifacts.code_projects || [], [artifacts])
   const executionJobs = useMemo(() => artifacts.execution_jobs || [], [artifacts])
+
+  // Test-runs finish in the background, so re-check while one is still going.
+  const hasActiveRun = executionJobs.some((job) => ['queued', 'preparing', 'running', 'cancelling'].includes(job.status))
+  useEffect(() => {
+    if (!hasActiveRun || !currentWorkspaceId) return undefined
+    const timer = setInterval(() => {
+      if (!busyAction) refreshWorkspace().catch(() => {})
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [hasActiveRun, currentWorkspaceId, refreshWorkspace, busyAction])
   const experiments = useMemo(() => artifacts.experiments || [], [artifacts])
   const evaluations = useMemo(() => artifacts.evaluations || [], [artifacts])
 
@@ -168,6 +168,7 @@ export default function GapDevelopmentWorkspace() {
   }, [methodologies, workspace])
 
   const readOnly = Boolean(snapMeta.isReopenedOrSuperseded)
+  const stepGuide = useMemo(() => developmentStepGuide(activeStage, workspace, accessMap), [activeStage, workspace, accessMap])
 
   return (
     <div
@@ -188,54 +189,15 @@ export default function GapDevelopmentWorkspace() {
                 <Menu size={16} />
               </button>
             )}
-            <Link
-              to={`/projects/${encodeURIComponent(projectId)}`}
-              className="ws-btn-ghost !min-h-8 px-2.5 text-xs"
-            >
-              <ArrowLeft size={13} /> Project Workspace
-            </Link>
-            <span className="hidden text-xs ws-subtle-text sm:inline">/</span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="truncate text-sm font-semibold tracking-tight ws-title">
                   {snapMeta.title}
                 </h1>
                 {workspace && (
-                  <>
-                    <StatusBadge status="verified" />
-                    <span className="font-mono text-[11px] ws-muted">
-                      {snapMeta.snapshotVersion}
-                    </span>
-                  </>
+                  <span className="ws-badge px-1.5 py-0.5 text-[10px]" title={`Confirmed gap, version ${snapMeta.snapshotVersion}`}>Confirmed gap</span>
                 )}
               </div>
-              {workspace && (
-                <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] ws-subtle-text">
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('snap', snapMeta.snapshotId)}
-                    title="Copy Snapshot ID"
-                    className="inline-flex items-center gap-1 font-mono hover:text-neutral-200"
-                  >
-                    Snapshot: {snapMeta.snapshotId ? `${snapMeta.snapshotId.slice(0, 8)}...` : '—'}
-                    {copiedKey === 'snap' ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('digest', snapMeta.snapshotDigest)}
-                    title="Copy SHA-256 Digest"
-                    className="hidden items-center gap-1 font-mono sm:inline-flex hover:text-neutral-200"
-                  >
-                    Digest: {snapMeta.snapshotDigest ? `${snapMeta.snapshotDigest.slice(0, 10)}...` : '—'}
-                    {copiedKey === 'digest' ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
-                  </button>
-                  {snapMeta.approvedAt && (
-                    <span className="hidden md:inline">
-                      Approved {new Date(snapMeta.approvedAt).toLocaleDateString()}
-                    </span>
-                  )}
-                </div>
-              )}
             </div>
           </div>
 
@@ -263,16 +225,18 @@ export default function GapDevelopmentWorkspace() {
                 type="button"
                 disabled={Boolean(busyAction) || loading}
                 onClick={refreshWorkspace}
-                title="Refresh workspace state"
+                title="Refresh"
                 aria-label="Refresh workspace state"
                 className="ws-btn-ghost !min-h-8 !px-2"
               >
                 <RefreshCw size={13} className={busyAction ? 'animate-spin' : ''} />
               </button>
             )}
-            <ResearchSubNav projectId={projectId} />
             <TokenUsageIndicator projectId={projectId} scope="project" />
             <ThemeToggle />
+          </div>
+          <div className="w-full">
+            <ResearchSubNav projectId={projectId} activeKey="development" />
           </div>
         </div>
       </header>
@@ -282,7 +246,7 @@ export default function GapDevelopmentWorkspace() {
         className="ws-scrollbar flex-1 overflow-y-auto px-4 py-5 sm:px-6"
         style={{ backgroundColor: 'var(--ws-content)' }}
       >
-        <div className="mx-auto max-w-7xl space-y-5">
+        <div className="@container mx-auto max-w-7xl space-y-5">
           {error && (
             <ErrorState
               title="Action Error"
@@ -311,18 +275,18 @@ export default function GapDevelopmentWorkspace() {
           )}
 
           {loading ? (
-            <LoadingState label="Loading immutable verified gap snapshot & development stages..." />
+            <LoadingState label="Loading your confirmed gap and plan…" />
           ) : !workspace ? (
             <EmptyState
               icon={FlaskConical}
-              title="No Verified Gap Development Workspace initialized yet"
-              description="Verify and approve a research gap inside the Project Workspace first so an immutable snapshot can authorize Hypothesis and Model Development."
+              title="Confirm a research gap first"
+              description="Planning and building start from a confirmed gap. Go to “Papers & gaps”, pick a gap, check it and confirm it, then click “Start building on this gap”."
               action={
                 <Link
                   to={`/projects/${encodeURIComponent(projectId)}`}
                   className="ws-btn-primary inline-flex px-4 py-2 text-xs"
                 >
-                  Return to Project Workspace
+                  Go to Papers & gaps
                 </Link>
               }
             />
@@ -332,8 +296,8 @@ export default function GapDevelopmentWorkspace() {
                 <div className="ws-alert-warning flex items-start gap-2.5 rounded-lg px-4 py-3 text-xs">
                   <AlertCircle size={15} className="mt-0.5 shrink-0" />
                   <div>
-                    <strong>Historical Read-Only Workspace:</strong> {snapMeta.eligibilityMessage}{' '}
-                    Existing artifacts bound to Snapshot {snapMeta.snapshotVersion} remain preserved for inspection.
+                    <strong>Read-only:</strong> {snapMeta.eligibilityMessage}{' '}
+                    Your earlier work on this gap version is kept so you can look at it.
                   </div>
                 </div>
               )}
@@ -347,9 +311,20 @@ export default function GapDevelopmentWorkspace() {
                 onSelectStage={setActiveStage}
               />
 
+              {/* Plain-language guide: what this step is and what to do now */}
+              <StepGuide
+                guide={stepGuide}
+                onNext={() => stepGuide?.next && setActiveStage(stepGuide.next.key)}
+                nextAction={stepGuide && !stepGuide.next ? (
+                  <Link to={`/projects/${encodeURIComponent(projectId)}/manuscripts`} className="ws-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs">
+                    Write your paper →
+                  </Link>
+                ) : null}
+              />
+
               {/* Two-Column Responsive Workspace Composition */}
-              <div className="flex flex-col items-start gap-5 xl:flex-row">
-                <div className="min-w-0 w-full flex-1">
+              <div className="flex flex-col items-start gap-5 @5xl:flex-row">
+                <div className="@container min-w-0 w-full flex-1">
                   {activeStage === 'hypothesis' && (
                     <Stage1Hypothesis
                       workspace={workspace}

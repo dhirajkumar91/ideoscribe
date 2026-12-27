@@ -669,3 +669,61 @@ def test_phase6_alembic_heads_and_sql_generation() -> None:
     )
     assert "CREATE TABLE execution_jobs" in sql.stdout
     assert "CREATE TABLE execution_artifacts" in sql.stdout
+
+
+# ---- Synthetic test-run: works before any dataset exists ----
+
+
+def test_synthetic_check_runs_without_a_dataset_and_uses_the_apps_own_script(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("TOPICDOC_STORAGE_ROOT", str(tmp_path / "platform"))
+    factory = _sqlite_session_factory()
+    repo = PostgresExecutionRepository(session_factory=factory)
+    seeded = _seed_full_stack(factory, tmp_path, owner_id="user-a")
+    # Like a researcher who has not uploaded a dataset yet.
+    with factory() as s, s.begin():
+        s.get(ResearchCodeProject, uuid.UUID(seeded["code_project_id"])).dataset_version_id = None
+
+    from execution.jobs import ExecutionEligibilityError
+    from execution.sandbox.synthetic_harness import SYNTHETIC_ENTRY_POINT
+    from research_core.schemas.execution import ExecutionRequestConfig
+
+    seen: dict[str, Any] = {}
+
+    class _RecordingExecutor(_FakeSandboxExecutor):
+        def run_sandbox(self, *, sandbox_id, spec, **kwargs):
+            harness = spec.code_mount.host_path / SYNTHETIC_ENTRY_POINT
+            seen["command"] = spec.command
+            seen["harness"] = harness.read_text(encoding="utf-8") if harness.is_file() else None
+            seen["data_files"] = list(spec.dataset_mount.host_path.iterdir())
+            return super().run_sandbox(sandbox_id=sandbox_id, spec=spec, **kwargs)
+
+    executor = _RecordingExecutor()
+    mgr = ExecutionJobManager(repository=repo, executor=executor, settings=PlatformSettings.from_env())
+
+    # A real run still needs the dataset, and says so plainly.
+    with pytest.raises(ExecutionEligibilityError, match="needs your dataset"):
+        mgr.submit_job(
+            owner_id="user-a",
+            code_project_id=seeded["code_project_id"],
+            request=ExecutionRequestConfig(environment_id=seeded["environment_id"]),
+        )
+
+    synthetic = ExecutionRequestConfig(
+        environment_id=seeded["environment_id"],
+        entry_point=SYNTHETIC_ENTRY_POINT,
+        training_config={"execution_type": "synthetic"},
+        batch_size=4,
+        epoch_limit=1,
+    )
+    job = mgr.submit_job(owner_id="user-a", code_project_id=seeded["code_project_id"], request=synthetic)
+    assert job["status"] == "queued"
+    assert job["dataset_version_id"] is None and job["dataset_split_id"] is None
+    assert job["execution_provenance"]["execution_type"] == "synthetic"
+
+    worker = ExecutionWorker(repository=repo, executor=executor, settings=PlatformSettings.from_env())
+    finished = worker.run_once()
+    assert finished["status"] == "succeeded"
+    # The worker added the app's check script next to the verified code; no data was mounted.
+    assert seen["command"] == ("python", f"/workspace/code/{SYNTHETIC_ENTRY_POINT}")
+    assert seen["harness"] and "Synthetic runtime check provided by the app" in seen["harness"]
+    assert seen["data_files"] == []

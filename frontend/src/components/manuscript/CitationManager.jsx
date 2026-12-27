@@ -9,7 +9,7 @@ export default function CitationManager({
     <div className="ws-card p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-semibold ws-title">Citation & Reference Manager ({citationStyle})</h4>
+          <h4 className="text-sm font-semibold ws-title">References ({citationStyle})</h4>
           <p className="text-[11px] ws-muted">
             Total: {citations.length} | Missing metadata never invented automatically.
           </p>

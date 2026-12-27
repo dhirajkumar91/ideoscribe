@@ -63,8 +63,11 @@ class ExecutionJobManager:
         req_payload = request.model_dump(mode="json")
         req_payload["code_generation_version_id"] = eligible["code_version"]["id"]
         req_payload["architecture_version_id"] = eligible["architecture_version"]["id"]
-        req_payload["dataset_version_id"] = eligible["dataset_version"]["id"]
-        req_payload["dataset_split_id"] = eligible["dataset_split"]["id"]
+        # None for the synthetic check, which runs without a dataset.
+        dataset_version_id = (eligible["dataset_version"] or {}).get("id")
+        dataset_split_id = (eligible["dataset_split"] or {}).get("id")
+        req_payload["dataset_version_id"] = dataset_version_id
+        req_payload["dataset_split_id"] = dataset_split_id
 
         msg = "Execution job queued after 17-point eligibility verification."
         if retried_from_job_id:
@@ -77,8 +80,8 @@ class ExecutionJobManager:
                 "code_project_id": cp["id"],
                 "code_generation_version_id": eligible["code_version"]["id"],
                 "architecture_version_id": eligible["architecture_version"]["id"],
-                "dataset_version_id": eligible["dataset_version"]["id"],
-                "dataset_split_id": eligible["dataset_split"]["id"],
+                "dataset_version_id": dataset_version_id,
+                "dataset_split_id": dataset_split_id,
                 "methodology_id": eligible["methodology"]["id"],
                 "environment_id": eligible["environment"]["id"],
                 "retried_from_job_id": retried_from_job_id,

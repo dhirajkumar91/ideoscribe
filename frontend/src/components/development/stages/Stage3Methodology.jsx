@@ -21,6 +21,7 @@ import {
   StageHeader,
   StatusBadge,
   VersionHistory,
+  DialogLayer,
 } from '../ui/DevPrimitives'
 import ResearchCopilotPanel from '../copilot/ResearchCopilotPanel'
 import {
@@ -406,8 +407,8 @@ export default function Stage3Methodology({
     <div className="space-y-4">
       <StageHeader
         stageNumber={3}
-        title="Methodology Design"
-        description="Build an experiment-ready, versioned scientific protocol covering objectives, dataset rules, splits, baselines, training strategy, statistical plan, and ablations."
+        title="Method: how will you test it?"
+        description="Your experiment plan: the data, how it is split, what you compare against, how you train and how you measure success. Generate a draft, then edit and approve it."
         status={methCompleted ? 'approved' : activeMethodology ? 'in_progress' : 'not_started'}
         metrics={
           <div className="flex items-center gap-2">
@@ -435,7 +436,7 @@ export default function Stage3Methodology({
                 className="ws-btn-primary px-3.5 py-2 text-xs"
               >
                 {busyAction === 'generate methodology' ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                Generate with AI
+                Generate methodology
               </button>
               <button
                 type="button"
@@ -469,15 +470,15 @@ export default function Stage3Methodology({
       {!approvedSolutions.length ? (
         <EmptyState
           icon={Sparkles}
-          title="Stage 3 requires an approved Solution Design"
-          description="Approve at least one solution design in Stage 2 before drafting the experimental methodology."
+          title="Approve an approach first"
+          description="Go back to step 2 and approve an approach."
         />
       ) : (
-        <div className={copilotOpen && activeMethodology ? 'grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(390px,1fr)]' : ''}>
+        <div className={copilotOpen && activeMethodology ? 'grid items-start gap-5 @5xl:grid-cols-[minmax(0,1.25fr)_minmax(390px,1fr)]' : ''}>
         <div className="space-y-5">
           <DevelopmentCard
-            title="Solution Binding & Version Controls"
-            subtitle="Methodology versions inherit approved gap snapshot provenance and track every edit."
+            title="Which approach this plan is for"
+            subtitle="Every edit is saved as a new version."
             actions={
               !readOnly && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -501,7 +502,7 @@ export default function Stage3Methodology({
               )
             }
           >
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-3 @2xl:grid-cols-2">
               <label className="space-y-1">
                 <span className="ws-label">Approved Solution Design</span>
                 <select
@@ -546,8 +547,8 @@ export default function Stage3Methodology({
 
           {/* 15 Structured Sections organized in collapsible SectionPanels */}
           <div className="space-y-3">
-            <SectionPanel title="1–2. Research Objectives & Hypothesis Linkage" defaultOpen>
-              <div className="grid gap-3 md:grid-cols-2">
+            <SectionPanel title="Goals and hypothesis" defaultOpen>
+              <div className="grid gap-3 @2xl:grid-cols-2">
                 <label className="space-y-1">
                   <span className="ws-label">Research Objectives</span>
                   <textarea
@@ -559,15 +560,15 @@ export default function Stage3Methodology({
                   />
                 </label>
                 <div className="ws-card p-3 text-xs">
-                  <div className="text-[11px] font-medium ws-muted">Bound Approved Hypothesis</div>
+                  <div className="text-[11px] font-medium ws-muted">Hypothesis</div>
                   <p className="mt-1 font-medium ws-title">{linkedHypothesis?.title || '—'}</p>
                   <p className="mt-1 leading-relaxed ws-muted">{linkedHypothesis?.hypothesis_statement || '—'}</p>
                 </div>
               </div>
             </SectionPanel>
 
-            <SectionPanel title="3–6. Dataset Requirements, Collection, Preprocessing & Splits" defaultOpen>
-              <div className="grid gap-4 md:grid-cols-2">
+            <SectionPanel title="Data: what you need and how you split it" defaultOpen>
+              <div className="grid gap-4 @2xl:grid-cols-2">
                 <label className="space-y-1">
                   <span className="ws-label">3. Dataset Requirements</span>
                   <textarea
@@ -613,9 +614,9 @@ export default function Stage3Methodology({
               </div>
             </SectionPanel>
 
-            <SectionPanel title="7–9. Proposed Method, Architecture, Baselines, Training & Hyperparameters" defaultOpen>
+            <SectionPanel title="Method, baselines and training" defaultOpen>
               <div className="space-y-3">
-                <div className="grid gap-3 md:grid-cols-2">
+                <div className="grid gap-3 @2xl:grid-cols-2">
                   <label className="space-y-1">
                     <span className="ws-label">Proposed Method Summary *</span>
                     <textarea
@@ -640,7 +641,7 @@ export default function Stage3Methodology({
                   </label>
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid gap-4 @2xl:grid-cols-2">
                   <div>
                     <DynamicListInput
                       disabled={readOnly}
@@ -663,7 +664,7 @@ export default function Stage3Methodology({
                   </div>
                 </div>
 
-                <div className="grid gap-3 md:grid-cols-2">
+                <div className="grid gap-3 @2xl:grid-cols-2">
                   <label className="space-y-1">
                     <span className="ws-label">8. Model Training Strategy *</span>
                     <textarea
@@ -690,8 +691,8 @@ export default function Stage3Methodology({
               </div>
             </SectionPanel>
 
-            <SectionPanel title="10–13. Evaluation Metrics, Ablation Studies, Statistical & Robustness Plans" defaultOpen={false}>
-              <div className="grid gap-4 md:grid-cols-2">
+            <SectionPanel title="How you measure success" defaultOpen={false}>
+              <div className="grid gap-4 @2xl:grid-cols-2">
                 <div>
                   <DynamicListInput
                     disabled={readOnly}
@@ -732,9 +733,9 @@ export default function Stage3Methodology({
               </div>
             </SectionPanel>
 
-            <SectionPanel title="14–15. Reproducibility Requirements, Compute Budget & Version History" defaultOpen={false}>
+            <SectionPanel title="Reproducibility, compute and history (advanced)" defaultOpen={false}>
               <div className="space-y-4">
-                <div className="grid gap-4 md:grid-cols-2">
+                <div className="grid gap-4 @2xl:grid-cols-2">
                   <DynamicListInput
                     disabled={readOnly}
                     label="14. Reproducibility Checklist"
@@ -793,7 +794,7 @@ export default function Stage3Methodology({
           )}
         </div>
         {copilotOpen && activeMethodology && (
-          <div className="xl:sticky xl:top-4">
+          <div className="@5xl:sticky @5xl:top-4">
             <ResearchCopilotPanel
               workspaceId={workspace.id}
               artifactType="methodology"
@@ -810,40 +811,42 @@ export default function Stage3Methodology({
       )}
 
       {compareVersion && activeMethodology && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <div className="ws-modal max-h-[80vh] w-full max-w-2xl overflow-y-auto p-5 ws-scrollbar">
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
-                <GitCompare size={14} /> Version Comparison: v{compareVersion.version || compareVersion.version_number} vs Current (v{activeMethodology.version})
-              </h3>
-              <button type="button" onClick={() => setCompareVersion(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
-            </div>
-            <div className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
-              <div className="ws-card-inset p-3 space-y-2">
-                <StatusBadge status="draft" label={`Archived v${compareVersion.version || compareVersion.version_number}`} />
-                <div>
-                  <span className="ws-subtle-text">Proposed Method</span>
-                  <p className="mt-0.5 ws-muted">{compareVersion.snapshot?.proposed_method || compareVersion.proposed_method || '—'}</p>
-                </div>
-                <div>
-                  <span className="ws-subtle-text">Training Strategy</span>
-                  <p className="mt-0.5 ws-muted">{compareVersion.snapshot?.training_strategy || compareVersion.training_strategy || '—'}</p>
-                </div>
+        <DialogLayer>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+            <div className="ws-modal max-h-[80vh] w-full max-w-2xl overflow-y-auto p-5 ws-scrollbar">
+              <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
+                  <GitCompare size={14} /> Version Comparison: v{compareVersion.version || compareVersion.version_number} vs Current (v{activeMethodology.version})
+                </h3>
+                <button type="button" onClick={() => setCompareVersion(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
               </div>
-              <div className="ws-card-inset p-3 space-y-2">
-                <StatusBadge status="approved" label={`Current v${activeMethodology.version}`} />
-                <div>
-                  <span className="ws-subtle-text">Proposed Method</span>
-                  <p className="mt-0.5 ws-title">{activeMethodology.proposed_method}</p>
+              <div className="mt-4 grid gap-3 text-xs @xl:grid-cols-2">
+                <div className="ws-card-inset p-3 space-y-2">
+                  <StatusBadge status="draft" label={`Archived v${compareVersion.version || compareVersion.version_number}`} />
+                  <div>
+                    <span className="ws-subtle-text">Proposed Method</span>
+                    <p className="mt-0.5 ws-muted">{compareVersion.snapshot?.proposed_method || compareVersion.proposed_method || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="ws-subtle-text">Training Strategy</span>
+                    <p className="mt-0.5 ws-muted">{compareVersion.snapshot?.training_strategy || compareVersion.training_strategy || '—'}</p>
+                  </div>
                 </div>
-                <div>
-                  <span className="ws-subtle-text">Training Strategy</span>
-                  <p className="mt-0.5 ws-title">{activeMethodology.training_strategy}</p>
+                <div className="ws-card-inset p-3 space-y-2">
+                  <StatusBadge status="approved" label={`Current v${activeMethodology.version}`} />
+                  <div>
+                    <span className="ws-subtle-text">Proposed Method</span>
+                    <p className="mt-0.5 ws-title">{activeMethodology.proposed_method}</p>
+                  </div>
+                  <div>
+                    <span className="ws-subtle-text">Training Strategy</span>
+                    <p className="mt-0.5 ws-title">{activeMethodology.training_strategy}</p>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </DialogLayer>
       )}
     </div>
   )

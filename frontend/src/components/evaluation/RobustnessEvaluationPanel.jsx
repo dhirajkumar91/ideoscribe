@@ -5,7 +5,7 @@ export default function RobustnessEvaluationPanel({ robustnessEvaluations }) {
     <section className="ws-card p-5 space-y-3 text-xs">
       <div className="flex items-center gap-2">
         <ShieldAlert size={15} style={{ color: 'var(--ws-warning)' }} />
-        <h3 className="text-sm font-semibold ws-title">Robustness & Perturbation Stress Tests ({robustnessEvaluations.length})</h3>
+        <h3 className="text-sm font-semibold ws-title">Robustness: does it hold up under noise and changes? ({robustnessEvaluations.length})</h3>
       </div>
 
       {robustnessEvaluations.length === 0 ? (

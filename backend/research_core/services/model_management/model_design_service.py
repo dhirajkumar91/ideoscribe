@@ -282,6 +282,7 @@ class ModelDesignService:
         # Pre-validate ALL candidates before persisting anything so failed generation
         # never writes partial/broken architecture records to PostgreSQL.
         prepared: list[tuple[ArchitectureCandidateBundle, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+        rejected: list[str] = []
         for cand in candidates:
             spec_dict = cand.architecture_spec.model_copy(
                 update={
@@ -300,14 +301,18 @@ class ModelDesignService:
                 err_msgs = "; ".join(
                     f"{e.get('code')}: {e.get('detail')}" for e in (validation.get("errors") or [])[:5]
                 )
-                raise ResearchInputValidationError(
+                # Drop this design and keep the ones that pass; fail only if none do.
+                rejected.append(
                     f"Generated architecture '{cand.architecture_spec.model_name}' failed static validation: {err_msgs}"
                 )
+                continue
             estimates = validation.get("estimated_resources") or estimate_model_resources(
                 spec_dict,
                 environment=ctx_bundle["environment"],
             )
             prepared.append((cand, spec_dict, validation, estimates))
+        if not prepared and rejected:
+            raise ResearchInputValidationError(" | ".join(rejected))
 
         batch_items = [
             {

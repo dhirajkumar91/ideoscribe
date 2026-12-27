@@ -7,7 +7,7 @@ export default function TableManager({ artifacts = [], onGenerateTable, busy = f
   return (
     <div className="ws-card p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-sm font-semibold ws-title">Publication Tables (Markdown & LaTeX)</h4>
+        <h4 className="text-sm font-semibold ws-title">Tables</h4>
         <div className="flex items-center gap-2">
           <select
             value={tableType}

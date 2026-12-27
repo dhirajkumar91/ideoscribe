@@ -20,16 +20,16 @@ export default function SnapshotContextDrawer({ workspace, snapMeta, open, onTog
 
   if (!open) {
     return (
-      <div className="xl:sticky xl:top-4">
+      <div className="@5xl:sticky @5xl:top-4">
         <button
           type="button"
           onClick={onToggle}
-          className="ws-btn-secondary w-full justify-between px-3 py-2 text-xs xl:w-auto"
-          title="Expand Snapshot & Provenance Inspector"
+          className="ws-btn-secondary w-full justify-between px-3 py-2 text-xs @5xl:w-auto"
+          title="Show your confirmed gap"
         >
           <span className="flex items-center gap-2">
             <ShieldCheck size={14} className="text-emerald-400" />
-            <span>Snapshot {snapMeta.snapshotVersion}</span>
+            <span>Your confirmed gap</span>
           </span>
           <ChevronRight size={14} />
         </button>
@@ -39,14 +39,14 @@ export default function SnapshotContextDrawer({ workspace, snapMeta, open, onTog
 
   return (
     <aside
-      aria-label="Immutable snapshot context and audit panel"
-      className="ws-panel flex w-full shrink-0 flex-col gap-3 rounded-xl border p-4 xl:w-80"
+      aria-label="Your confirmed gap"
+      className="ws-panel flex w-full shrink-0 flex-col gap-3 rounded-xl border p-4 @5xl:w-80"
       style={{ borderColor: 'var(--ws-border-subtle)' }}
     >
       <div className="flex items-center justify-between gap-2 border-b pb-2.5" style={{ borderColor: 'var(--ws-divider)' }}>
         <div className="flex items-center gap-2">
           <Lock size={13} className="text-emerald-400" />
-          <span className="text-xs font-medium ws-title">Immutable Snapshot Binding</span>
+          <span className="text-xs font-medium ws-title">Your confirmed gap</span>
         </div>
         <div className="flex items-center gap-1.5">
           <StatusBadge status="verified" />
@@ -62,42 +62,7 @@ export default function SnapshotContextDrawer({ workspace, snapMeta, open, onTog
         </div>
       </div>
 
-      <div className="space-y-0.5 divide-y" style={{ borderColor: 'var(--ws-divider)' }}>
-        <MetadataRow label="Snapshot Ver." value={snapMeta.snapshotVersion} mono />
-        <MetadataRow
-          label="Snapshot ID"
-          value={snapMeta.snapshotId ? `${snapMeta.snapshotId.slice(0, 8)}...${snapMeta.snapshotId.slice(-4)}` : '—'}
-          copyValue={snapMeta.snapshotId}
-          mono
-        />
-        <MetadataRow
-          label="Digest"
-          value={
-            showFullDigest || !snapMeta.snapshotDigest
-              ? snapMeta.snapshotDigest || '—'
-              : `${snapMeta.snapshotDigest.slice(0, 12)}...`
-          }
-          copyValue={snapMeta.snapshotDigest}
-          mono
-        />
-        <MetadataRow
-          label="Approved"
-          value={snapMeta.approvedAt ? new Date(snapMeta.approvedAt).toLocaleDateString() : 'Recorded'}
-        />
-        <MetadataRow label="Approved By" value={snapMeta.approvedBy || 'Researcher'} />
-      </div>
-
-      {snapMeta.snapshotDigest && (
-        <button
-          type="button"
-          onClick={() => setShowFullDigest((v) => !v)}
-          className="text-left text-[11px] ws-subtle-text hover:underline"
-        >
-          {showFullDigest ? 'Compact digest view' : 'Expand full checksum'}
-        </button>
-      )}
-
-      <SectionPanel title="Gap Brief & Evidence" defaultOpen>
+      <SectionPanel title="The gap and its evidence" defaultOpen>
         <div className="space-y-2.5 text-xs">
           <div>
             <p className="text-[11px] font-medium ws-muted">Gap Statement</p>
@@ -144,7 +109,7 @@ export default function SnapshotContextDrawer({ workspace, snapMeta, open, onTog
           )}
           {snapMeta.knownLimitations.length > 0 && (
             <div>
-              <p className="text-[11px] font-medium ws-muted">Snapshot Limitations</p>
+              <p className="text-[11px] font-medium ws-muted">Known limitations</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] ws-muted">
                 {snapMeta.knownLimitations.slice(0, 4).map((lim, idx) => (
                   <li key={idx}>{lim}</li>
@@ -155,7 +120,44 @@ export default function SnapshotContextDrawer({ workspace, snapMeta, open, onTog
         </div>
       </SectionPanel>
 
-      <SectionPanel title="Snapshot Provenance Integrity" defaultOpen={false}>
+      <SectionPanel title="Technical details" defaultOpen={false}>
+        <div className="space-y-0.5 divide-y" style={{ borderColor: 'var(--ws-divider)' }}>
+          <MetadataRow label="Version" value={snapMeta.snapshotVersion} mono />
+          <MetadataRow
+            label="Locked version ID"
+            value={snapMeta.snapshotId ? `${snapMeta.snapshotId.slice(0, 8)}...${snapMeta.snapshotId.slice(-4)}` : '—'}
+            copyValue={snapMeta.snapshotId}
+            mono
+          />
+          <MetadataRow
+            label="Checksum"
+            value={
+              showFullDigest || !snapMeta.snapshotDigest
+                ? snapMeta.snapshotDigest || '—'
+                : `${snapMeta.snapshotDigest.slice(0, 12)}...`
+            }
+            copyValue={snapMeta.snapshotDigest}
+            mono
+          />
+          <MetadataRow
+            label="Confirmed on"
+            value={snapMeta.approvedAt ? new Date(snapMeta.approvedAt).toLocaleDateString() : 'Recorded'}
+          />
+          <MetadataRow label="Confirmed by" value={snapMeta.approvedBy || 'Researcher'} />
+        </div>
+
+        {snapMeta.snapshotDigest && (
+          <button
+            type="button"
+            onClick={() => setShowFullDigest((v) => !v)}
+            className="text-left text-[11px] ws-subtle-text hover:underline"
+          >
+            {showFullDigest ? 'Compact digest view' : 'Expand full checksum'}
+          </button>
+        )}
+      </SectionPanel>
+
+      <SectionPanel title="Link check (technical)" defaultOpen={false}>
         <div className="space-y-1.5">
           {provenanceChecks.map((group) => {
             const validCount = group.items.filter((item) => validateProvenanceLinkage(item, workspace)).length

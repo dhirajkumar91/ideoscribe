@@ -33,18 +33,18 @@ export function GapVerifyModal({ gap, busy, onRun, onClose }) {
 
   return (
     <ModalShell
-      title="Verify Research Gap"
+      title="Check if this gap is still open"
       subtitle={gap.title}
       onClose={onClose}
       maxWidth="max-w-lg"
     >
       <div className="space-y-4">
         <div className="space-y-2">
-          <p className="ws-label">Verification mode</p>
+          <p className="ws-label">How should we check it?</p>
           {[
-            ['combined', 'Mode C: Combined LLM + Web & Literature Research (Recommended)', 'Compares originating evidence with external sources and checks contradictions.'],
-            ['llm', 'Mode A: LLM Critical Analysis Only', 'Checks assumptions, ambiguity, and scope against existing paper evidence (not proof of novelty).'],
-            ['web', 'Mode B: Web & Literature Search', 'Searches external sources for competing work, datasets, and contradicting evidence.'],
+            ['combined', 'AI review + web search (recommended)', 'Most thorough: the AI reviews the gap and searches published work for anyone who already solved it.'],
+            ['llm', 'AI review only', 'Fast: the AI checks assumptions and scope against your papers. It does not search for newer work.'],
+            ['web', 'Web search only', 'Searches published work for competing papers, datasets and contradicting evidence.'],
           ].map(([value, heading, desc]) => (
             <label
               key={value}
@@ -67,7 +67,7 @@ export function GapVerifyModal({ gap, busy, onRun, onClose }) {
         </div>
 
         <label className="block space-y-1">
-          <span className="ws-label">Focused search queries (optional, one per line)</span>
+          <span className="ws-label">Specific search terms (optional, one per line)</span>
           <textarea
             rows={3}
             value={queries}
@@ -136,13 +136,13 @@ export function GapEditModal({ gap, busy, onProposeLLM, onConfirmEdit, onClose }
 
   return (
     <ModalShell
-      title="Edit & Version Research Gap"
-      subtitle={`Current v${gap.current_version_number || 1} — edits create an immutable new version preserving history`}
+      title="Edit this gap"
+      subtitle="Your earlier wording is kept in the gap’s history."
       onClose={onClose}
     >
       <div className="space-y-4">
         <div className="ws-card-inset space-y-2 p-3">
-          <p className="ws-label">Ask LLM to draft a tighter scope (before approval)</p>
+          <p className="ws-label">Ask the AI to suggest a sharper wording</p>
           <div className="flex gap-2">
             <input
               value={instruction}
@@ -191,7 +191,7 @@ export function GapEditModal({ gap, busy, onProposeLLM, onConfirmEdit, onClose }
               </label>
             </div>
             <label className="block space-y-1">
-              <span className="ws-label">Reason for version change</span>
+              <span className="ws-label">Why are you changing it?</span>
               <input value={reason} onChange={(e) => setReason(e.target.value)} className="ws-input text-xs" />
             </label>
           </div>
@@ -242,7 +242,7 @@ export function GapSplitModal({ gap, busy, onProposeSplit, onApproveSplit, onClo
   }
 
   return (
-    <ModalShell title="Split Research Gap" subtitle={`Parent: ${gap.title}`} onClose={onClose}>
+    <ModalShell title="Split into smaller gaps" subtitle={`From: ${gap.title}`} onClose={onClose}>
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
           <p className="ws-muted">Child gaps enter &ldquo;active&rdquo; state while preserving the parent gap.</p>
@@ -307,7 +307,7 @@ export function GapSplitModal({ gap, busy, onProposeSplit, onApproveSplit, onClo
             onClick={() => onApproveSplit({ proposal_id: proposalId, children, rationale })}
             className="ws-btn-primary px-4 py-1.5 text-xs"
           >
-            <GitFork size={13} /> Approve & Create Child Gaps
+            <GitFork size={13} /> Create these gaps
           </button>
         </div>
       </div>
@@ -323,8 +323,8 @@ export function RelatedGapModal({ gap, busy, onCreateRelated, onClose }) {
 
   return (
     <ModalShell
-      title="Create Related Research Gap"
-      subtitle={gap ? `Linked to: ${gap.title}` : 'New project research gap'}
+      title="Add a related gap"
+      subtitle={gap ? `Linked to: ${gap.title}` : 'Write down a gap you found yourself'}
       onClose={onClose}
       maxWidth="max-w-lg"
     >
@@ -343,7 +343,7 @@ export function RelatedGapModal({ gap, busy, onCreateRelated, onClose }) {
             <input value={dimension} onChange={(e) => setDimension(e.target.value)} className="ws-input text-xs" />
           </label>
           <label className="space-y-1">
-            <span className="ws-label">Discovery rationale</span>
+            <span className="ws-label">Why is this a gap?</span>
             <input value={rationale} onChange={(e) => setRationale(e.target.value)} className="ws-input text-xs" />
           </label>
         </div>
@@ -355,7 +355,7 @@ export function RelatedGapModal({ gap, busy, onCreateRelated, onClose }) {
             onClick={() => onCreateRelated({ title: title.trim(), description: description.trim(), primary_dimension: dimension.trim(), rationale: rationale.trim() })}
             className="ws-btn-primary px-4 py-1.5 text-xs"
           >
-            Approve & Add to Dashboard
+            Add gap
           </button>
         </div>
       </div>
@@ -369,7 +369,7 @@ export function GapDecisionModal({ mode, gap, busy, onConfirm, onClose }) {
   if (!gap || !mode) return null
 
   return (
-    <ModalShell title="Discard Research Gap (Soft Delete)" subtitle={gap.title} onClose={onClose} maxWidth="max-w-md">
+    <ModalShell title="Discard this gap?" subtitle={gap.title} onClose={onClose} maxWidth="max-w-md">
       <div className="space-y-3">
         <p className="ws-muted">
           Discarding moves this gap out of active lists into Discarded while preserving its versions, evidence, and conversation history so you can restore it later.
@@ -421,8 +421,8 @@ export function GapFinalizeModal({
     const snap = approvedResult.finalized_snapshot || approvedResult
     return (
       <ModalShell
-        title="Research Gap Verified and Approved"
-        subtitle="Immutable snapshot locked — ready for hypothesis and model development"
+        title="Gap confirmed"
+        subtitle="This version is locked, so everything you build next stays tied to it."
         onClose={onClose}
       >
         <div className="space-y-4">
@@ -433,41 +433,44 @@ export function GapFinalizeModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-sm font-semibold ws-title">
                 <Check size={15} style={{ color: 'var(--ws-success)' }} />
-                Research Gap Verified and Approved
+                Gap confirmed and locked
               </span>
               <span
                 className="rounded px-2 py-0.5 text-[10px] font-semibold"
                 style={{ backgroundColor: 'rgba(34, 197, 94, 0.16)', color: 'var(--ws-success)' }}
               >
-                Verified · v{approvedResult.current_version_number || active.current_version_number || 1}
+                Confirmed · v{approvedResult.current_version_number || active.current_version_number || 1}
               </span>
             </div>
             <p className="text-xs leading-5 ws-title">
-              Your research gap has been successfully verified and an immutable snapshot has been created.
+              Next, plan your hypothesis, method and model for this gap. You can change the gap later by reopening it.
             </p>
             <p className="text-xs leading-5 ws-muted">
-              Only verified research gaps with an approved immutable snapshot can enter hypothesis and model development.
+              Only confirmed gaps can move on to planning and building, so your work always points to a fixed version of the gap.
             </p>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <details className="text-xs">
+          <summary className="cursor-pointer ws-subtle-text">Technical details</summary>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
             <div className="ws-card-inset p-3">
-              <p className="ws-label">Approved Snapshot ID</p>
+              <p className="ws-label">Locked version ID</p>
               <p className="mt-1 font-mono text-[11px] ws-title">
                 {snap.id || approvedResult.finalized_snapshot_id || 'Locked'}
               </p>
             </div>
             <div className="ws-card-inset p-3">
-              <p className="ws-label">Snapshot Checksum</p>
+              <p className="ws-label">Checksum</p>
               <p className="mt-1 font-mono text-[11px] ws-title">
                 {snap.content_checksum ? snap.content_checksum.slice(0, 16) : 'SHA-256 verified'}
               </p>
             </div>
           </div>
+          </details>
 
           <div className="flex flex-wrap justify-between gap-2 border-t ws-border-subtle pt-3">
             <button type="button" onClick={onClose} className="ws-btn-secondary px-3 py-1.5 text-xs">
-              Stay in Gap Dashboard
+              Not now
             </button>
             <button
               type="button"
@@ -476,7 +479,7 @@ export function GapFinalizeModal({
               className="ws-btn-primary px-4 py-2 text-xs"
             >
               {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />}
-              Proceed to Research Development
+              Start building on this gap
             </button>
           </div>
         </div>
@@ -486,8 +489,8 @@ export function GapFinalizeModal({
 
   return (
     <ModalShell
-      title={active.status === 'verified' ? 'Complete Immutable Snapshot Approval' : 'Approve Verified Research Gap'}
-      subtitle="Creates an immutable approved snapshot and locks this verified gap for hypothesis & model development"
+      title={active.status === 'verified' ? 'Finish confirming this gap' : 'Confirm this gap'}
+      subtitle="Confirming locks this version of the gap, so you can plan and build on it."
       onClose={onClose}
     >
       <div className="space-y-4">
@@ -498,34 +501,34 @@ export function GapFinalizeModal({
           </div>
           <p className="leading-5 ws-muted">{active.description}</p>
           {active.research_question && (
-            <p className="text-[11px] ws-title"><span className="font-semibold">Research Question:</span> {active.research_question}</p>
+            <p className="text-[11px] ws-title"><span className="font-semibold">Research question:</span> {active.research_question}</p>
           )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="ws-card-inset p-3">
-            <p className="ws-label">Originating Papers</p>
+            <p className="ws-label">From your papers</p>
             <p className="mt-1 font-semibold ws-title">{(active.originating_papers || []).length}</p>
           </div>
           <div className="ws-card-inset p-3">
-            <p className="ws-label">Supporting Evidence</p>
+            <p className="ws-label">Supporting sources</p>
             <p className="mt-1 font-semibold" style={{ color: 'var(--ws-success)' }}>{supporting.length}</p>
           </div>
           <div className="ws-card-inset p-3">
-            <p className="ws-label">Contradicting / Solved</p>
+            <p className="ws-label">Sources against it</p>
             <p className="mt-1 font-semibold" style={{ color: contradicting.length ? 'var(--ws-warning)' : 'var(--ws-text-primary)' }}>
-              {contradicting.length} ({reports.length} verification run{reports.length === 1 ? '' : 's'})
+              {contradicting.length} ({reports.length} check{reports.length === 1 ? '' : 's'} run)
             </p>
           </div>
         </div>
 
         <label className="block space-y-1">
-          <span className="ws-label">Researcher&apos;s Final Decision Notes</span>
+          <span className="ws-label">Your notes (optional)</span>
           <textarea
             rows={2}
             value={finalNotes}
             onChange={(e) => setFinalNotes(e.target.value)}
-            placeholder="Record scope rationale, limitations accepted, or next development focus..."
+            placeholder="Why this gap is worth pursuing, limits you accept, what to focus on next…"
             className="ws-textarea text-xs"
           />
         </label>
@@ -538,7 +541,7 @@ export function GapFinalizeModal({
             className="ws-checkbox mt-0.5"
           />
           <span className="text-xs ws-title">
-            I confirm this research gap should be locked as an immutable verified snapshot and made eligible for hypothesis &amp; solution development.
+            I’ve reviewed this gap and want to lock this version so I can build on it.
           </span>
         </label>
 
@@ -551,7 +554,7 @@ export function GapFinalizeModal({
             className="ws-btn-primary px-4 py-1.5 text-xs"
           >
             {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />}
-            Approve as Verified
+            Confirm this gap
           </button>
         </div>
       </div>
