@@ -43,7 +43,7 @@ export default function ExperimentRunHistory({
   return (
     <section className="ws-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold ws-title">Experiment Runs / Execution Attempts ({runs.length})</h3>
+        <h3 className="text-sm font-semibold ws-title">Runs ({runs.length})</h3>
         {selectedConfigVersion && (
           <span className="text-[11px] ws-subtle-text">
             Target config: v{selectedConfigVersion.version_number}

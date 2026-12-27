@@ -1,8 +1,8 @@
 export const APPROVAL_CONFIRMATION = {
-  title: 'Research Gap Verified and Approved',
+  title: 'Gap confirmed',
   message:
-    'Your research gap has been successfully verified and an immutable snapshot has been created. Only verified research gaps with an approved immutable snapshot can enter hypothesis and model development.',
-  ctaLabel: 'Proceed to Research Development',
+    'This version of your gap is locked. Next, plan your hypothesis, method and model for it. Only confirmed gaps can move on to planning and building.',
+  ctaLabel: 'Start building on this gap',
 }
 
 export const DEVELOPMENT_STAGES = [

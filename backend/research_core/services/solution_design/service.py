@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import ValidationError
 
 from research_core.domains.builtin import create_default_domain_registry
 from research_core.exceptions import (
@@ -26,10 +26,29 @@ from research_core.schemas.lifecycle import (
     SolutionDesignUpdateInput,
 )
 from research_core.utils.json_parser import parse_json_response
+from research_core.utils.llm_output import (
+    as_list,
+    as_text,
+    normalize_complexity,
+    normalize_model_strategy,
+    pick_items,
+)
 
 
-class _GeneratedSolutionsWrapper(BaseModel):
-    solutions: list[dict[str, Any]] = Field(min_length=1, max_length=6)
+_LIST_FIELDS = (
+    "expected_advantages",
+    "limitations",
+    "dataset_requirements",
+    "evaluation_metrics",
+    "relevant_literature",
+    "unresolved_questions",
+)
+_TEXT_LIMITS = {
+    "title": 300,
+    "research_problem": 4000,
+    "proposed_approach": 6000,
+    "technical_reasoning": 6000,
+}
 
 
 class SolutionDesignService:
@@ -133,45 +152,73 @@ class SolutionDesignService:
             response_mime_type="application/json",
         )
         try:
-            parsed = parse_json_response(raw.text)
-            wrapped = _GeneratedSolutionsWrapper.model_validate(parsed)
-        except (AnalysisParsingError, ValidationError) as exc:
+            items = pick_items(
+                parse_json_response(raw.text),
+                ("solutions", "candidates", "solution_designs", "designs"),
+                required=("title", "proposed_approach"),
+            )
+        except AnalysisParsingError as exc:
             raise AnalysisParsingError(f"Failed to parse generated solution designs: {exc}") from exc
+        if not items:
+            raise AnalysisParsingError("Generated solution designs contained no candidates.")
 
         results: list[SolutionDesignData] = []
-        for item in wrapped.solutions:
-            strategy = item.get("model_strategy") or "custom_from_scratch"
-            justification = str(item.get("pretrained_justification") or "").strip()
-            if strategy == "pretrained_adaptation" and not justification:
-                raise AnalysisParsingError(
-                    "Generated pretrained_adaptation solution omitted required pretrained_justification."
+        skipped: list[str] = []
+        for item in items:
+            payload = self._generated_payload(item, hypothesis)
+            if payload is None:
+                skipped.append("pretrained_adaptation candidate without a pretrained_justification")
+                continue
+            try:
+                results.append(
+                    self.create_solution(payload, owner_id=hypothesis.owner_id, ownership_context=ownership_context)
                 )
-            results.append(
-                self.create_solution(
-                    {
-                        "project_id": hypothesis.project_id,
-                        "hypothesis_id": hypothesis.id or f"gap:{hypothesis.source_gap_id}",
-                        "title": item.get("title") or f"{strategy} candidate",
-                        "model_strategy": strategy,
-                        "pretrained_justification": justification,
-                        "research_problem": item.get("research_problem") or hypothesis.problem_statement,
-                        "proposed_approach": item.get("proposed_approach") or "",
-                        "technical_reasoning": item.get("technical_reasoning") or "",
-                        "expected_advantages": item.get("expected_advantages") or [],
-                        "limitations": item.get("limitations") or ["Requires empirical validation"],
-                        "implementation_complexity": item.get("implementation_complexity") or "medium",
-                        "dataset_requirements": item.get("dataset_requirements") or [],
-                        "computational_requirements": item.get("computational_requirements") or {},
-                        "evaluation_metrics": item.get("evaluation_metrics") or [],
-                        "relevant_literature": item.get("relevant_literature") or [],
-                        "unresolved_questions": item.get("unresolved_questions") or [],
-                        "status": "proposed",
-                    },
-                    owner_id=hypothesis.owner_id,
-                    ownership_context=ownership_context,
-                )
+            except ResearchInputValidationError as exc:
+                # One malformed candidate must not discard the valid ones.
+                skipped.append(str(exc))
+        if not results:
+            raise AnalysisParsingError(
+                "None of the generated solution designs were usable: " + "; ".join(skipped)[:500]
             )
         return results
+
+    @staticmethod
+    def _generated_payload(item: dict[str, Any], hypothesis: HypothesisData) -> dict[str, Any] | None:
+        """A create_solution payload from one generated candidate, or None if unusable.
+
+        A pretrained_adaptation candidate with no justification is dropped: the
+        design rules forbid unjustified pretrained models.
+        """
+        strategy = normalize_model_strategy(item.get("model_strategy") or item.get("strategy"))
+        justification = as_text(item.get("pretrained_justification"))
+        if strategy == "pretrained_adaptation" and not justification:
+            return None
+        text = {field: as_text(item.get(field))[:limit] for field, limit in _TEXT_LIMITS.items()}
+        approach = text["proposed_approach"] or text["technical_reasoning"] or text["title"]
+        reasoning = text["technical_reasoning"] or approach
+        lists = {field: as_list(item.get(field)) for field in _LIST_FIELDS}
+        compute = item.get("computational_requirements")
+        if not isinstance(compute, (dict, list, str)):
+            compute = as_text(compute)
+        return {
+            "project_id": hypothesis.project_id,
+            "hypothesis_id": hypothesis.id or f"gap:{hypothesis.source_gap_id}",
+            "title": text["title"] or f"{strategy.replace('_', ' ')} candidate",
+            "model_strategy": strategy,
+            "pretrained_justification": justification,
+            "research_problem": (text["research_problem"] or hypothesis.problem_statement or approach)[:4000],
+            "proposed_approach": approach or "Approach to be detailed by the researcher.",
+            "technical_reasoning": reasoning or "Reasoning to be detailed by the researcher.",
+            "expected_advantages": lists["expected_advantages"],
+            "limitations": lists["limitations"] or ["Requires empirical validation"],
+            "implementation_complexity": normalize_complexity(item.get("implementation_complexity")),
+            "dataset_requirements": lists["dataset_requirements"],
+            "computational_requirements": compute or {},
+            "evaluation_metrics": lists["evaluation_metrics"],
+            "relevant_literature": lists["relevant_literature"],
+            "unresolved_questions": lists["unresolved_questions"],
+            "status": "proposed",
+        }
 
     @staticmethod
     def apply_update(

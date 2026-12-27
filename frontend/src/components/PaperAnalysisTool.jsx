@@ -63,7 +63,7 @@ export default function PaperAnalysisTool({ mode }) {
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const title = isPaper ? 'Paper Analysis' : isGap ? 'Paper Gap Analyzer' : 'Cross Paper Analysis'
+  const title = isPaper ? 'Summarise a paper' : isGap ? 'Find gaps in a paper' : 'Compare papers'
   const description = isPaper
     ? 'Upload one research paper to extract its research question, methods, findings, limitations, and future directions.'
     : isGap

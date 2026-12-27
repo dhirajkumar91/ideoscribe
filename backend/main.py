@@ -1,5 +1,6 @@
 
 import os
+import sys
 import threading
 from contextlib import asynccontextmanager
 
@@ -72,6 +73,46 @@ def _warm_up_search_stack():
         print(f"[STARTUP WARM-UP FAILED] embedding client: {exc}")
 
 
+def _run_execution_worker():
+    """Run queued sandbox jobs (code test-runs and experiments) in the background.
+
+    Queued jobs wait until a worker claims them. The worker runs code only in
+    Docker, so it starts only when Docker is available on this machine; on a
+    host without Docker the jobs are refused at submission with a clear message.
+    Set EXECUTION_WORKER=off to run the worker elsewhere instead.
+
+    Docker may be slow or not running yet when the API starts, and a database
+    hiccup can stop the loop, so the worker keeps retrying instead of giving up
+    for good (which left queued jobs waiting forever).
+    """
+    import time
+
+    retry_seconds = 30
+    waiting_reported = False
+    while True:
+        try:
+            from execution.jobs.worker import ExecutionWorker
+
+            worker = ExecutionWorker()
+            caps = worker._executor.detect_capabilities()
+            if not caps.get("overall_available"):
+                if not waiting_reported:
+                    reasons = "; ".join(caps.get("missing_requirements") or ["container runtime unavailable"])
+                    print(
+                        f"[EXECUTION WORKER] Waiting for Docker: {reasons}. "
+                        f"Checking again every {retry_seconds} s."
+                    )
+                    waiting_reported = True
+                time.sleep(retry_seconds)
+                continue
+            waiting_reported = False
+            print(f"[EXECUTION WORKER] Started ({worker.worker_id}); running queued code jobs in Docker.")
+            worker.run_loop()
+        except Exception as exc:  # noqa: BLE001 - the API must stay available
+            print(f"[EXECUTION WORKER] Stopped by an error, restarting in {retry_seconds} s: {exc}")
+            time.sleep(retry_seconds)
+
+
 @asynccontextmanager
 async def lifespan(app):
     from auth.email_sender import smtp_configured
@@ -89,6 +130,8 @@ async def lifespan(app):
         name="search-stack-warm-up",
         daemon=True,
     ).start()
+    if os.getenv("EXECUTION_WORKER", "auto").strip().lower() not in {"off", "0", "false"} and "pytest" not in sys.modules:
+        threading.Thread(target=_run_execution_worker, name="execution-worker", daemon=True).start()
     yield
 
 

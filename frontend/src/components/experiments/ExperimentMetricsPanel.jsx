@@ -40,7 +40,7 @@ export default function ExperimentMetricsPanel({
     <section className="ws-card space-y-3 p-4">
       <div className="flex items-center gap-2">
         <BarChart3 size={15} style={{ color: 'var(--ws-accent)' }} />
-        <h3 className="text-sm font-semibold ws-title">Measured &amp; Recorded Metrics ({metrics.length})</h3>
+        <h3 className="text-sm font-semibold ws-title">Measured results ({metrics.length})</h3>
       </div>
 
       {metrics.length === 0 ? (

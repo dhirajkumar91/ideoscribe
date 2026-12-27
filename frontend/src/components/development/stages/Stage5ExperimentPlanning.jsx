@@ -22,6 +22,7 @@ import {
   SectionPanel,
   StageHeader,
   StatusBadge,
+  DialogLayer,
 } from '../ui/DevPrimitives'
 import {
   approveDatasetSplit,
@@ -264,8 +265,8 @@ export default function Stage5ExperimentPlanning({
     <div className="space-y-4">
       <StageHeader
         stageNumber={5}
-        title="Experiment Planning"
-        description="Configure an immutable dataset version, leakage-checked train/validation/test split, and validated execution environment. Datasets and environments are never fabricated."
+        title="Data and computer"
+        description="Upload your dataset, split it into training, validation and test sets with no overlap, and choose the computer that will run the experiments."
         status={workspace?.stage_statuses?.experiment_planning || 'not_started'}
         metrics={
           <div className="flex items-center gap-2">
@@ -278,16 +279,16 @@ export default function Stage5ExperimentPlanning({
       {!approvedModels.length ? (
         <EmptyState
           icon={Database}
-          title="Stage 5 requires an approved Model Architecture"
-          description="Approve at least one candidate architecture in Stage 4 before planning dataset bindings and compute environments."
+          title="Approve a model design first"
+          description="Go back to step 4 and approve a model design."
         />
       ) : (
         <>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 @4xl:grid-cols-2">
             {/* Panel 1: Dataset Selection */}
             <DevelopmentCard
-              title="1. Dataset Selection & Inspection"
-              subtitle="Select an immutable dataset version or upload a real project dataset."
+              title="1. Your dataset"
+              subtitle="Choose a dataset or upload one."
               actions={
                 !readOnly && (
                   <button type="button" onClick={() => setUploadOpen(true)} className="ws-btn-primary !min-h-7 px-2.5 text-[11px]">
@@ -300,7 +301,7 @@ export default function Stage5ExperimentPlanning({
                 <EmptyState
                   icon={Database}
                   title="No datasets uploaded for this project"
-                  description="Upload CSV, TSV, JSON, JSONL, TXT, Parquet, WAV, image, or ZIP files to run domain profiling and create immutable versions."
+                  description="Upload CSV, TSV, JSON, JSONL, TXT, Parquet, WAV, image or ZIP files. The app inspects them and saves a fixed copy."
                   action={
                     !readOnly && (
                       <button type="button" onClick={() => setUploadOpen(true)} className="ws-btn-primary px-3.5 py-1.5 text-xs">
@@ -311,7 +312,7 @@ export default function Stage5ExperimentPlanning({
                 />
               ) : (
                 <div className="space-y-3 text-xs">
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-2 @xl:grid-cols-2">
                     <label className="space-y-1">
                       <span className="ws-label">Project Dataset</span>
                       <select
@@ -332,7 +333,7 @@ export default function Stage5ExperimentPlanning({
                       </select>
                     </label>
                     <label className="space-y-1">
-                      <span className="ws-label">Immutable Version</span>
+                      <span className="ws-label">Fixed copy</span>
                       <select
                         value={selectedVersion?.id || ''}
                         onChange={(e) => {
@@ -397,7 +398,7 @@ export default function Stage5ExperimentPlanning({
                         </div>
                       </div>
                       {Object.keys(measuredFacts).length > 0 ? (
-                        <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] sm:grid-cols-3">
+                        <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] @xl:grid-cols-3">
                           {measuredFacts.row_count != null && <div><span className="ws-muted">Rows:</span> <strong className="tabular-nums ws-title">{measuredFacts.row_count}</strong></div>}
                           {measuredFacts.column_count != null && <div><span className="ws-muted">Cols:</span> <strong className="tabular-nums ws-title">{measuredFacts.column_count}</strong></div>}
                           {measuredFacts.file_count != null && <div><span className="ws-muted">Files:</span> <strong className="tabular-nums ws-title">{measuredFacts.file_count}</strong></div>}
@@ -414,8 +415,8 @@ export default function Stage5ExperimentPlanning({
 
             {/* Panel 2: Dataset Splitting */}
             <DevelopmentCard
-              title="2. Dataset Split & Leakage Guard"
-              subtitle="Create and approve leakage-free train/validation/test splits (supports group/speaker-disjoint splitting)."
+              title="2. Split into train / validation / test"
+              subtitle="Make sure the same item (or speaker) never appears in more than one set."
               actions={
                 !readOnly && selectedVersion && (
                   <button
@@ -431,14 +432,14 @@ export default function Stage5ExperimentPlanning({
               {!selectedVersion ? (
                 <EmptyState
                   icon={Scissors}
-                  title="Select or upload a dataset version first"
-                  description="Splits are bound to an immutable dataset version so train, validation, and test samples stay reproducible."
+                  title="Choose or upload a dataset first"
+                  description="Splits are tied to a fixed copy of your data, so results can be repeated."
                 />
               ) : (
                 <div className="space-y-3 text-xs">
                   {splitFormOpen && (
                     <form onSubmit={handleCreateSplit} className="ws-card-inset space-y-3 p-3">
-                      <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="grid gap-2 @xl:grid-cols-2">
                         <label className="space-y-1">
                           <span className="ws-label">Split Name *</span>
                           <input required value={splitName} onChange={(e) => setSplitName(e.target.value)} className="ws-input !min-h-8 text-xs" />
@@ -446,7 +447,7 @@ export default function Stage5ExperimentPlanning({
                         <label className="space-y-1">
                           <span className="ws-label">Strategy</span>
                           <select value={splitStrategy} onChange={(e) => setSplitStrategy(e.target.value)} className="ws-select !min-h-8 text-xs">
-                            <option value="group">Group-Aware / Speaker-Disjoint</option>
+                            <option value="group">Keep groups/speakers apart</option>
                             <option value="stratified">Stratified</option>
                             <option value="random">Random</option>
                             <option value="time">Temporal / Time-Ordered</option>
@@ -470,7 +471,7 @@ export default function Stage5ExperimentPlanning({
                       {ratioTotal !== 100 && (
                         <p className="text-[11px] text-red-400">Split percentages must sum to 100% (currently {ratioTotal}%).</p>
                       )}
-                      <div className="grid gap-2 sm:grid-cols-3">
+                      <div className="grid gap-2 @xl:grid-cols-3">
                         {splitStrategy === 'group' && (
                           <label className="space-y-1">
                             <span className="ws-label">Group / Speaker Column</span>
@@ -560,8 +561,8 @@ export default function Stage5ExperimentPlanning({
 
           {/* Panel 3: Environment Selection */}
           <DevelopmentCard
-            title="3. Research Compute Environment"
-            subtitle="Inspect real host hardware, Python packages, framework availability, GPU/CUDA, and storage isolation."
+            title="3. The computer that runs it"
+            subtitle="Checks this computer’s hardware, Python, frameworks and GPU."
             actions={
               !readOnly && (
                 <div className="flex flex-wrap gap-2">
@@ -592,8 +593,8 @@ export default function Stage5ExperimentPlanning({
             {environments.length === 0 ? (
               <EmptyState
                 icon={Server}
-                title="No research environments registered yet"
-                description="Detect your local machine capabilities and register an execution environment before locking your experiment plan."
+                title="No computer set up yet"
+                description="Click “Detect environment” to check this computer and save it for your experiments."
                 action={
                   !readOnly && (
                     <button
@@ -610,7 +611,7 @@ export default function Stage5ExperimentPlanning({
                 }
               />
             ) : (
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className="grid gap-3 @2xl:grid-cols-2">
                 {environments.map((env) => {
                   const isSel = env.id === selectedEnv?.id
                   const cfg = env.environment_config || {}
@@ -652,7 +653,16 @@ export default function Stage5ExperimentPlanning({
                         )}
                         <button
                           type="button"
-                          onClick={() => setPlanEnvId(env.id)}
+                          onClick={() => {
+                            setPlanEnvId(env.id)
+                            // Save the choice now, so step 6 can test-run the code before any dataset is added.
+                            if (readOnly || workspace?.selected_environment_id === env.id) return
+                            runAction('select environment', () =>
+                              saveWorkspaceExperimentPlan(workspace.id, { environment_id: env.id, mark_completed: false }),
+                            ).then((res) => {
+                              if (res) setNotice?.(`“${env.environment_name}” will run your code. You can now test-run it in step 6.`)
+                            })
+                          }}
                           className={`${isSel ? 'ws-btn-primary' : 'ws-btn-secondary'} !min-h-6 px-3 text-[11px]`}
                         >
                           {isSel ? 'Selected Environment' : 'Select Environment'}
@@ -667,8 +677,8 @@ export default function Stage5ExperimentPlanning({
 
           {/* Panel 4: Experiment Configuration Readiness Checklist & Lock Plan */}
           <DevelopmentCard
-            title="4. Experiment Configuration & Stage Completion Checklist"
-            subtitle="Every upstream prerequisite and resource binding must pass before locking Stage 5."
+            title="4. Checklist"
+            subtitle="Everything here must be ticked before you finish this step."
             actions={
               !readOnly && (
                 <button
@@ -694,7 +704,7 @@ export default function Stage5ExperimentPlanning({
               )
             }
           >
-            <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-2 text-xs @xl:grid-cols-2 @4xl:grid-cols-4">
               <div className="ws-card-inset p-2.5">
                 <div className="text-[10px] ws-muted">Approved Hypothesis &amp; Solution</div>
                 <div className="mt-1 flex items-center gap-1.5 font-medium ws-title">
@@ -710,22 +720,22 @@ export default function Stage5ExperimentPlanning({
                 </div>
               </div>
               <div className="ws-card-inset p-2.5">
-                <div className="text-[10px] ws-muted">Dataset Version &amp; Leakage-Clear Split</div>
+                <div className="text-[10px] ws-muted">Dataset and split</div>
                 <div className="mt-1">
                   {selectedVersion && selectedSplit?.leakage_check_passed ? (
                     <StatusBadge status="passed" label={`${selectedDataset?.name} · ${selectedSplit.name}`} />
                   ) : (
-                    <StatusBadge status="pending" label="Required: version + clear split" />
+                    <StatusBadge status="pending" label="Needed: dataset + split" />
                   )}
                 </div>
               </div>
               <div className="ws-card-inset p-2.5">
-                <div className="text-[10px] ws-muted">Validated Environment</div>
+                <div className="text-[10px] ws-muted">Computer</div>
                 <div className="mt-1">
                   {envValid ? (
                     <StatusBadge status="passed" label={selectedEnv.environment_name} />
                   ) : (
-                    <StatusBadge status="pending" label="Select & validate environment" />
+                    <StatusBadge status="pending" label="Choose a computer" />
                   )}
                 </div>
               </div>
@@ -736,107 +746,111 @@ export default function Stage5ExperimentPlanning({
 
       {/* Upload Dataset Modal */}
       {uploadOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleUploadDataset} className="ws-modal w-full max-w-lg p-5 space-y-3">
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
-                <HardDrive size={14} /> Upload Immutable Project Dataset
-              </h3>
-              <button type="button" onClick={() => setUploadOpen(false)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
-            </div>
-            <label className="block space-y-1">
-              <span className="ws-label">Dataset File (CSV, TSV, JSON/JSONL, TXT, Parquet, WAV, Image, ZIP) *</span>
-              <input
-                type="file"
-                required
-                onChange={(e) => setDsFile(e.target.files?.[0] || null)}
-                className="ws-input !py-1.5 text-xs"
-              />
-            </label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="ws-label">Dataset Name</span>
-                <input value={dsName} onChange={(e) => setDsName(e.target.value)} className="ws-input text-xs" placeholder="UA-Speech Subset" />
+        <DialogLayer>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+            <form onSubmit={handleUploadDataset} className="ws-modal w-full max-w-lg p-5 space-y-3">
+              <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
+                  <HardDrive size={14} /> Upload Immutable Project Dataset
+                </h3>
+                <button type="button" onClick={() => setUploadOpen(false)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
+              </div>
+              <label className="block space-y-1">
+                <span className="ws-label">Dataset File (CSV, TSV, JSON/JSONL, TXT, Parquet, WAV, Image, ZIP) *</span>
+                <input
+                  type="file"
+                  required
+                  onChange={(e) => setDsFile(e.target.files?.[0] || null)}
+                  className="ws-input !py-1.5 text-xs"
+                />
               </label>
-              <label className="space-y-1">
-                <span className="ws-label">Domain</span>
-                <select value={dsDomain} onChange={(e) => setDsDomain(e.target.value)} className="ws-select text-xs">
-                  <option value="speech">speech</option>
-                  <option value="nlp">nlp</option>
-                  <option value="tabular">tabular</option>
-                  <option value="vision">vision</option>
-                  <option value="general">general</option>
-                </select>
+              <div className="grid gap-3 @xl:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="ws-label">Dataset Name</span>
+                  <input value={dsName} onChange={(e) => setDsName(e.target.value)} className="ws-input text-xs" placeholder="UA-Speech Subset" />
+                </label>
+                <label className="space-y-1">
+                  <span className="ws-label">Domain</span>
+                  <select value={dsDomain} onChange={(e) => setDsDomain(e.target.value)} className="ws-select text-xs">
+                    <option value="speech">speech</option>
+                    <option value="nlp">nlp</option>
+                    <option value="tabular">tabular</option>
+                    <option value="vision">vision</option>
+                    <option value="general">general</option>
+                  </select>
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="ws-label">Target Column (Optional)</span>
+                <input value={dsTargetCol} onChange={(e) => setDsTargetCol(e.target.value)} className="ws-input text-xs" placeholder="e.g., severity_label" />
               </label>
-            </div>
-            <label className="block space-y-1">
-              <span className="ws-label">Target Column (Optional)</span>
-              <input value={dsTargetCol} onChange={(e) => setDsTargetCol(e.target.value)} className="ws-input text-xs" placeholder="e.g., severity_label" />
-            </label>
-            <label className="block space-y-1">
-              <span className="ws-label">Description</span>
-              <textarea rows={2} value={dsDesc} onChange={(e) => setDsDesc(e.target.value)} className="ws-textarea text-xs" />
-            </label>
-            <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <button type="button" onClick={() => setUploadOpen(false)} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
-              <button type="submit" disabled={!dsFile || Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs">
-                {busyAction === 'upload dataset' ? <LoaderCircle size={13} className="animate-spin" /> : <Upload size={13} />}
-                Upload &amp; Inspect
-              </button>
-            </div>
-          </form>
-        </div>
+              <label className="block space-y-1">
+                <span className="ws-label">Description</span>
+                <textarea rows={2} value={dsDesc} onChange={(e) => setDsDesc(e.target.value)} className="ws-textarea text-xs" />
+              </label>
+              <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <button type="button" onClick={() => setUploadOpen(false)} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
+                <button type="submit" disabled={!dsFile || Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs">
+                  {busyAction === 'upload dataset' ? <LoaderCircle size={13} className="animate-spin" /> : <Upload size={13} />}
+                  Upload &amp; Inspect
+                </button>
+              </div>
+            </form>
+          </div>
+        </DialogLayer>
       )}
 
       {/* Environment Detect / Create Modal */}
       {envModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleDetectOrCreateEnv} className="ws-modal max-h-[85vh] w-full max-w-lg overflow-y-auto p-5 ws-scrollbar space-y-3">
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
-                <Server size={14} /> {envMode === 'detect' ? 'Inspect Host Environment' : 'Register Research Environment'}
-              </h3>
-              <button type="button" onClick={() => setEnvModalOpen(false)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
-            </div>
-            {envMode === 'create' && (
-              <label className="block space-y-1">
-                <span className="ws-label">Environment Name *</span>
-                <input required value={envName} onChange={(e) => setEnvName(e.target.value)} className="ws-input text-xs" />
-              </label>
-            )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="ws-label">Target Framework</span>
-                <select value={envFramework} onChange={(e) => setEnvFramework(e.target.value)} className="ws-select text-xs">
-                  <option value="pytorch">pytorch</option>
-                  <option value="tensorflow">tensorflow</option>
-                  <option value="jax">jax</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="ws-label">Target Device</span>
-                <select value={envDevice} onChange={(e) => setEnvDevice(e.target.value)} className="ws-select text-xs">
-                  <option value="cpu">CPU</option>
-                  <option value="cuda">CUDA GPU</option>
-                  <option value="auto">Auto</option>
-                </select>
-              </label>
-            </div>
-            {detectedSnapshot && envMode === 'detect' && (
-              <SectionPanel title="Detected Machine Report" defaultOpen>
-                <pre className="ws-scrollbar max-h-56 overflow-auto font-mono text-[11px] ws-muted">
-                  {JSON.stringify(detectedSnapshot, null, 2)}
-                </pre>
-              </SectionPanel>
-            )}
-            <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <button type="button" onClick={() => setEnvModalOpen(false)} className="ws-btn-secondary px-3 py-1.5 text-xs">Close</button>
-              <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs">
-                {envMode === 'detect' ? 'Run Host Detection' : 'Save & Detect Environment'}
-              </button>
-            </div>
-          </form>
-        </div>
+        <DialogLayer>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+            <form onSubmit={handleDetectOrCreateEnv} className="ws-modal max-h-[85vh] w-full max-w-lg overflow-y-auto p-5 ws-scrollbar space-y-3">
+              <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
+                  <Server size={14} /> {envMode === 'detect' ? 'Inspect Host Environment' : 'Register Research Environment'}
+                </h3>
+                <button type="button" onClick={() => setEnvModalOpen(false)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
+              </div>
+              {envMode === 'create' && (
+                <label className="block space-y-1">
+                  <span className="ws-label">Environment Name *</span>
+                  <input required value={envName} onChange={(e) => setEnvName(e.target.value)} className="ws-input text-xs" />
+                </label>
+              )}
+              <div className="grid gap-3 @xl:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="ws-label">Target Framework</span>
+                  <select value={envFramework} onChange={(e) => setEnvFramework(e.target.value)} className="ws-select text-xs">
+                    <option value="pytorch">pytorch</option>
+                    <option value="tensorflow">tensorflow</option>
+                    <option value="jax">jax</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="ws-label">Target Device</span>
+                  <select value={envDevice} onChange={(e) => setEnvDevice(e.target.value)} className="ws-select text-xs">
+                    <option value="cpu">CPU</option>
+                    <option value="cuda">CUDA GPU</option>
+                    <option value="auto">Auto</option>
+                  </select>
+                </label>
+              </div>
+              {detectedSnapshot && envMode === 'detect' && (
+                <SectionPanel title="What we found on this computer" defaultOpen={false}>
+                  <pre className="ws-scrollbar max-h-56 overflow-auto font-mono text-[11px] ws-muted">
+                    {JSON.stringify(detectedSnapshot, null, 2)}
+                  </pre>
+                </SectionPanel>
+              )}
+              <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <button type="button" onClick={() => setEnvModalOpen(false)} className="ws-btn-secondary px-3 py-1.5 text-xs">Close</button>
+                <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs">
+                  {envMode === 'detect' ? 'Run Host Detection' : 'Save & Detect Environment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </DialogLayer>
       )}
     </div>
   )

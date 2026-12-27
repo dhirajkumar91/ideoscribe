@@ -11,7 +11,7 @@ export default function MetricComparisonPanel({ comparison }) {
 
   return (
     <section className="ws-card-inset space-y-3 p-4 text-xs">
-      <h3 className="text-sm font-semibold ws-title">Baseline &amp; Benchmark Comparison</h3>
+      <h3 className="text-sm font-semibold ws-title">Compared with baselines</h3>
 
       {comparison.compatibility_warnings?.length > 0 && (
         <div className="ws-alert-warning space-y-1 rounded-lg p-3">

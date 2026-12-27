@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertCircle,
   Check,
@@ -48,6 +49,15 @@ const SEMANTIC_STATUS_MAP = {
   not_started: { bg: 'rgb(115 115 115 / 12%)', color: '#737373', border: 'rgb(115 115 115 / 26%)', label: 'Not Started' },
   not_run: { bg: 'rgb(115 115 115 / 12%)', color: '#737373', border: 'rgb(115 115 115 / 26%)', label: 'Not Run Yet' },
   pending: { bg: 'rgb(115 115 115 / 14%)', color: '#a3a3a3', border: 'rgb(115 115 115 / 30%)', label: 'Pending' },
+}
+
+// Pop-up dialogs render into the workspace shell (which holds the theme
+// colours) instead of where they are written. The step area is a container
+// query box, and such a box would otherwise trap fixed-position dialogs inside it.
+export function DialogLayer({ children }) {
+  if (typeof document === 'undefined') return children
+  const host = document.querySelector('.research-shell') || document.body
+  return createPortal(children, host)
 }
 
 export function StatusBadge({ status, label = null, tone = null, className = '' }) {
@@ -109,7 +119,7 @@ export function DevelopmentCard({
 export function StageHeader({ stageNumber, title, description, status = null, metrics = null, actions = null }) {
   return (
     <div
-      className="flex flex-col gap-4 border-b pb-4 lg:flex-row lg:items-start lg:justify-between"
+      className="flex flex-col gap-4 border-b pb-4 @4xl:flex-row @4xl:items-start @4xl:justify-between"
       style={{ borderColor: 'var(--ws-divider)' }}
     >
       <div className="min-w-0 space-y-1">
@@ -122,7 +132,7 @@ export function StageHeader({ stageNumber, title, description, status = null, me
               border: '1px solid var(--ws-accent-border)',
             }}
           >
-            Stage {stageNumber}
+            Step {stageNumber}
           </span>
           {status && <StatusBadge status={status} />}
         </div>
@@ -210,7 +220,7 @@ export function SectionPanel({
           {open ? <ChevronDown size={14} className="shrink-0 ws-muted" /> : <ChevronRight size={14} className="shrink-0 ws-muted" />}
           <span className="text-xs font-medium ws-title">{title}</span>
           {badge}
-          {subtitle && <span className="hidden truncate text-[11px] ws-subtle-text sm:inline">{subtitle}</span>}
+          {subtitle && <span className="hidden truncate text-[11px] ws-subtle-text @xl:inline">{subtitle}</span>}
         </button>
         {rightSlot && <div className="flex items-center gap-2">{rightSlot}</div>}
       </div>
@@ -510,6 +520,7 @@ export function ConfirmationDialog({
   if (!open) return null
 
   return (
+    <DialogLayer>
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       role="dialog"
@@ -565,5 +576,6 @@ export function ConfirmationDialog({
         </div>
       </div>
     </div>
+    </DialogLayer>
   )
 }

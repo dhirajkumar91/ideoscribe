@@ -4,6 +4,17 @@ import { Link, useOutletContext, useParams } from 'react-router-dom'
 import ThemeToggle from '../ThemeToggle'
 import TokenUsageIndicator from '../TokenUsageIndicator'
 import ResearchSubNav from '../ui/ResearchSubNav'
+import SectionTabs from '../ui/SectionTabs'
+import StepGuide from '../journey/StepGuide'
+import { dashboardGuide } from '../../utils/stageGuide'
+
+const EVALUATION_TABS = [
+  { key: 'results', label: 'Results', hint: 'Evaluate a run and read its measured metrics.' },
+  { key: 'compare', label: 'Compare & statistics', hint: 'Compare models and check whether differences are significant.' },
+  { key: 'analysis', label: 'Deeper analysis', hint: 'Ablations, error analysis and robustness.' },
+  { key: 'improve', label: 'Improve the model', hint: 'Tuning studies and AI-suggested improvements.' },
+  { key: 'report', label: 'Report', hint: 'Generate and export an evaluation report.' },
+]
 import AblationStudyDashboard from './AblationStudyDashboard'
 import ErrorAnalysisDashboard from './ErrorAnalysisDashboard'
 import EvaluationConfiguration from './EvaluationConfiguration'
@@ -44,6 +55,7 @@ export default function EvaluationDashboard() {
 
   const [experiments, setExperiments] = useState([])
   const [selectedExperimentId, setSelectedExperimentId] = useState('')
+  const [evaluationTab, setEvaluationTab] = useState('results')
   const [runs, setRuns] = useState([])
   const [selectedRunId, setSelectedRunId] = useState('')
   const [evaluations, setEvaluations] = useState([])
@@ -168,19 +180,19 @@ export default function EvaluationDashboard() {
               <Menu size={18} />
             </button>
           )}
-          <Link to={`/projects/${encodeURIComponent(projectId)}/experiments`} className="ws-btn-ghost inline-flex items-center gap-1 px-2.5 text-xs font-medium">
-            <ArrowLeft size={13} /> Experiments
-          </Link>
-          <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
           <h1 className="truncate text-base font-semibold tracking-tight ws-title sm:text-lg">
-            {project?.name ? `${project.name} · Evaluation & Optimization` : 'Evaluation & Optimization'}
+            {project?.name || 'Research project'}
           </h1>
-          <span className="hidden h-4 w-px ws-divider sm:inline-block" aria-hidden="true" />
-          <ResearchSubNav projectId={projectId} activeKey="evaluations" includeWorkspace />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <TokenUsageIndicator projectId={projectId} scope="project" />
           <ThemeToggle />
+        </div>
+        <div className="w-full">
+          <ResearchSubNav projectId={projectId} activeKey="development" />
+          <Link to={`/projects/${encodeURIComponent(projectId)}/development`} className="ws-btn-ghost mt-2 inline-flex items-center gap-1 px-2 text-xs">
+            <ArrowLeft size={13} />Back to step 7 of Plan &amp; build
+          </Link>
         </div>
       </header>
 
@@ -190,6 +202,7 @@ export default function EvaluationDashboard() {
         </div>
       ) : (
         <main className="ws-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+          <StepGuide guide={dashboardGuide('evaluations', { evaluations: evaluations.length })} />
           {error && <p className="ws-alert-error rounded-lg px-3 py-2 text-xs">{error}</p>}
           {loading ? (
             <p className="p-4 text-xs text-slate-400">Loading evaluation workspace…</p>
@@ -204,6 +217,9 @@ export default function EvaluationDashboard() {
                 onSelectRun={setSelectedRunId}
               />
 
+              <SectionTabs tabs={EVALUATION_TABS} active={evaluationTab} onChange={setEvaluationTab} label="Evaluation sections" />
+
+              {evaluationTab === 'results' && (<>
               <EvaluationConfiguration
                 selectedRun={selectedRun}
                 onRunEvaluation={handleRunEvaluation}
@@ -214,7 +230,9 @@ export default function EvaluationDashboard() {
                 verificationResult={verificationResult}
                 onVerify={async (id) => setVerificationResult(await verifyEvaluation(id))}
               />
+              </>)}
 
+              {evaluationTab === 'compare' && (<>
               <ModelComparisonDashboard
                 availableEvaluations={evaluations}
                 comparison={comparison}
@@ -227,7 +245,9 @@ export default function EvaluationDashboard() {
                 latestReport={statReport}
                 onRunStatisticalTest={async (eid, payload) => setStatReport(await runStatisticalAnalysis(eid, payload))}
               />
+              </>)}
 
+              {evaluationTab === 'analysis' && (<>
               <AblationStudyDashboard studies={ablationStudies} />
 
               <ErrorAnalysisDashboard
@@ -237,7 +257,9 @@ export default function EvaluationDashboard() {
               />
 
               <RobustnessEvaluationPanel robustnessEvaluations={robustnessList} />
+              </>)}
 
+              {evaluationTab === 'improve' && (<>
               <OptimizationStudyDashboard
                 experimentId={selectedExperimentId}
                 study={optStudy}
@@ -247,9 +269,9 @@ export default function EvaluationDashboard() {
               />
 
               <section className="ws-card space-y-2.5 p-4 text-xs">
-                <h3 className="text-sm font-semibold ws-title">Model Optimization Proposals ({proposals.length})</h3>
+                <h3 className="text-sm font-semibold ws-title">AI-suggested improvements ({proposals.length})</h3>
                 {proposals.length === 0 ? (
-                  <p className="ws-muted">No model optimization proposals created for this evaluation yet.</p>
+                  <p className="ws-muted">No suggestions yet. Evaluate a run first, then the AI can suggest controlled improvements.</p>
                 ) : (
                   <div className="space-y-2">
                     {proposals.map((p) => (
@@ -270,6 +292,20 @@ export default function EvaluationDashboard() {
                 )}
               </section>
 
+              {optStudy && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={async () => setOptStudy(await getOptimizationStudy(optStudy.id))}
+                    className="ws-btn-secondary !min-h-8 px-3 text-[11px] font-medium"
+                  >
+                    Refresh tuning study status
+                  </button>
+                </div>
+              )}
+              </>)}
+
+              {evaluationTab === 'report' && (
               <EvaluationReportViewer
                 evaluationId={activeEval?.id}
                 reportRecord={reportRecord}
@@ -280,17 +316,6 @@ export default function EvaluationDashboard() {
                   setExportedText(res.content_text || '')
                 }}
               />
-
-              {optStudy && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={async () => setOptStudy(await getOptimizationStudy(optStudy.id))}
-                    className="ws-btn-secondary !min-h-8 px-3 text-[11px] font-medium"
-                  >
-                    Refresh HPO Study Status
-                  </button>
-                </div>
               )}
             </>
           )}

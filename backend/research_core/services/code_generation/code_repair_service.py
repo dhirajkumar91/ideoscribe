@@ -12,6 +12,7 @@ from research_core.exceptions import AnalysisParsingError, ResearchInputValidati
 from research_core.providers.llm.base import LLMProvider
 from research_core.services.code_validation.architecture_consistency import validate_code_project
 from research_core.utils.json_parser import parse_json_response
+from research_core.utils.llm_output import as_text, first_value, pick_items, strip_code_fences
 
 MAX_REPAIR_FILES_PER_PROPOSAL = 5
 
@@ -52,17 +53,30 @@ def generate_repair_proposal(
         )
         raw = provider.generate(prompt, temperature=0.1, response_mime_type="application/json")
         try:
-            parsed = parse_json_response(raw.text)
-            edits = parsed.get("edits") or []
-            if not isinstance(edits, list) or not edits:
+            edits = pick_items(
+                parse_json_response(raw.text),
+                ("edits", "changes", "files", "repairs"),
+                required=("file", "path", "content"),
+                limit=MAX_REPAIR_FILES_PER_PROPOSAL,
+            )
+            if not edits:
                 raise AnalysisParsingError("Repair response contained no edits.")
-            for edit in edits[:MAX_REPAIR_FILES_PER_PROPOSAL]:
-                rel = normalize_relative_path(str(edit.get("file") or ""))
-                new_content = str(edit.get("content") or "")
-                if rel.endswith(".py"):
-                    ast.parse(new_content, filename=rel)
+            rejected: list[str] = []
+            for edit in edits:
+                try:
+                    rel = normalize_relative_path(as_text(first_value(edit, "file", "path", "filename", "file_path")))
+                    new_content = strip_code_fences(first_value(edit, "content", "new_content", "code", "updated_content") or "")
+                    if not new_content.strip():
+                        raise ValueError("edit has no file content")
+                    if rel.endswith(".py"):
+                        ast.parse(new_content, filename=rel)
+                except Exception as exc:  # noqa: BLE001 - drop this edit, keep the valid ones
+                    rejected.append(str(exc))
+                    continue
                 proposed_files[rel] = new_content
-                explanations[rel] = str(edit.get("explanation") or "Applied validation repair.")
+                explanations[rel] = as_text(first_value(edit, "explanation", "reason")) or "Applied validation repair."
+            if not explanations:
+                raise AnalysisParsingError("No proposed edit was usable: " + "; ".join(rejected)[:500])
         except Exception as exc:  # noqa: BLE001
             raise ResearchInputValidationError(f"Bounded repair proposal failed validation: {exc}") from exc
     else:

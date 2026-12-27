@@ -8,7 +8,7 @@ export default function ClaimValidationPanel({ claims = [], onValidateClaims, va
     <div className="ws-card p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-semibold ws-title">Claim & Scientific Integrity Check</h4>
+          <h4 className="text-sm font-semibold ws-title">Fact check: is every claim backed by evidence?</h4>
           <p className="text-[11px] ws-muted">
             Supported: {counts.supported || 0} | Unsupported: {counts.unsupported || 0} | Conflicting: {counts.conflicting_evidence || 0} | Review: {counts.requires_researcher_review || 0}
           </p>

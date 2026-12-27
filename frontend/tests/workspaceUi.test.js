@@ -52,7 +52,8 @@ const sampleGaps = [
 ]
 
 let viteServer
-let WorkspaceRightPanel
+let ProjectViews
+let ProjectViewTabs
 let WorkspaceMessageContent
 
 test.before(async () => {
@@ -62,7 +63,9 @@ test.before(async () => {
     appType: 'custom',
     optimizeDeps: { noDiscovery: true },
   })
-  WorkspaceRightPanel = (await viteServer.ssrLoadModule('/src/components/WorkspaceRightPanel.jsx')).default
+  const projectViewsModule = await viteServer.ssrLoadModule('/src/components/project/ProjectViews.jsx')
+  ProjectViews = projectViewsModule.default
+  ProjectViewTabs = projectViewsModule.ProjectViewTabs
   WorkspaceMessageContent = (await viteServer.ssrLoadModule('/src/components/WorkspaceMessageContent.jsx')).default
 })
 
@@ -70,18 +73,20 @@ test.after(async () => {
   await viteServer?.close()
 })
 
+// The old right-panel tab names map onto the project views now shown in the centre.
+const VIEW_FOR_TAB = { documents: 'papers', analysis: 'summaries', gaps: 'gaps' }
+
 function renderRightPanel(overrides = {}) {
   const scope = overrides.scope || 'project'
+  const { activeTab = 'documents', ...rest } = overrides
   const selectedPaperIds = overrides.selectedPaperIds ?? ['paper-1']
   const papers = filterPapersForScope(samplePapers, scope, selectedPaperIds)
   const gaps = filterGapsForScope(sampleGaps, scope, papers)
   return renderToStaticMarkup(
-    React.createElement(WorkspaceRightPanel, {
+    React.createElement(ProjectViews, {
       scope,
-      activeTab: 'documents',
-      setActiveTab: () => {},
-      mobilePanelOpen: false,
-      setMobilePanelOpen: () => {},
+      view: VIEW_FOR_TAB[activeTab] || activeTab,
+      setView: () => {},
       papers,
       allProjectPapersCount: samplePapers.length,
       selectedPaperId: papers[0]?.id || null,
@@ -101,34 +106,35 @@ function renderRightPanel(overrides = {}) {
       loading: false,
       runAction: () => {},
       onSwitchToProjectScope: () => {},
-      ...overrides,
+      ...rest,
     }),
   )
 }
 
-test('keeps the right panel visible in General, Project, and Selected Papers scopes', () => {
+test('project views sit in the centre with Chat, Papers, Gaps and Summaries tabs in every scope', () => {
+  const tabs = renderToStaticMarkup(React.createElement(ProjectViewTabs, { view: 'gaps', setView: () => {}, paperCount: 2, gapCount: 3 }))
+  assert.match(tabs, /data-testid="project-view-tabs"/)
+  for (const label of ['Chat', 'Papers', 'Gaps', 'Summaries']) assert.match(tabs, new RegExp(`</svg>${label}<`))
+  assert.match(tabs, /aria-current="page"[^>]*>(?:(?!<\/button>).)*Gaps/)
   for (const scope of ['general', 'project', 'selected']) {
     const html = renderRightPanel({ scope })
-    assert.match(html, /data-testid="workspace-right-panel"/)
+    assert.match(html, /data-testid="project-view"/)
     assert.match(html, new RegExp(`data-scope="${scope}"`))
-    assert.match(html, />Documents</)
-    assert.match(html, />Analysis</)
-    assert.match(html, />Gaps</)
   }
 })
 
 test('General scope displays empty states in Documents, Analysis, and Gaps without leaking project data', () => {
   const docsHtml = renderRightPanel({ scope: 'general', activeTab: 'documents' })
-  assert.match(docsHtml, /No project documents attached/)
+  assert.match(docsHtml, /No papers in a general chat/)
   assert.doesNotMatch(docsHtml, /alpha-transformer\.pdf/)
   assert.doesNotMatch(docsHtml, /beta-retrieval\.pdf/)
 
   const analysisHtml = renderRightPanel({ scope: 'general', activeTab: 'analysis' })
-  assert.match(analysisHtml, /Paper analysis unavailable in General scope/)
+  assert.match(analysisHtml, /No summaries in a general chat/)
   assert.doesNotMatch(analysisHtml, /Alpha analysis summary/)
 
   const gapsHtml = renderRightPanel({ scope: 'general', activeTab: 'gaps' })
-  assert.match(gapsHtml, /Research gaps require project documents/)
+  assert.match(gapsHtml, /Gaps come from your papers/)
   assert.doesNotMatch(gapsHtml, /Alpha scalability gap/)
 })
 
@@ -263,7 +269,7 @@ test('cancelExecutionServerFirst calls server cancel before aborting stream and 
   assert.equal(completedStatus, 'completed')
 })
 
-test('WorkspaceRightPanel renders bounded Documents scroll container and expanded Gap Dashboard for many items', () => {
+test('Papers and Gaps views list every item, with gaps beside their details', () => {
   const manyPapers = Array.from({ length: 10 }, (_, idx) => ({
     id: `paper-${idx + 1}`,
     serverPaperId: `srv-${idx + 1}`,
@@ -279,25 +285,27 @@ test('WorkspaceRightPanel renders bounded Documents scroll container and expande
     supporting_papers: [`very-long-research-paper-filename-number-${idx + 1}.pdf`],
   }))
 
-  const html = renderRightPanel({
+  const common = {
     scope: 'project',
-    activeTab: 'documents',
     papers: manyPapers,
     allProjectPapersCount: manyPapers.length,
     gaps: manyGaps,
     report: { report: { research_gaps: manyGaps } },
     reportKind: 'Research Gaps',
-  })
+  }
+  const papersHtml = renderRightPanel({ ...common, activeTab: 'documents' })
+  assert.match(papersHtml, /data-testid="documents-list-container"/)
+  assert.match(papersHtml, /very-long-research-paper-filename-number-10\.pdf/)
 
-  assert.match(html, /data-testid="documents-list-container"/)
-  assert.match(html, /data-testid="gap-dashboard-container"/)
-  assert.match(html, /Expanded Gap Title 8/)
-  assert.match(html, /very-long-research-paper-filename-number-10\.pdf/)
+  const gapsHtml = renderRightPanel({ ...common, activeTab: 'gaps' })
+  assert.match(gapsHtml, /data-testid="gap-dashboard-container"/)
+  assert.match(gapsHtml, /data-testid="gap-detail-pane"/)
+  assert.match(gapsHtml, /Expanded Gap Title 8/)
 })
 
 test('Research workspace UI components use semantic neutral-charcoal classes instead of hardcoded navy surfaces', async () => {
   const targets = [
-    '../src/components/WorkspaceRightPanel.jsx',
+    '../src/components/project/ProjectViews.jsx',
     '../src/components/WorkspaceMessageContent.jsx',
     '../src/components/experiments/CreateExperimentDialog.jsx',
     '../src/components/experiments/ExperimentDashboard.jsx',
@@ -397,23 +405,22 @@ test('Gap Dashboard renders only four canonical lifecycle statuses, updated filt
 
   const panelHtml = renderRightPanel({
     scope: 'project',
-    activeTab: 'documents',
+    activeTab: 'gaps',
     gaps: persistedGaps,
     discardedGaps: discarded,
     activeGapId: 'gap-uuid-1',
     onInvestigateGap: () => {},
     onGapAction: () => {},
   })
+  // Each gap shows one recommended action; the rest sit under "More".
   assert.match(panelHtml, /Work on this gap/)
-  assert.match(panelHtml, /Active/)
-  assert.match(panelHtml, /Investigating/)
-  assert.match(panelHtml, /Verified/)
+  assert.match(panelHtml, />New</)
+  assert.match(panelHtml, />Exploring</)
+  assert.match(panelHtml, />Confirmed</)
   assert.match(panelHtml, /Discarded \(1\)/)
-  assert.match(panelHtml, /Proceed to Research Development/)
-  assert.match(panelHtml, /Reopen investigation/)
-  assert.match(panelHtml, /Split/)
-  assert.match(panelHtml, /Related Gap/)
-  assert.match(panelHtml, /Discard/)
+  assert.match(panelHtml, /Start building on this gap/)
+  assert.match(panelHtml, /aria-haspopup="menu"/)
+  assert.doesNotMatch(panelHtml, /Reopen investigation|Proceed to Research Development/)
   assert.doesNotMatch(panelHtml, /Finalized/)
   assert.doesNotMatch(panelHtml, /Identified/)
   assert.doesNotMatch(panelHtml, /Deferred/)
@@ -425,9 +432,10 @@ test('Gap Dashboard renders only four canonical lifecycle statuses, updated filt
 
   const { GapVerifyModal, GapEditModal, GapDecisionModal, GapFinalizeModal, GapSplitModal } = await viteServer.ssrLoadModule('/src/components/GapInvestigationModals.jsx')
   const verifyHtml = renderToStaticMarkup(React.createElement(GapVerifyModal, { gap: persistedGaps[1], busy: false, onRun: () => {}, onClose: () => {} }))
-  assert.match(verifyHtml, /Mode A: LLM Critical Analysis Only/)
-  assert.match(verifyHtml, /Mode B: Web &amp; Literature Search/)
-  assert.match(verifyHtml, /Mode C: Combined LLM \+ Web/)
+  assert.match(verifyHtml, /Check if this gap is still open/)
+  assert.match(verifyHtml, /AI review only/)
+  assert.match(verifyHtml, /Web search only/)
+  assert.match(verifyHtml, /AI review \+ web search \(recommended\)/)
 
   const editHtml = renderToStaticMarkup(React.createElement(GapEditModal, { gap: persistedGaps[1], busy: false, onProposeLLM: () => {}, onConfirmEdit: () => {}, onClose: () => {} }))
   assert.match(editHtml, /Before \(v2\)/)
@@ -441,8 +449,8 @@ test('Gap Dashboard renders only four canonical lifecycle statuses, updated filt
   assert.doesNotMatch(discardHtml, /Defer|Reject/)
 
   const approveHtml = renderToStaticMarkup(React.createElement(GapFinalizeModal, { gap: persistedGaps[1], detail: persistedGaps[1], busy: false, onFinalize: () => {}, onClose: () => {} }))
-  assert.match(approveHtml, /Approve Verified Research Gap/)
-  assert.match(approveHtml, /Approve as Verified/)
+  assert.match(approveHtml, /Confirm this gap/)
+  assert.doesNotMatch(approveHtml, /[Ii]mmutable/)
 
   const unlinkedVerifiedHtml = renderRightPanel({
     scope: 'project',
@@ -465,13 +473,13 @@ test('Gap Dashboard renders only four canonical lifecycle statuses, updated filt
     onInvestigateGap: () => {},
     onGapAction: () => {},
   })
-  assert.doesNotMatch(unlinkedVerifiedHtml, /Proceed to Research Development/)
-  assert.match(unlinkedVerifiedHtml, /Snapshot Approval Required Before Research Development/)
-  assert.match(unlinkedVerifiedHtml, /Complete Snapshot Approval/)
+  assert.doesNotMatch(unlinkedVerifiedHtml, /Start building on this gap/)
+  assert.match(unlinkedVerifiedHtml, /Finish confirming this gap before you build on it/)
+  assert.match(unlinkedVerifiedHtml, /Finish confirming/)
 
   const unlinkedDashboardHtml = renderRightPanel({
     scope: 'project',
-    activeTab: 'documents',
+    activeTab: 'gaps',
     gaps: [{
       ...persistedGaps[1],
       id: 'gap-uuid-legacy-verified',
@@ -490,7 +498,7 @@ test('Gap Dashboard renders only four canonical lifecycle statuses, updated filt
     onInvestigateGap: () => {},
     onGapAction: () => {},
   })
-  assert.doesNotMatch(unlinkedDashboardHtml, /Proceed to Research Development/)
-  assert.match(unlinkedDashboardHtml, /Missing Approved Immutable Snapshot/)
-  assert.match(unlinkedDashboardHtml, /Complete Snapshot Approval/)
+  assert.doesNotMatch(unlinkedDashboardHtml, /Start building on this gap/)
+  assert.match(unlinkedDashboardHtml, /Not fully confirmed yet/)
+  assert.match(unlinkedDashboardHtml, /Finish confirming/)
 })

@@ -34,7 +34,7 @@ export default function ManuscriptOutlinePanel({
   return (
     <div className="ws-card p-3.5 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="ws-label">Manuscript Outline</h4>
+        <h4 className="ws-label">Outline</h4>
         <div className="flex gap-1.5">
           <button
             type="button"

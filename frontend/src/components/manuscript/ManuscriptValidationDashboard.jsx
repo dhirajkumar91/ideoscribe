@@ -13,7 +13,7 @@ export default function ManuscriptValidationDashboard({
     <div className="ws-card p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-semibold ws-title">Validation & Researcher Approval Gate</h4>
+          <h4 className="text-sm font-semibold ws-title">Final checks and approval</h4>
           <p className="text-[11px] ws-muted">
             Status: <span className="font-semibold ws-title">{manuscript?.status}</span> | Unsupported/Conflicting claims: {unsupportedCount}
           </p>

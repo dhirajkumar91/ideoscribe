@@ -47,7 +47,7 @@ export default function ExperimentLineageGraph({
     <section className="ws-card space-y-3 p-4">
       <div className="flex items-center gap-2">
         <GitBranch size={15} style={{ color: 'var(--ws-accent)' }} />
-        <h3 className="text-sm font-semibold ws-title">Experiment Lineage (Acyclic Parent–Child DAG)</h3>
+        <h3 className="text-sm font-semibold ws-title">How experiments build on each other</h3>
       </div>
 
       <div className="grid gap-3 text-xs sm:grid-cols-2">

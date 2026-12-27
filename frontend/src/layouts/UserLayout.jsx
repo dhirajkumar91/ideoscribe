@@ -44,9 +44,9 @@ const projectsKey = (userId) => `ideoscribe-projects:${userId}`
 const RECENTS_PAGE_SIZE = 30
 
 const TOOL_PAGES = [
-  { to: '/paper-analysis', label: 'Paper Analysis', Icon: FileSearch },
-  { to: '/paper-gap-analyzer', label: 'Paper Gap Analyzer', Icon: WandSparkles },
-  { to: '/cross-paper-analysis', label: 'Cross Paper Analysis', Icon: GitCompareArrows },
+  { to: '/paper-analysis', label: 'Summarise a paper', hint: 'Upload one PDF and get its key points, methods and results.', Icon: FileSearch },
+  { to: '/paper-gap-analyzer', label: 'Find gaps in a paper', hint: 'Upload one PDF and see what it leaves unsolved.', Icon: WandSparkles },
+  { to: '/cross-paper-analysis', label: 'Compare papers', hint: 'Upload several PDFs and compare them side by side.', Icon: GitCompareArrows },
 ]
 
 function readProjects(userId) {
@@ -435,14 +435,14 @@ export default function UserLayout() {
         <nav className={`flex-1 min-h-0 overflow-x-hidden overflow-y-auto pt-2 pb-6 ${isCompact ? 'px-2' : 'px-3'}`}>
           {!isCompact && (
             <p className="mb-3 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Workspace
+              Quick tools
             </p>
           )}
-          {TOOL_PAGES.map(({ to, label, Icon }) => (
+          {TOOL_PAGES.map(({ to, label, hint, Icon }) => (
             <NavLink
               key={to}
               to={to}
-              title={isCompact ? label : undefined}
+              title={isCompact ? `${label}: ${hint}` : hint}
               aria-label={label}
               onClick={() => setIsMobileOpen(false)}
               className={({ isActive }) =>
@@ -478,7 +478,7 @@ export default function UserLayout() {
                 <div className="flex items-center justify-between px-2">
                   <button type="button" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen} className="flex min-h-9 items-center gap-2 rounded-lg pr-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
                     {projectsOpen ? <ChevronDown size={16} className="text-slate-400" /> : <ChevronRight size={16} className="text-slate-400" />}
-                    <span>Projects</span>
+                    <span>Research projects</span>
                   </button>
                   <button type="button" onClick={() => openProjectDialog()} title="Create project" aria-label="Create project" className="rounded-lg p-2 text-slate-500 opacity-70 transition hover:bg-indigo-50 hover:text-indigo-700 hover:opacity-100"><Plus size={17} /></button>
                 </div>
@@ -498,7 +498,7 @@ export default function UserLayout() {
                     </div>}
                   </div>
                 </div>)}
-                {!projects.length && <p className="px-3 py-2 text-xs leading-5 text-slate-400">Your research projects will appear here.</p>}
+                {!projects.length && <div className="px-3 py-2"><p className="text-xs leading-5 text-slate-500">A project guides you step by step from your papers to a finished research paper.</p><button type="button" onClick={() => openProjectDialog()} className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100"><Plus size={14} /> Start a research project</button></div>}
               </div>}
             </div>
 

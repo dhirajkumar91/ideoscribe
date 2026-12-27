@@ -7,7 +7,7 @@ export default function FigureManager({ artifacts = [], onGenerateFigure, busy =
   return (
     <div className="ws-card p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-sm font-semibold ws-title">Figures (Source-Traceable SVG)</h4>
+        <h4 className="text-sm font-semibold ws-title">Figures</h4>
         <div className="flex items-center gap-2">
           <select
             value={figureType}

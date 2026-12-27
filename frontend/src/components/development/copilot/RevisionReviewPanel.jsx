@@ -180,7 +180,7 @@ export default function RevisionReviewPanel({
                 </span>
               </div>
               {diff.reason && <p className="mt-1 text-[11px] ws-subtle-text">Reason: {diff.reason}</p>}
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <div className="mt-2 grid gap-2 @xl:grid-cols-2">
                 <div className="rounded border p-2" style={{ borderColor: 'rgba(239, 68, 68, 0.25)', background: 'rgba(239, 68, 68, 0.05)' }}>
                   <div className="text-[10px] font-medium uppercase tracking-wider text-red-400">
                     Before (v{proposal.parent_version})

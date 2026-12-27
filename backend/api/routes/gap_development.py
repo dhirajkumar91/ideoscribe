@@ -83,10 +83,14 @@ def _handle_err(exc: Exception) -> HTTPException:
             http_status,
             corr,
         )
-        if classification in {"rate_limited", "daily_quota_exceeded"} or http_status == 429:
+        if classification in {"rate_limited", "daily_quota_exceeded", "circuit_breaker_open"} or http_status == 429:
+            # Backups (Groq, OpenAI) were already tried when this reaches here.
             return HTTPException(
                 status_code=429,
-                detail=f"Gemini provider rate limit or daily quota reached{ref}. Please retry later.",
+                detail=(
+                    "The AI service has reached its usage limit and the backup AI services could not "
+                    f"answer either{ref}. Please try again later."
+                ),
             )
         if classification == "timeout" or http_status == 504:
             return HTTPException(
@@ -265,8 +269,10 @@ class WorkspaceArchitectureReviewRequest(BaseModel):
 
 
 class WorkspaceExperimentPlanRequest(BaseModel):
-    dataset_version_id: str
-    dataset_split_id: str
+    # Dataset and split may be left out to save only the computer, so the code
+    # can be test-run on synthetic data before any dataset is uploaded.
+    dataset_version_id: str | None = None
+    dataset_split_id: str | None = None
     environment_id: str
     mark_completed: bool = True
 

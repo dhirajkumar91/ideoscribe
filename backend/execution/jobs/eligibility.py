@@ -11,15 +11,19 @@ from execution.sandbox.base import SandboxExecutor
 from execution.sandbox.docker_executor import SandboxRuntimeUnavailableError
 from execution.sandbox.environment_preparer import parse_approved_requirements
 from execution.sandbox.security_policy import build_security_policy
+from execution.sandbox.synthetic_harness import is_synthetic_request
 from research_core.exceptions import AnalysisNotFoundError, ResearchInputValidationError
 from research_core.schemas.execution import ExecutionRequestConfig
+from research_core.utils.frameworks import normalize_framework
 
 
 class ExecutionEligibilityError(ResearchInputValidationError):
     """Raised when an execution request violates any mandatory approval or integrity rule."""
 
 
-def _verify_code_snapshot_integrity(code_version: dict[str, Any], entry_point: str) -> list[str]:
+def _verify_code_snapshot_integrity(code_version: dict[str, Any], entry_point: str | None) -> list[str]:
+    """Check the snapshot against its manifest; entry_point None skips the entry check
+    (the synthetic check runs the app's own script, which is not in the snapshot)."""
     manifest_raw = code_version.get("manifest") or {}
     files_snapshot = code_version.get("files_snapshot") or {}
     if not manifest_raw or not files_snapshot:
@@ -42,7 +46,7 @@ def _verify_code_snapshot_integrity(code_version: dict[str, Any], entry_point: s
         if not expected_sha or actual_sha != expected_sha:
             raise ExecutionEligibilityError(f"Checksum mismatch for snapshot file '{rel_path}'.")
 
-    if entry_point not in files_snapshot:
+    if entry_point is not None and entry_point not in files_snapshot:
         raise ExecutionEligibilityError(
             f"Requested entry_point '{entry_point}' does not exist in approved code version."
         )
@@ -83,7 +87,8 @@ def validate_execution_eligibility(
     if code_version.get("status") == "proposed" or not code_version.get("is_approved"):
         raise ExecutionEligibilityError("Selected code generation version is not approved for execution.")
 
-    verified_files = _verify_code_snapshot_integrity(code_version, request.entry_point)
+    synthetic = is_synthetic_request(request)
+    verified_files = _verify_code_snapshot_integrity(code_version, None if synthetic else request.entry_point)
 
     validation_report = code_version.get("validation_report") or {}
     if not validation_report.get("valid") or validation_report.get("errors"):
@@ -100,24 +105,31 @@ def validate_execution_eligibility(
     if arch_version is None or not arch_version.get("is_locked") or arch_version.get("review_status") != "approved":
         raise ExecutionEligibilityError("Architecture version must exist, be locked, and be approved.")
 
-    dataset_ver_id = request.dataset_version_id or code_project.get("dataset_version_id")
-    if not dataset_ver_id:
-        raise ExecutionEligibilityError("An immutable dataset_version_id belonging to the project is required.")
-    dataset_version = repo.get_dataset_version(owner_id, dataset_ver_id)
-    if dataset_version is None or dataset_version.get("project_id") != project_id:
-        raise ExecutionEligibilityError("Dataset version not found or belongs to a different research project.")
-    if not dataset_version.get("is_locked"):
-        raise ExecutionEligibilityError("Selected dataset version must be immutable (is_locked=True).")
+    # The synthetic check feeds the model random input, so it needs no dataset.
+    # Every other run must name a locked dataset version and an approved split.
+    dataset_version: dict[str, Any] | None = None
+    dataset_split: dict[str, Any] | None = None
+    if not synthetic:
+        dataset_ver_id = request.dataset_version_id or code_project.get("dataset_version_id")
+        if not dataset_ver_id:
+            raise ExecutionEligibilityError(
+                "This run needs your dataset. Upload it and create a split in step 5, then lock the plan."
+            )
+        dataset_version = repo.get_dataset_version(owner_id, dataset_ver_id)
+        if dataset_version is None or dataset_version.get("project_id") != project_id:
+            raise ExecutionEligibilityError("Dataset version not found or belongs to a different research project.")
+        if not dataset_version.get("is_locked"):
+            raise ExecutionEligibilityError("Selected dataset version must be immutable (is_locked=True).")
 
-    if not request.dataset_split_id:
-        raise ExecutionEligibilityError("Explicit approved dataset_split_id is required before execution.")
-    dataset_split = repo.get_dataset_split(owner_id, request.dataset_split_id)
-    if dataset_split is None or dataset_split.get("project_id") != project_id:
-        raise ExecutionEligibilityError("Dataset split not found or belongs to a different project.")
-    if dataset_split.get("version_id") != dataset_version["id"]:
-        raise ExecutionEligibilityError("Dataset split does not match the selected dataset version.")
-    if dataset_split.get("status") != "approved" or not dataset_split.get("leakage_check_passed", True):
-        raise ExecutionEligibilityError("Dataset split must be approved and pass leakage validation.")
+        if not request.dataset_split_id:
+            raise ExecutionEligibilityError("Explicit approved dataset_split_id is required before execution.")
+        dataset_split = repo.get_dataset_split(owner_id, request.dataset_split_id)
+        if dataset_split is None or dataset_split.get("project_id") != project_id:
+            raise ExecutionEligibilityError("Dataset split not found or belongs to a different project.")
+        if dataset_split.get("version_id") != dataset_version["id"]:
+            raise ExecutionEligibilityError("Dataset split does not match the selected dataset version.")
+        if dataset_split.get("status") != "approved" or not dataset_split.get("leakage_check_passed", True):
+            raise ExecutionEligibilityError("Dataset split must be approved and pass leakage validation.")
 
     methodology = repo.get_methodology(owner_id, code_project["methodology_id"])
     if methodology is None or methodology.get("project_id") != project_id:
@@ -133,8 +145,8 @@ def validate_execution_eligibility(
     if environment.get("validation_status") not in {"valid", "valid_with_warnings"}:
         raise ExecutionEligibilityError("Selected research environment has not passed validation.")
 
-    cp_fw = str(code_project.get("framework") or "").strip().lower()
-    env_fw = str(environment.get("framework") or "").strip().lower()
+    cp_fw = normalize_framework(code_project.get("framework"))
+    env_fw = normalize_framework(environment.get("framework"))
     if env_fw and env_fw not in {"none", "all", cp_fw}:
         raise ExecutionEligibilityError(
             f"Environment framework '{env_fw}' is incompatible with code project framework '{cp_fw}'."
@@ -169,9 +181,10 @@ def validate_execution_eligibility(
         "manifest_sha256": (code_version.get("manifest") or {}).get("manifest_sha256"),
         "verified_file_count": len(verified_files),
         "architecture_version_id": arch_version["id"],
-        "dataset_version_id": dataset_version["id"],
-        "dataset_sha256": dataset_version["sha256"],
-        "dataset_split_id": dataset_split["id"],
+        "execution_type": "synthetic" if synthetic else "project_code",
+        "dataset_version_id": dataset_version["id"] if dataset_version else None,
+        "dataset_sha256": dataset_version["sha256"] if dataset_version else None,
+        "dataset_split_id": dataset_split["id"] if dataset_split else None,
         "methodology_id": methodology["id"],
         "methodology_version": methodology.get("version"),
         "environment_id": environment["id"],

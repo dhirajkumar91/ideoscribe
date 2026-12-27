@@ -495,6 +495,17 @@ def test_full_7_stage_development_workflow_provenance_reopen_and_backward_revisi
     assert model_design["finalized_snapshot_id"] == snap_id
     reviewed_model = dev_svc.review_architecture("owner-1", ws["id"], model_design["id"], status="approved")["model_design"]
 
+    # Stage 5: the computer can be chosen on its own, before any dataset exists,
+    # so the code can be test-run on synthetic data. Locking still needs data.
+    env_only = dev_svc.save_experiment_plan(
+        "owner-1", ws["id"], environment_id=infra["environment_id"], mark_completed=False
+    )["workspace"]
+    assert env_only["selected_environment_id"] == infra["environment_id"]
+    assert not env_only.get("selected_dataset_split_id")
+    assert env_only["stage_statuses"]["experiment_planning"] == "in_progress"
+    with pytest.raises(ResearchInputValidationError, match="needs a dataset version and a split"):
+        dev_svc.save_experiment_plan("owner-1", ws["id"], environment_id=infra["environment_id"])
+
     # Stage 5: Experiment planning
     plan_res = dev_svc.save_experiment_plan(
         "owner-1",

@@ -55,7 +55,8 @@ def detect_sandbox_capabilities(
             [docker_exe, "info", "--format", "{{json .}}"],
             capture_output=True,
             text=True,
-            timeout=5,
+            # Docker Desktop can take well over 5 s to answer when busy.
+            timeout=30,
             check=False,
         )
         if info_proc.returncode == 0 and info_proc.stdout.strip():

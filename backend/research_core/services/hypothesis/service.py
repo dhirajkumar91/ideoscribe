@@ -26,6 +26,7 @@ from research_core.schemas.lifecycle import (
     HypothesisVariable,
 )
 from research_core.utils.json_parser import parse_json_response
+from research_core.utils.llm_output import as_list, as_text, first_value, pick_items
 
 _VALID_VAR_ROLES = {"independent", "dependent", "control", "mediating", "other"}
 
@@ -59,10 +60,6 @@ class _GeminiHypothesisEnvelopeSchema(BaseModel):
     hypotheses: list[_GeminiHypothesisItemSchema] = Field(min_length=1, max_length=6)
 
 
-class _GeneratedHypothesisList(BaseModel):
-    hypotheses: list[dict[str, Any]] = Field(min_length=1, max_length=6)
-
-
 def _normalize_var_role(raw_role: Any) -> str:
     cleaned = str(raw_role or "other").strip().lower()
     for candidate in ("independent", "dependent", "control", "mediating", "other"):
@@ -77,7 +74,7 @@ def _normalize_variables(raw: list[Any]) -> list[dict[str, Any]]:
         if isinstance(item, HypothesisVariable):
             normalized.append(item.model_dump())
         elif isinstance(item, dict):
-            name = str(item.get("name") or "").strip()[:120]
+            name = as_text(first_value(item, "name", "variable", "label"))[:120]
             if not name:
                 continue
             normalized.append(
@@ -85,8 +82,8 @@ def _normalize_variables(raw: list[Any]) -> list[dict[str, Any]]:
                     {
                         "name": name,
                         "role": _normalize_var_role(item.get("role")),
-                        "metric": str(item.get("metric") or "")[:300],
-                        "description": str(item.get("description") or "")[:1000],
+                        "metric": as_text(item.get("metric"))[:300],
+                        "description": as_text(item.get("description"))[:1000],
                     }
                 ).model_dump()
             )
@@ -209,50 +206,55 @@ class HypothesisService:
             response_schema=_GeminiHypothesisEnvelopeSchema,
         )
         try:
-            parsed = parse_json_response(raw.text)
-            generated = _GeneratedHypothesisList.model_validate(parsed)
-        except (AnalysisParsingError, ValidationError) as exc:
+            items = pick_items(
+                parse_json_response(raw.text),
+                ("hypotheses", "candidates", "items"),
+                required=("hypothesis_statement", "title"),
+            )
+        except AnalysisParsingError as exc:
             raise AnalysisParsingError(f"Failed to parse generated hypotheses: {exc}") from exc
+        if not items:
+            raise AnalysisParsingError("Generated hypotheses contained no candidates.")
 
         results: list[HypothesisData] = []
+        skipped: list[str] = []
         verification_id = (
             verification_report.id
             if isinstance(verification_report, GapVerificationReportData)
             else (verification_payload.get("id") if isinstance(verification_payload, dict) else None)
         )
-        for item in generated.hypotheses[:target_count]:
-            if not isinstance(item, dict):
-                raise AnalysisParsingError("Generated hypothesis entry must be a JSON object.")
-            title_val = str(item.get("title") or gap_title).strip()[:300]
-            problem_parts = [str(item.get("problem_statement") or gap_description).strip()]
-            rationale_val = str(item.get("rationale") or "").strip()
-            rq_val = str(item.get("research_question") or "").strip()
+        for item in items[:target_count]:
+            title_val = (as_text(item.get("title")) or gap_title).strip()[:300]
+            problem_parts = [as_text(item.get("problem_statement")) or gap_description.strip()]
+            rationale_val = as_text(item.get("rationale"))
+            rq_val = as_text(item.get("research_question"))
             if rq_val:
                 problem_parts.append(f"Research Question: {rq_val}")
             if rationale_val:
                 problem_parts.append(f"Rationale: {rationale_val}")
             problem_val = "\n\n".join(p for p in problem_parts if p).strip()[:4000]
 
-            hyp_stmt = str(item.get("hypothesis_statement") or "").strip()[:4000]
-            exp_out = str(item.get("expected_outcome") or "").strip()[:4000]
+            predictions = as_list(item.get("falsifiable_predictions"))
+            hyp_stmt = as_text(first_value(item, "hypothesis_statement", "hypothesis", "statement"))[:4000]
+            exp_out = as_text(first_value(item, "expected_outcome", "expected_result", "expected_results"))[:4000]
+            if not exp_out and predictions:
+                exp_out = predictions[0][:4000]
             if not hyp_stmt or not exp_out:
-                raise AnalysisParsingError(
-                    "Generated hypothesis omitted required 'hypothesis_statement' or 'expected_outcome'."
-                )
+                # No claim to test or no expected outcome: not a usable hypothesis.
+                skipped.append(f"'{title_val}' has no hypothesis statement or expected outcome")
+                continue
 
-            assumptions = [str(a).strip() for a in (item.get("assumptions") or []) if str(a).strip()]
-            for lim in item.get("limitations") or []:
-                lim_text = str(lim).strip()
-                if lim_text:
-                    assumptions.append(f"Limitation: {lim_text}")
+            assumptions = as_list(item.get("assumptions"))
+            assumptions += [f"Limitation: {lim}" for lim in as_list(item.get("limitations"))]
 
-            criteria = [str(c).strip() for c in (item.get("validation_criteria") or []) if str(c).strip()]
-            for pred in item.get("falsifiable_predictions") or []:
-                pred_text = str(pred).strip()
-                if pred_text:
-                    criteria.append(f"Falsifiable prediction: {pred_text}")
+            criteria = as_list(first_value(item, "validation_criteria", "success_criteria"))
+            criteria += [f"Falsifiable prediction: {pred}" for pred in predictions]
             if not criteria:
                 criteria = ["Empirical comparison and ablation against approved baseline"]
+
+            variables = first_value(item, "measurable_variables", "variables") or []
+            if isinstance(variables, (dict, str)):
+                variables = [variables] if isinstance(variables, dict) else as_list(variables)
 
             try:
                 results.append(
@@ -270,7 +272,7 @@ class HypothesisService:
                             "problem_statement": problem_val,
                             "hypothesis_statement": hyp_stmt,
                             "expected_outcome": exp_out,
-                            "measurable_variables": item.get("measurable_variables") or [],
+                            "measurable_variables": variables,
                             "assumptions": assumptions,
                             "validation_criteria": criteria,
                             "status": "proposed",
@@ -280,10 +282,12 @@ class HypothesisService:
                     )
                 )
             except ResearchInputValidationError as exc:
-                raise AnalysisParsingError(
-                    f"Generated hypotheses failed internal schema validation: {exc}",
-                    validation_errors=getattr(exc, "validation_errors", None),
-                ) from exc
+                # One malformed candidate must not discard the valid ones.
+                skipped.append(str(exc))
+        if not results:
+            raise AnalysisParsingError(
+                "None of the generated hypotheses were usable: " + "; ".join(skipped)[:500]
+            )
         return results
 
     @staticmethod

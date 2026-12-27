@@ -1,7 +1,7 @@
 export default function ManuscriptVersionHistory({ versions = [], currentVersionId, onRestore, busy = false }) {
   return (
     <div className="ws-card p-4 space-y-3 text-xs">
-      <h4 className="text-sm font-semibold ws-title">Immutable Version History</h4>
+      <h4 className="text-sm font-semibold ws-title">Version history</h4>
       {!versions.length ? (
         <div className="ws-muted">No immutable snapshots created yet. Drafts and approvals create version snapshots automatically.</div>
       ) : (

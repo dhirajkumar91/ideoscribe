@@ -10,7 +10,7 @@ export default function ManuscriptDiffViewer({ versions = [], comparison, onComp
   return (
     <div className="ws-card p-4 space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-sm font-semibold ws-title">Version Diff Comparison</h4>
+        <h4 className="text-sm font-semibold ws-title">Compare two versions</h4>
         <div className="flex flex-wrap items-center gap-2">
           <select value={effectiveBaseId} onChange={(e) => setBaseId(e.target.value)} className="ws-select w-auto py-1 text-xs">
             {versions.map((v) => <option key={v.id} value={v.id}>Base v{v.version_number}</option>)}

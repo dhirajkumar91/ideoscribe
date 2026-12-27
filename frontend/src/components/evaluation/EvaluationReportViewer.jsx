@@ -14,7 +14,7 @@ export default function EvaluationReportViewer({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <FileText size={15} style={{ color: 'var(--ws-success)' }} />
-          <h3 className="text-sm font-semibold ws-title">Structured Evidence Report</h3>
+          <h3 className="text-sm font-semibold ws-title">Evaluation report</h3>
         </div>
         {evaluationId && (
           <div className="flex flex-wrap gap-2">

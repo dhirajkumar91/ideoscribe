@@ -22,6 +22,7 @@ import {
   StageHeader,
   StatusBadge,
   VersionHistory,
+  DialogLayer,
 } from '../ui/DevPrimitives'
 import ResearchCopilotPanel from '../copilot/ResearchCopilotPanel'
 import {
@@ -202,8 +203,8 @@ export default function Stage2Solution({
     <div className="space-y-4">
       <StageHeader
         stageNumber={2}
-        title="Solution Design"
-        description="Formulate technical approaches aligned with your approved hypothesis. Custom-from-scratch designs are never silently converted into pretrained fine-tuning."
+        title="Approach: how will you tackle it?"
+        description="Pick how you will test your hypothesis: a new model built from scratch, a mix of new parts and an existing model, or an adapted pre-trained model."
         status={approvedSolCount > 0 ? 'approved' : solutions.length > 0 ? 'in_progress' : 'not_started'}
         metrics={
           <div className="flex items-center gap-2">
@@ -227,15 +228,15 @@ export default function Stage2Solution({
       {!approvedHypotheses.length ? (
         <EmptyState
           icon={Layers}
-          title="Stage 2 requires an approved hypothesis"
-          description="Return to Stage 1, review your candidate hypotheses, and approve at least one before designing solutions."
+          title="Approve a hypothesis first"
+          description="Go back to step 1 and approve at least one hypothesis."
         />
       ) : (
         <>
           {!readOnly && (
             <DevelopmentCard
-              title="Approach Strategy & Generator"
-              subtitle="Choose an engineering strategy, anchor it to an approved hypothesis, then generate candidates or author a custom solution."
+              title="Choose an approach type"
+              subtitle="Pick an approach type and a hypothesis, then generate candidates or write your own."
               actions={
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -245,7 +246,7 @@ export default function Stage2Solution({
                     className="ws-btn-primary px-3.5 py-1.5 text-xs"
                   >
                     {busyAction === 'generate solutions' ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                    Generate Candidate Solutions
+                    Generate candidate solutions
                   </button>
                   <button
                     type="button"
@@ -259,7 +260,7 @@ export default function Stage2Solution({
               }
             >
               <div className="space-y-4">
-                <div className="grid gap-3 md:grid-cols-3">
+                <div className="grid gap-3 @2xl:grid-cols-3">
                   {STRATEGIES.map((item) => {
                     const Icon = item.Icon
                     const selected = strategy === item.key
@@ -294,9 +295,9 @@ export default function Stage2Solution({
                   })}
                 </div>
 
-                <div className="grid gap-3 md:grid-cols-2">
+                <div className="grid gap-3 @2xl:grid-cols-2">
                   <label className="space-y-1">
-                    <span className="ws-label">Target Approved Hypothesis</span>
+                    <span className="ws-label">For hypothesis</span>
                     <select
                       value={effectiveHypId}
                       onChange={(e) => setSelectedHypId(e.target.value)}
@@ -324,8 +325,8 @@ export default function Stage2Solution({
                 </div>
 
                 {formOpen && (
-                  <form onSubmit={handleCreateManual} className="ws-card-inset grid gap-3 p-4 md:grid-cols-2">
-                    <label className="space-y-1 md:col-span-2">
+                  <form onSubmit={handleCreateManual} className="ws-card-inset grid gap-3 p-4 @2xl:grid-cols-2">
+                    <label className="space-y-1 @2xl:col-span-2">
                       <span className="ws-label">Solution Title *</span>
                       <input required value={title} onChange={(e) => setTitle(e.target.value)} className="ws-input text-xs" placeholder="e.g., Learnable Scattering + Sparse Cross-Attention Network" />
                     </label>
@@ -345,11 +346,11 @@ export default function Stage2Solution({
                       <span className="ws-label">Limitations &amp; Risks (one per line) *</span>
                       <textarea required rows={2} value={limitations} onChange={(e) => setLimitations(e.target.value)} className="ws-textarea text-xs" placeholder="Higher hyper-parameter sensitivity" />
                     </label>
-                    <label className="space-y-1 md:col-span-2">
+                    <label className="space-y-1 @2xl:col-span-2">
                       <span className="ws-label">Resource Requirements</span>
                       <input value={compute} onChange={(e) => setCompute(e.target.value)} className="ws-input text-xs" />
                     </label>
-                    <div className="md:col-span-2 flex justify-end gap-2">
+                    <div className="@2xl:col-span-2 flex justify-end gap-2">
                       <button type="button" onClick={() => setFormOpen(false)} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
                       <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs">
                         <Plus size={13} /> Save Solution Proposal
@@ -363,7 +364,7 @@ export default function Stage2Solution({
 
           {compareOpen && solutions.length >= 2 && (
             <DevelopmentCard
-              title="Side-by-Side Candidate Comparison"
+              title="Compare the candidates"
               actions={
                 <button type="button" onClick={() => setCompareOpen(false)} className="ws-btn-ghost !min-h-7 px-2">
                   <X size={13} />
@@ -402,12 +403,12 @@ export default function Stage2Solution({
           {solutions.length === 0 ? (
             <EmptyState
               icon={Cpu}
-              title="No solution designs created yet"
-              description="Generate solution candidates using the strategy selector above or draft a custom design manually."
+              title="No approaches yet"
+              description="Choose an approach type above and click “Generate candidate solutions”, or create one yourself."
             />
           ) : (
-            <div className={copilotSol ? 'grid items-start gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(390px,1fr)]' : ''}>
-              <div className={`grid gap-4 ${copilotSol ? 'grid-cols-1' : 'lg:grid-cols-2'}`}>
+            <div className={copilotSol ? 'grid items-start gap-5 @5xl:grid-cols-[minmax(0,1.15fr)_minmax(390px,1fr)]' : ''}>
+              <div className={`grid gap-4 ${copilotSol ? 'grid-cols-1' : '@4xl:grid-cols-2'}`}>
               {solutions.map((sol) => {
                 const isCopilotOpen = copilotSol?.id === sol.id
                 return (
@@ -436,7 +437,7 @@ export default function Stage2Solution({
                             ? { borderColor: 'var(--ws-accent-border)', background: 'var(--ws-accent-soft)', color: 'var(--ws-accent)' }
                             : undefined
                         }
-                        title="Discuss technical feasibility, literature, and refine this solution design"
+                        title="Discuss and refine this approach with the AI"
                       >
                         <MessageSquareText size={12} /> {isCopilotOpen ? 'Co-pilot Open' : 'Discuss with AI'}
                       </button>
@@ -470,7 +471,7 @@ export default function Stage2Solution({
                         <p className="mt-0.5 text-xs ws-title">{sol.pretrained_justification}</p>
                       </div>
                     )}
-                    <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div className="grid gap-2.5 @xl:grid-cols-2">
                       <div>
                         <div className="text-[11px] font-medium text-emerald-400">Expected Advantages</div>
                         <ul className="mt-1 list-disc space-y-0.5 pl-4 ws-muted">
@@ -490,7 +491,7 @@ export default function Stage2Solution({
                     </div>
                     {(sol.unresolved_questions || []).length > 0 && (
                       <div>
-                        <div className="text-[11px] font-medium ws-muted">Open Technical Questions</div>
+                        <div className="text-[11px] font-medium ws-muted">Open questions</div>
                         <ul className="mt-1 list-disc space-y-0.5 pl-4 ws-subtle-text">
                           {sol.unresolved_questions.slice(0, 2).map((q, i) => <li key={i}>{q}</li>)}
                         </ul>
@@ -527,7 +528,7 @@ export default function Stage2Solution({
               )})}
               </div>
               {copilotSol && (
-                <div className="xl:sticky xl:top-4">
+                <div className="@5xl:sticky @5xl:top-4">
                   <ResearchCopilotPanel
                     workspaceId={workspace.id}
                     artifactType="solution_design"
@@ -546,65 +547,67 @@ export default function Stage2Solution({
       )}
 
       {editTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleSaveEdit} className="ws-modal max-h-[85vh] w-full max-w-2xl overflow-y-auto p-5 ws-scrollbar space-y-3">
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
-                <Pencil size={14} /> Edit Solution Design
-              </h3>
-              <button type="button" onClick={() => setEditTarget(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
-            </div>
-            <label className="block space-y-1">
-              <span className="ws-label">Title *</span>
-              <input required value={editDraft.title} onChange={(e) => setEditDraft((d) => ({ ...d, title: e.target.value }))} className="ws-input text-xs" />
-            </label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="ws-label">Strategy</span>
-                <select value={editDraft.model_strategy} onChange={(e) => setEditDraft((d) => ({ ...d, model_strategy: e.target.value }))} className="ws-select text-xs">
-                  <option value="custom_from_scratch">custom_from_scratch</option>
-                  <option value="hybrid_architecture">hybrid_architecture</option>
-                  <option value="pretrained_adaptation">pretrained_adaptation</option>
-                </select>
+        <DialogLayer>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+            <form onSubmit={handleSaveEdit} className="ws-modal max-h-[85vh] w-full max-w-2xl overflow-y-auto p-5 ws-scrollbar space-y-3">
+              <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold ws-title">
+                  <Pencil size={14} /> Edit Solution Design
+                </h3>
+                <button type="button" onClick={() => setEditTarget(null)} className="ws-btn-ghost !min-h-7 !px-1.5"><X size={14} /></button>
+              </div>
+              <label className="block space-y-1">
+                <span className="ws-label">Title *</span>
+                <input required value={editDraft.title} onChange={(e) => setEditDraft((d) => ({ ...d, title: e.target.value }))} className="ws-input text-xs" />
               </label>
-              <label className="space-y-1">
-                <span className="ws-label">Complexity</span>
-                <select value={editDraft.implementation_complexity} onChange={(e) => setEditDraft((d) => ({ ...d, implementation_complexity: e.target.value }))} className="ws-select text-xs">
-                  <option value="low">low</option>
-                  <option value="medium">medium</option>
-                  <option value="high">high</option>
-                </select>
+              <div className="grid gap-3 @xl:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="ws-label">Strategy</span>
+                  <select value={editDraft.model_strategy} onChange={(e) => setEditDraft((d) => ({ ...d, model_strategy: e.target.value }))} className="ws-select text-xs">
+                    <option value="custom_from_scratch">custom_from_scratch</option>
+                    <option value="hybrid_architecture">hybrid_architecture</option>
+                    <option value="pretrained_adaptation">pretrained_adaptation</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="ws-label">Complexity</span>
+                  <select value={editDraft.implementation_complexity} onChange={(e) => setEditDraft((d) => ({ ...d, implementation_complexity: e.target.value }))} className="ws-select text-xs">
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                  </select>
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="ws-label">Proposed Technical Approach *</span>
+                <textarea required rows={3} value={editDraft.proposed_approach} onChange={(e) => setEditDraft((d) => ({ ...d, proposed_approach: e.target.value }))} className="ws-textarea text-xs" />
               </label>
-            </div>
-            <label className="block space-y-1">
-              <span className="ws-label">Proposed Technical Approach *</span>
-              <textarea required rows={3} value={editDraft.proposed_approach} onChange={(e) => setEditDraft((d) => ({ ...d, proposed_approach: e.target.value }))} className="ws-textarea text-xs" />
-            </label>
-            <label className="block space-y-1">
-              <span className="ws-label">Technical Reasoning *</span>
-              <textarea required rows={3} value={editDraft.technical_reasoning} onChange={(e) => setEditDraft((d) => ({ ...d, technical_reasoning: e.target.value }))} className="ws-textarea text-xs" />
-            </label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="ws-label">Advantages (one per line)</span>
-                <textarea rows={2} value={editDraft.expected_advantages} onChange={(e) => setEditDraft((d) => ({ ...d, expected_advantages: e.target.value }))} className="ws-textarea text-xs" />
+              <label className="block space-y-1">
+                <span className="ws-label">Technical Reasoning *</span>
+                <textarea required rows={3} value={editDraft.technical_reasoning} onChange={(e) => setEditDraft((d) => ({ ...d, technical_reasoning: e.target.value }))} className="ws-textarea text-xs" />
               </label>
-              <label className="space-y-1">
-                <span className="ws-label">Limitations (one per line) *</span>
-                <textarea required rows={2} value={editDraft.limitations} onChange={(e) => setEditDraft((d) => ({ ...d, limitations: e.target.value }))} className="ws-textarea text-xs" />
-              </label>
-            </div>
-            <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
-              <button type="button" onClick={() => setEditTarget(null)} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
-              <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs"><Check size={13} /> Save Solution</button>
-            </div>
-          </form>
-        </div>
+              <div className="grid gap-3 @xl:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="ws-label">Advantages (one per line)</span>
+                  <textarea rows={2} value={editDraft.expected_advantages} onChange={(e) => setEditDraft((d) => ({ ...d, expected_advantages: e.target.value }))} className="ws-textarea text-xs" />
+                </label>
+                <label className="space-y-1">
+                  <span className="ws-label">Limitations (one per line) *</span>
+                  <textarea required rows={2} value={editDraft.limitations} onChange={(e) => setEditDraft((d) => ({ ...d, limitations: e.target.value }))} className="ws-textarea text-xs" />
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--ws-divider)' }}>
+                <button type="button" onClick={() => setEditTarget(null)} className="ws-btn-secondary px-3 py-1.5 text-xs">Cancel</button>
+                <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-1.5 text-xs"><Check size={13} /> Save Solution</button>
+              </div>
+            </form>
+          </div>
+        </DialogLayer>
       )}
 
       <ConfirmationDialog
         open={Boolean(rejectTarget)}
-        title="Reject Solution Candidate"
+        title="Reject this approach?"
         message={`Reject "${rejectTarget?.title}"? Rejected solutions cannot advance to methodology design; the verified research gap status stays "verified".`}
         confirmLabel="Reject Solution"
         tone="danger"

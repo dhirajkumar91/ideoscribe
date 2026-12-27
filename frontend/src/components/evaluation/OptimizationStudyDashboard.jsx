@@ -54,7 +54,7 @@ export default function OptimizationStudyDashboard({
     <section className="ws-card p-5 space-y-4 text-xs">
       <div className="flex items-center gap-2">
         <SlidersHorizontal size={15} style={{ color: 'var(--ws-accent)' }} />
-        <h3 className="text-sm font-semibold ws-title">Controlled Hyperparameter Optimization (Validation Split Only)</h3>
+        <h3 className="text-sm font-semibold ws-title">Tune the settings (uses validation data only)</h3>
       </div>
 
       <form onSubmit={handleCreate} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end">

@@ -172,8 +172,8 @@ export default function Stage7Evaluation({
     <div className="space-y-4">
       <StageHeader
         stageNumber={7}
-        title="Experiments, Evaluation & Optimization"
-        description="Execute reproducible experiments inside sandbox workers and evaluate measured outcomes. Test metrics remain isolated and are never used for model selection."
+        title="Experiments and results"
+        description="Run your experiments and evaluate the measured results. Test results are never used to tune the model, so they stay honest."
         status={workspace?.status === 'completed' ? 'completed' : workspace?.stage_statuses?.evaluation || 'not_started'}
         metrics={
           <div className="flex items-center gap-2">
@@ -185,10 +185,10 @@ export default function Stage7Evaluation({
         actions={
           <div className="flex flex-wrap gap-2">
             <Link to={`/projects/${encodeURIComponent(projectId)}/experiments`} className="ws-btn-secondary px-3 py-1.5 text-xs">
-              <FlaskConical size={13} /> Full Experiments
+              <FlaskConical size={13} /> See all runs
             </Link>
             <Link to={`/projects/${encodeURIComponent(projectId)}/evaluations`} className="ws-btn-secondary px-3 py-1.5 text-xs">
-              <BarChart3 size={13} /> Evaluation Hub
+              <BarChart3 size={13} /> Detailed results &amp; statistics
             </Link>
           </div>
         }
@@ -197,15 +197,15 @@ export default function Stage7Evaluation({
       {/* Experiment Creation Form */}
       {canCreateExperiment ? (
         <DevelopmentCard
-          title="Launch Controlled Experiment"
-          subtitle="Pins approved architecture, methodology, code version, dataset split, environment, and random seed."
+          title="Create an experiment"
+          subtitle="Uses everything you approved, with fixed settings, so it can be repeated."
         >
-          <form onSubmit={handleCreateExperiment} className="grid gap-3 md:grid-cols-4">
+          <form onSubmit={handleCreateExperiment} className="grid gap-3 @2xl:grid-cols-4">
             <label className="space-y-1">
               <span className="ws-label">Experiment Name *</span>
               <input required value={expName} onChange={(e) => setExpName(e.target.value)} className="ws-input text-xs" placeholder="Run 1 — Baseline vs Custom" />
             </label>
-            <label className="space-y-1 md:col-span-2">
+            <label className="space-y-1 @2xl:col-span-2">
               <span className="ws-label">Scientific Objective *</span>
               <input required value={expObjective} onChange={(e) => setExpObjective(e.target.value)} className="ws-input text-xs" placeholder="Evaluate unseen-speaker generalization" />
             </label>
@@ -213,7 +213,7 @@ export default function Stage7Evaluation({
               <span className="ws-label">Seed</span>
               <input type="number" value={expSeed} onChange={(e) => setExpSeed(e.target.value)} className="ws-input text-xs tabular-nums" />
             </label>
-            <div className="md:col-span-4 flex justify-end">
+            <div className="@2xl:col-span-4 flex justify-end">
               <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-2 text-xs">
                 {busyAction === 'create experiment' ? <LoaderCircle size={13} className="animate-spin" /> : <Plus size={13} />}
                 Create Versioned Experiment
@@ -235,8 +235,8 @@ export default function Stage7Evaluation({
         {experiments.length === 0 ? (
           <EmptyState
             icon={FlaskConical}
-            title="No experiments created for this verified gap yet"
-            description="Complete prerequisite approvals and create a controlled experiment above to dispatch sandbox runs."
+            title="No experiments yet"
+            description="Create an experiment above, then start a run."
           />
         ) : (
           <div className="space-y-3">
@@ -308,7 +308,7 @@ export default function Stage7Evaluation({
       </DevelopmentCard>
 
       {/* Evaluation & Scientific Analysis Tabs */}
-      <DevelopmentCard title="Scientific Analysis & Comparison" subtitle="Strictly reflects measured execution outputs—no fabricated plots or synthetic metrics.">
+      <DevelopmentCard title="Results" subtitle="Only measured results are shown. Nothing is made up.">
         <div className="mb-4 flex flex-wrap gap-1.5 border-b pb-3" style={{ borderColor: 'var(--ws-divider)' }}>
           {ANALYSIS_TABS.map((t) => (
             <button
@@ -326,11 +326,11 @@ export default function Stage7Evaluation({
           evaluations.length === 0 ? (
             <EmptyState
               icon={Activity}
-              title="No evaluation results measured yet"
-              description="Dispatch a sandboxed experiment run above and run evaluation once it succeeds."
+              title="No results yet"
+              description="Start a run above, then evaluate it once it finishes."
             />
           ) : (
-            <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid gap-3 @2xl:grid-cols-3">
               {(['train', 'validation', 'test']).map((splitKey) => {
                 const items = separatedMetrics[splitKey]
                 return (
@@ -464,7 +464,7 @@ export default function Stage7Evaluation({
 
         {activeTab === 'stats' && (
           evaluations.length === 0 ? (
-            <EmptyState icon={TrendingUp} title="Statistical & error analysis requires measured evaluations" description="Run an evaluation on a succeeded experiment run first." />
+            <EmptyState icon={TrendingUp} title="Statistics appear after your first evaluation" description="Run an evaluation on a succeeded experiment run first." />
           ) : (
             <div className="space-y-3 text-xs">
               <div className="flex flex-wrap gap-2">
@@ -567,7 +567,7 @@ export default function Stage7Evaluation({
 
         {activeTab === 'optimize' && (
           evaluations.length === 0 ? (
-            <EmptyState icon={TrendingUp} title="Optimization proposals require an evaluation baseline" description="Evaluate a completed run before drafting controlled optimization experiments." />
+            <EmptyState icon={TrendingUp} title="Improvement ideas appear after your first evaluation" description="Evaluate a finished run, then the AI can suggest controlled improvements." />
           ) : (
             <div className="space-y-3 text-xs">
               <form
@@ -589,11 +589,11 @@ export default function Stage7Evaluation({
                     }
                   })
                 }}
-                className="ws-card-inset grid gap-2 p-3 sm:grid-cols-3"
+                className="ws-card-inset grid gap-2 p-3 @xl:grid-cols-3"
               >
                 <input required value={proposalTitle} onChange={(e) => setProposalTitle(e.target.value)} placeholder="Proposal title" className="ws-input text-xs" />
                 <input required value={proposalRationale} onChange={(e) => setProposalRationale(e.target.value)} placeholder="Evidence-backed rationale" className="ws-input text-xs" />
-                <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-3 py-1.5 text-xs">Propose Optimization</button>
+                <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-3 py-1.5 text-xs">Suggest an improvement</button>
               </form>
               {proposals.map((p) => (
                 <div key={p.id} className="ws-card-inset flex flex-wrap items-center justify-between gap-2 p-3">
@@ -614,8 +614,8 @@ export default function Stage7Evaluation({
 
       {/* Final Workflow Completion Panel */}
       <DevelopmentCard
-        title="Workflow Completion Gate"
-        subtitle="Marks this Verified Gap Development Workspace completed once all prerequisite approvals and at least one measured evaluation exist."
+        title="Finish development"
+        subtitle="When all steps are approved and you have at least one measured result, mark development complete and write your paper."
         actions={
           !readOnly && (
             <button
@@ -652,7 +652,7 @@ export default function Stage7Evaluation({
 
       <ConfirmationDialog
         open={Boolean(pendingRunDispatch)}
-        title="Dispatch Sandboxed Experiment Run"
+        title="Start a run"
         message={`Launch sandboxed execution for "${pendingRunDispatch?.name}"? Runs are pinned to immutable code, dataset split, and environment configurations.`}
         confirmLabel="Dispatch Run"
         tone="primary"

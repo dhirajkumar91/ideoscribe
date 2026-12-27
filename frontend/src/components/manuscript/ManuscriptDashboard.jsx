@@ -4,6 +4,8 @@ import { useOutletContext, useParams } from 'react-router-dom'
 import ThemeToggle from '../ThemeToggle'
 import TokenUsageIndicator from '../TokenUsageIndicator'
 import ResearchSubNav from '../ui/ResearchSubNav'
+import StepGuide from '../journey/StepGuide'
+import { dashboardGuide } from '../../utils/stageGuide'
 import CitationManager from './CitationManager'
 import ClaimValidationPanel from './ClaimValidationPanel'
 import CreateManuscriptDialog from './CreateManuscriptDialog'
@@ -152,24 +154,23 @@ export default function ManuscriptDashboard() {
                 <h1 className="truncate text-sm font-semibold ws-title">
                   {project?.name || projectId}
                 </h1>
-                <span className="ws-badge shrink-0">Manuscripts</span>
               </div>
-              <p className="text-[11px] ws-muted">Grounded Scientific Writing & Verification</p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <ResearchSubNav projectId={projectId} active="manuscripts" />
-            <span className="hidden h-4 w-px sm:inline-block" style={{ backgroundColor: 'var(--ws-border-subtle)' }} />
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
               className="ws-btn-primary px-3 py-1.5 text-xs"
             >
-              <Plus size={13} /> New Manuscript
+              <Plus size={13} /> New manuscript
             </button>
             <TokenUsageIndicator projectId={projectId} scope="project" />
             <ThemeToggle />
+          </div>
+          <div className="w-full">
+            <ResearchSubNav projectId={projectId} activeKey="manuscripts" />
           </div>
         </div>
       </header>
@@ -186,22 +187,23 @@ export default function ManuscriptDashboard() {
         </aside>
 
         <main className="space-y-4">
+          <StepGuide guide={dashboardGuide('manuscripts', { manuscripts: manuscripts.length })} />
           {loading ? (
             <div className="text-xs ws-muted">Loading manuscripts...</div>
           ) : !bundle?.manuscript ? (
             <div className="rounded-xl border border-dashed ws-border p-6 text-xs ws-muted">
-              Select or create a manuscript to draft grounded sections, validate scientific claims, manage citations, and export approved versions.
+              Pick a manuscript on the left, or click “New manuscript” to start one.
             </div>
           ) : (
             <>
               <div className="flex flex-wrap gap-1.5 border-b ws-border-subtle pb-2.5 text-xs">
                 {[
-                  ['editor', 'Editor & Outline'],
-                  ['evidence', 'Evidence Explorer'],
-                  ['integrity', 'Claims & Citations'],
-                  ['artifacts', 'Figures & Tables'],
-                  ['versions', 'Versions & Diff'],
-                  ['export', 'Review & Export'],
+                  ['editor', '1. Write'],
+                  ['evidence', '2. Sources'],
+                  ['integrity', '3. Check facts & citations'],
+                  ['artifacts', '4. Figures & tables'],
+                  ['export', '5. Review & export'],
+                  ['versions', 'History'],
                 ].map(([key, label]) => (
                   <button
                     key={key}

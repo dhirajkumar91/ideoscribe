@@ -38,7 +38,7 @@ export default function StatisticalAnalysisPanel({
     <section className="ws-card p-5 space-y-4 text-xs">
       <div className="flex items-center gap-2">
         <Sigma size={15} style={{ color: 'var(--ws-accent)' }} />
-        <h3 className="text-sm font-semibold ws-title">Statistical Significance & Effect Size</h3>
+        <h3 className="text-sm font-semibold ws-title">Is the difference real? (significance and effect size)</h3>
       </div>
 
       <form onSubmit={handleRun} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end">

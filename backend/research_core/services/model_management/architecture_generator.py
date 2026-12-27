@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from research_core.domains.builtin import create_default_domain_registry
 from research_core.exceptions import (
@@ -22,6 +23,7 @@ from research_core.services.model_management.component_registry import (
     create_default_component_registry,
 )
 from research_core.utils.json_parser import parse_json_response
+from research_core.utils.llm_output import as_list, as_text, normalize_complexity, normalize_model_strategy, pick_items
 
 
 # ---- Compact branch-free response schema for Gemini structured output ----
@@ -64,11 +66,28 @@ class _GeminiArchResponseSchema(BaseModel):
     candidates: list[_GeminiArchCandidateSchema]
 
 
-class _GeneratedCandidatesWrapper(BaseModel):
-    candidates: list[dict[str, Any]] = Field(min_length=1, max_length=5)
+# "batch x 1 x T", "batch × 64", "batch, 64, T": separators between dimensions.
+# A plain "x" counts only with spaces around it, so names like "max_len" stay whole.
+_SHAPE_SEPARATOR = re.compile(r"\s+[x×]\s+|\s*×\s*|\s*,\s*")
+
+
+def _shape_parts(text: str) -> list[str]:
+    """Split one shape written as text into its dimensions."""
+    text = text.strip()
+    if len(text) > 1 and text[0] + text[-1] in ("()", "[]") and _SHAPE_SEPARATOR.search(text[1:-1]):
+        text = text[1:-1]
+    return [part.strip() for part in _SHAPE_SEPARATOR.split(text) if part.strip()]
 
 
 def _coerce_shape_list(raw: Any) -> list[int | str] | None:
+    """A shape as a list of dimensions.
+
+    Models sometimes write a whole shape as one string ("batch x 1 x T"), either
+    alone or as the only list item. Left as is, that reads as a rank-1 tensor
+    and fails the rank checks, so it is split into its dimensions.
+    """
+    if isinstance(raw, str):
+        raw = [raw]
     if not isinstance(raw, list):
         return None
     out: list[int | str] = []
@@ -78,13 +97,11 @@ def _coerce_shape_list(raw: Any) -> list[int | str] | None:
         if isinstance(item, int):
             out.append(item)
         elif isinstance(item, str):
-            text = item.strip()
-            if not text:
-                continue
-            try:
-                out.append(int(text))
-            except ValueError:
-                out.append(text)
+            for text in _shape_parts(item):
+                try:
+                    out.append(int(text))
+                except ValueError:
+                    out.append(text)
     return out or None
 
 
@@ -103,11 +120,7 @@ def _coerce_dict(raw: Any, *, summary_key: str = "summary") -> dict[str, Any]:
 
 
 def _coerce_str_list(raw: Any) -> list[str]:
-    if isinstance(raw, list):
-        return [str(x).strip() for x in raw if str(x).strip()]
-    if isinstance(raw, str) and raw.strip():
-        return [raw.strip()]
-    return []
+    return as_list(raw)
 
 
 def _normalize_candidate_dict(
@@ -127,6 +140,8 @@ def _normalize_candidate_dict(
     spec_in.setdefault("methodology_id", str(methodology.get("id") or ""))
     spec_in.setdefault("domain_id", domain_id)
     spec_in["framework"] = framework
+    if spec_in.get("model_strategy") or cand.get("model_strategy"):
+        spec_in["model_strategy"] = normalize_model_strategy(spec_in.get("model_strategy") or cand.get("model_strategy"))
 
     if not str(spec_in.get("architecture_type") or "").strip():
         spec_in["architecture_type"] = (
@@ -213,9 +228,7 @@ def _normalize_candidate_dict(
     spec_in["attention_mechanisms"] = _coerce_str_list(spec_in.get("attention_mechanisms"))
     spec_in["fusion_mechanisms"] = _coerce_str_list(spec_in.get("fusion_mechanisms"))
 
-    complexity = str(cand.get("implementation_complexity") or "medium").strip().lower()
-    if complexity not in {"low", "medium", "high"}:
-        complexity = "medium"
+    complexity = normalize_complexity(cand.get("implementation_complexity") or spec_in.get("implementation_complexity"))
 
     ds_compat = _coerce_dict(cand.get("dataset_compatibility") or cand.get("dataset_compatibility_notes"))
     comp_feas = _coerce_dict(cand.get("compute_feasibility") or cand.get("compute_feasibility_notes"))
@@ -224,12 +237,13 @@ def _normalize_candidate_dict(
 
     return {
         "architecture_spec": spec_in,
-        "technical_rationale": str(
+        "technical_rationale": as_text(
             cand.get("technical_rationale")
             or cand.get("rationale")
             or solution_design.get("technical_reasoning")
-            or ""
-        ).strip(),
+            or spec_in.get("description")
+            or solution_design.get("proposed_approach")
+        ),
         "expected_advantages": _coerce_str_list(cand.get("expected_advantages")),
         "expected_limitations": expected_lims,
         "dataset_compatibility": ds_compat,
@@ -239,8 +253,8 @@ def _normalize_candidate_dict(
         "suggested_baselines": _coerce_str_list(cand.get("suggested_baselines")),
         "suggested_ablation_studies": _coerce_str_list(cand.get("suggested_ablation_studies")),
         "unresolved_assumptions": _coerce_str_list(cand.get("unresolved_assumptions")),
-        "gap_alignment_summary": str(cand.get("gap_alignment_summary") or "").strip(),
-        "hypothesis_alignment_summary": str(cand.get("hypothesis_alignment_summary") or "").strip(),
+        "gap_alignment_summary": as_text(cand.get("gap_alignment_summary")),
+        "hypothesis_alignment_summary": as_text(cand.get("hypothesis_alignment_summary")),
     }
 
 
@@ -326,13 +340,21 @@ def generate_architecture_candidates(
         response_schema=_GeminiArchResponseSchema,
     )
     try:
-        parsed = parse_json_response(raw.text)
-        wrapped = _GeneratedCandidatesWrapper.model_validate(parsed)
-    except (AnalysisParsingError, ValidationError) as exc:
+        candidates = pick_items(
+            parse_json_response(raw.text),
+            ("candidates", "architectures", "architecture_candidates", "models"),
+            required=("architecture_spec", "components", "architecture_name", "name"),
+            limit=5,
+        )
+    except AnalysisParsingError as exc:
         raise AnalysisParsingError(f"Failed to parse generated architecture candidates: {exc}") from exc
+    if not candidates:
+        raise AnalysisParsingError("Generated architecture candidates contained no candidates.")
 
     bundles: list[ArchitectureCandidateBundle] = []
-    for cand in wrapped.candidates:
+    skipped: list[str] = []
+    rejected_pretrained = 0
+    for cand in candidates:
         normalized = _normalize_candidate_dict(
             cand,
             hypothesis=hypothesis,
@@ -349,14 +371,20 @@ def generate_architecture_candidates(
                 and str(spec_in["pretrained_provenance"].get("backbone_name") or "").strip()
             )
         ):
-            raise ResearchInputValidationError(
-                "Generator attempted to substitute pretrained_adaptation when custom_from_scratch was requested."
-            )
+            # A pretrained candidate when a from-scratch model was asked for is dropped.
+            rejected_pretrained += 1
+            continue
         try:
-            bundle = ArchitectureCandidateBundle.model_validate(normalized)
+            bundles.append(ArchitectureCandidateBundle.model_validate(normalized))
         except ValidationError as exc:
-            raise AnalysisParsingError(
-                f"Generated candidate failed ArchitectureSpecification validation: {validation_issues(exc)}"
-            ) from exc
-        bundles.append(bundle)
-    return bundles
+            # One malformed candidate must not discard the valid ones.
+            skipped.append(str(validation_issues(exc)))
+    if bundles:
+        return bundles
+    if rejected_pretrained and not skipped:
+        raise ResearchInputValidationError(
+            "Generator attempted to substitute pretrained_adaptation when custom_from_scratch was requested."
+        )
+    raise AnalysisParsingError(
+        f"Generated candidate failed ArchitectureSpecification validation: {'; '.join(skipped)[:500]}"
+    )

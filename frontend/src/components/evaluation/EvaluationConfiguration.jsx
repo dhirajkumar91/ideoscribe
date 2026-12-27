@@ -51,7 +51,7 @@ export default function EvaluationConfiguration({
   return (
     <section className="ws-card space-y-4 p-4">
       <div className="flex items-center justify-between border-b ws-border-subtle pb-2.5">
-        <h3 className="text-sm font-semibold ws-title">Configure Task Evaluation</h3>
+        <h3 className="text-sm font-semibold ws-title">Evaluate a run</h3>
         <span className="text-[11px] ws-subtle-text">Verified against execution prediction artifacts</span>
       </div>
 
