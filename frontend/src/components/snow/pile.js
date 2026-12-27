@@ -8,13 +8,28 @@ export const COLUMN_WIDTH = 4
 // Within this many px of either end, a column holds less snow, so the pile
 // slopes down at the ends instead of stopping in a wall.
 const EDGE_TAPER = 48
-// The drifts: waves of these lengths (px) and weights, added together.
-const DRIFTS = [
-  [260, 0.5],
-  [113, 0.32],
-  [47, 0.18],
-]
-const LOWEST = 0.35 // the lowest a drift dips, as a share of the full height
+// The shape of a pile's drifts: waves of these lengths (px) and weights added
+// together, the lowest a drift dips (as a share of the full height), and
+// whether the pile thins out at its ends.
+export const BAR_SHAPE = {
+  drifts: [
+    [260, 0.5],
+    [113, 0.32],
+    [47, 0.18],
+  ],
+  lowest: 0.5,
+  taper: true,
+}
+// Long, rolling banks along the bottom of the page, running edge to edge.
+export const GROUND_SHAPE = {
+  drifts: [
+    [1100, 0.55],
+    [430, 0.3],
+    [160, 0.15],
+  ],
+  lowest: 0.3,
+  taper: false,
+}
 
 // The snow season: December and January.
 export function isSnowSeason(date) {
@@ -27,52 +42,56 @@ export function columnCount(width) {
 }
 
 // How tall the drift is at `x` px, from 0 to 1. With no `phases`, flat.
-function drift(x, phases) {
+function drift(x, phases, shape) {
   if (!phases) return 1
   let total = 0
-  DRIFTS.forEach(([length, weight], i) => {
+  shape.drifts.forEach(([length, weight], i) => {
     total += weight * (0.5 + 0.5 * Math.sin((x / length) * Math.PI * 2 + phases[i]))
   })
   return total
 }
 
 // The most snow column `index` of `count` can hold.
-export function capacity(index, count, maxHeight, phases) {
+export function capacity(index, count, maxHeight, phases, shape = BAR_SHAPE) {
   const fromEdge = Math.min(index + 0.5, count - index - 0.5) * COLUMN_WIDTH
-  const taper = Math.sqrt(Math.min(1, fromEdge / EDGE_TAPER))
-  const lump = LOWEST + (1 - LOWEST) * drift((index + 0.5) * COLUMN_WIDTH, phases)
+  const taper = shape.taper ? Math.sqrt(Math.min(1, fromEdge / EDGE_TAPER)) : 1
+  const lump = shape.lowest + (1 - shape.lowest) * drift((index + 0.5) * COLUMN_WIDTH, phases, shape)
   return maxHeight * taper * lump
 }
 
-function capacities(count, maxHeight, phases) {
+function capacities(count, maxHeight, phases, shape) {
   const caps = new Float32Array(count)
-  for (let i = 0; i < count; i += 1) caps[i] = capacity(i, count, maxHeight, phases)
+  for (let i = 0; i < count; i += 1) caps[i] = capacity(i, count, maxHeight, phases, shape)
   return caps
 }
 
 // A pile for a surface `width` px wide, already `fill` (0 to 1) full, unevenly.
-export function createPile(width, maxHeight, fill = 0, random = Math.random) {
+export function createPile(width, maxHeight, fill = 0, random = Math.random, shape = BAR_SHAPE) {
   const count = columnCount(width)
-  const phases = DRIFTS.map(() => random() * Math.PI * 2)
-  const caps = capacities(count, maxHeight, phases)
+  const phases = shape.drifts.map(() => random() * Math.PI * 2)
+  const caps = capacities(count, maxHeight, phases, shape)
   const heights = new Float32Array(count)
   for (let i = 0; i < count; i += 1) {
     heights[i] = Math.min(caps[i], caps[i] * fill * (0.85 + random() * 0.3))
   }
-  return { heights, caps, phases, maxHeight }
+  return { heights, caps, phases, maxHeight, shape }
 }
 
-// The same snow on a surface that changed width.
+// The same snow on a surface that changed size. Each column keeps how full it
+// was (as a share of what it can hold), so a pile first measured while its
+// surface was still small does not end up nearly empty once it grows.
 export function resizePile(pile, width, maxHeight = pile.maxHeight) {
   const count = columnCount(width)
   if (count === pile.heights.length && maxHeight === pile.maxHeight) return pile
-  const caps = capacities(count, maxHeight, pile.phases)
+  const shape = pile.shape || BAR_SHAPE
+  const caps = capacities(count, maxHeight, pile.phases, shape)
   const heights = new Float32Array(count)
   for (let i = 0; i < count; i += 1) {
     const from = Math.min(pile.heights.length - 1, Math.floor((i / count) * pile.heights.length))
-    heights[i] = Math.min(pile.heights[from], caps[i])
+    const full = pile.caps[from] > 0 ? Math.min(1, pile.heights[from] / pile.caps[from]) : 0
+    heights[i] = caps[i] * full
   }
-  return { heights, caps, phases: pile.phases, maxHeight }
+  return { heights, caps, phases: pile.phases, maxHeight, shape }
 }
 
 // The width of the pile in px.
@@ -92,14 +111,16 @@ export function heightAt(pile, x) {
 }
 
 // Adds `amount` px of snow around `x`: half on its column, a quarter on each
-// neighbour. Snow beyond a column's capacity falls off.
-export function addSnow(pile, x, amount) {
+// neighbour. Snow beyond a column's capacity falls off. Snow pushed by hand can
+// heap a little higher: `overfill` is how many times the capacity it may reach.
+export function addSnow(pile, x, amount, overfill = 1) {
   const { heights, caps } = pile
   const center = Math.floor(x / COLUMN_WIDTH)
   for (const [offset, share] of [[-1, 0.25], [0, 0.5], [1, 0.25]]) {
     const i = center + offset
     if (i < 0 || i >= heights.length) continue
-    heights[i] = Math.min(caps[i], heights[i] + amount * share)
+    const limit = Math.max(heights[i], caps[i] * overfill)
+    heights[i] = Math.min(limit, heights[i] + amount * share)
   }
 }
 

@@ -53,6 +53,15 @@ test('landing snow builds up but never past capacity', () => {
   pile.heights.forEach((height, i) => assert.ok(height <= pile.caps[i] + 1e-6))
 })
 
+test('snow pushed by hand heaps above capacity, but only so far', () => {
+  const pile = createPile(400, MAX, 1, () => 1)
+  const x = 200
+  const column = Math.floor(x / 4)
+  for (let i = 0; i < 1000; i += 1) addSnow(pile, x, 4, 1.3)
+  assert.ok(pile.heights[column] > pile.caps[column])
+  pile.heights.forEach((height, i) => assert.ok(height <= pile.caps[i] * 1.3 + 1e-3)) // heights are 32-bit floats
+})
+
 test('heightAt is 0 off the pile', () => {
   const pile = createPile(400, MAX, 1, () => 0.5)
   assert.equal(heightAt(pile, -10), 0)
