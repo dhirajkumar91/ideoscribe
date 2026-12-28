@@ -101,8 +101,14 @@ def test_repeated_identical_paper_analysis_uses_cache_without_second_provider_ca
             time.sleep(0.03)
             return LLMResponse(json.dumps(analysis), self.model, "test")
 
+    import fitz
+
     pdf = tmp_path / "paper.pdf"
-    pdf.write_bytes(b"%PDF-1.7\ncache test")
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Cache test research paper content.\n\n1. Introduction\nThis study validates caching.")
+    doc.save(str(pdf))
+    doc.close()
     raw_repo = FakePostgresRepository()
     repo = CachedAnalysisRepository(raw_repo, RedisResearchCache(MemoryRedis()))
     provider = Provider()
