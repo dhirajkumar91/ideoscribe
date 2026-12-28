@@ -28,7 +28,8 @@ from research_core.ownership import (
     ResourceOwnershipRecord,
     authorize_resource_access,
 )
-from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
+from research_core.providers.llm.base import LLMProvider
+from research_core.providers.llm.routed_provider import get_routed_llm_provider
 from research_core.schemas.lifecycle import (
     GapVerificationReportData,
     HypothesisData,
@@ -48,24 +49,33 @@ def _repository() -> PostgresLifecycleRepository:
     return PostgresLifecycleRepository()
 
 
-def _llm_provider() -> GeminiProvider:
-    return create_research_provider()
+def _llm_provider(role: str = "research_supervisor") -> LLMProvider:
+    return get_routed_llm_provider(role=role, requires_structured_output=True)
+
+
+_DEFAULT_LLM_PROVIDER = _llm_provider
+
+
+def _service_provider(role: str) -> LLMProvider:
+    if _llm_provider is not _DEFAULT_LLM_PROVIDER:
+        return _llm_provider()
+    return _llm_provider(role)
 
 
 def _gap_verification_service() -> GapVerificationService:
-    return GapVerificationService(_llm_provider())
+    return GapVerificationService(_service_provider("gap_researcher"))
 
 
 def _hypothesis_service() -> HypothesisService:
-    return HypothesisService(_llm_provider())
+    return HypothesisService(_service_provider("development_planner"))
 
 
 def _solution_design_service() -> SolutionDesignService:
-    return SolutionDesignService(_llm_provider())
+    return SolutionDesignService(_service_provider("development_planner"))
 
 
 def _methodology_service() -> MethodologyService:
-    return MethodologyService(_llm_provider())
+    return MethodologyService(_service_provider("methodology_agent"))
 
 
 def _require_project(repo: PostgresLifecycleRepository, owner_id: str, project_id: str) -> dict:

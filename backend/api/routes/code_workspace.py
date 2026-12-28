@@ -21,7 +21,8 @@ from research_core.exceptions import (
     ResearchInputValidationError,
 )
 from research_core.ownership import OwnershipViolationError
-from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
+from research_core.providers.llm.base import LLMProvider
+from research_core.providers.llm.routed_provider import get_routed_llm_provider
 from research_core.services.code_generation import CodeGenerationService
 from research_core.storage.base import StorageSecurityError
 
@@ -36,9 +37,9 @@ def _workspace_manager() -> CodeWorkspaceProjectManager:
     return CodeWorkspaceProjectManager()
 
 
-def _llm_provider() -> GeminiProvider:
+def _llm_provider() -> LLMProvider:
     check_daily_ai_limit()
-    return create_research_provider()
+    return get_routed_llm_provider(role="coding_agent", requires_structured_output=False)
 
 
 def _service(*, with_llm: bool = False) -> CodeGenerationService:

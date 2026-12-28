@@ -232,12 +232,18 @@ class WebSearchSettings:
 @dataclass(frozen=True)
 class CacheSettings:
     redis_url: str = ""
+    single_db: bool = True
+    socket_timeout_seconds: float = 5.0
+    socket_connect_timeout_seconds: float = 5.0
     ttl_seconds: int = 3600
 
     @classmethod
     def from_env(cls) -> "CacheSettings":
         return cls(
             redis_url=os.getenv("REDIS_URL", "").strip(),
+            single_db=_parse_bool(os.getenv("REDIS_SINGLE_DB"), True),
+            socket_timeout_seconds=_parse_float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS"), 5.0, minimum=0.5),
+            socket_connect_timeout_seconds=_parse_float(os.getenv("REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS"), 5.0, minimum=0.5),
             ttl_seconds=_parse_int(os.getenv("RESEARCH_CACHE_TTL_SECONDS"), 3600, minimum=1),
         )
 
@@ -612,6 +618,9 @@ class PlatformSettings:
             },
             "cache": {
                 "redis_configured": bool(self.cache.redis_url),
+                "redis_single_db": self.cache.single_db,
+                "redis_socket_timeout_seconds": self.cache.socket_timeout_seconds,
+                "redis_socket_connect_timeout_seconds": self.cache.socket_connect_timeout_seconds,
                 "ttl_seconds": self.cache.ttl_seconds,
             },
             "sandbox": {

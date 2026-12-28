@@ -9,7 +9,7 @@ from typing import Any, Iterator
 
 from execution.sandbox import redact_sensitive_text
 from research_core.exceptions import ProviderConfigurationError, ProviderGenerationError
-from research_core.providers.llm.gemini import create_research_provider
+from research_core.providers.llm.routed_provider import get_routed_llm_provider
 from research_core.services.chat.direct_chat import create_fast_chat_provider
 from research_core.services.copilot.context_builder import (
     CandidateContextBuilder,
@@ -140,7 +140,11 @@ class ResearchCopilotService:
 
     def _get_reasoning_llm(self) -> Any:
         if self._reasoning_llm is None:
-            self._reasoning_llm = create_research_provider(reasoning=False, requires_tool_calling=False)
+            self._reasoning_llm = get_routed_llm_provider(
+                role="gap_researcher",
+                requires_structured_output=True,
+                requires_tool_calling=False,
+            )
         return self._reasoning_llm
 
     def _get_search_service(self) -> HybridResearchSearchService:

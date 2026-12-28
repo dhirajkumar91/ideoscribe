@@ -35,12 +35,23 @@ def test_quick_tools_services_read_centralized_llm_and_upload_settings(
     monkeypatch.setenv("RESEARCH_JSON_STORAGE_DIR", str(tmp_path / "quick_tools_json"))
 
     _repo, paper_service, _gap_service, _comparison_service, _workflow = quick_tools._services()
-    assert paper_service.provider.model == "gemini-3.8-flash"
+    # Default path uses centralized role-based routing (model="auto").
+    assert paper_service.provider.model == "auto"
+    assert paper_service.provider.role == "paper_analyst"
+    assert paper_service.provider.requires_structured_output is True
+    assert paper_service.provider.requires_tool_calling is False
     assert paper_service.pdf_adapter.upload_directory == upload_dir.resolve()
     assert paper_service.pdf_adapter.max_bytes == 50 * 1024 * 1024
 
+    # Explicit model_override still targets the requested Gemini model directly.
+    _repo2, override_service, _gap2, _cmp2, _wf2 = quick_tools._services(model_override="gemini-3.8-flash")
+    assert override_service.provider.model == "gemini-3.8-flash"
+    assert override_service.pdf_adapter.upload_directory == upload_dir.resolve()
+
 
 def test_mcp_config_preserves_json_default_via_platform_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Isolate from local backend/.env so we test the actual default when unset.
+    monkeypatch.setattr("research_core.config.load_dotenv", lambda *args, **kwargs: False)
     monkeypatch.delenv("RESEARCH_REPOSITORY_BACKEND", raising=False)
     monkeypatch.setenv("RESEARCH_JSON_STORAGE_DIR", str(tmp_path / "mcp_json"))
     monkeypatch.setenv("GEMINI_MAX_RETRIES", "4")
@@ -49,3 +60,8 @@ def test_mcp_config_preserves_json_default_via_platform_settings(monkeypatch: py
     assert cfg.repository_backend == "json"
     assert cfg.json_storage_directory == (tmp_path / "mcp_json").resolve()
     assert cfg.retry_count == 4
+
+    # Explicit env var still overrides the json default.
+    monkeypatch.setenv("RESEARCH_REPOSITORY_BACKEND", "postgres")
+    cfg_pg = MCPConfig.from_env()
+    assert cfg_pg.repository_backend == "postgres"

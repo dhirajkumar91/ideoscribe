@@ -10,7 +10,6 @@ from typing import Any
 
 from research_core.config import PlatformSettings
 from research_core.exceptions import ResearchInputValidationError
-from research_core.providers.llm.gemini import GeminiProvider
 from research_core.services.copilot.context_builder import CandidateContextBundle
 from research_core.services.copilot.research_search import (
     SearchExecutionReport,
@@ -77,22 +76,17 @@ _REVISION_SYSTEM_INSTRUCTION = (
 )
 
 
-def create_copilot_reasoning_provider() -> GeminiProvider:
-    """Create a GeminiProvider configured for structured Co-pilot revision generation."""
+def create_copilot_reasoning_provider():
+    """Return a centralized routed provider configured for structured Co-pilot revision generation."""
+    from research_core.providers.llm.routed_provider import get_routed_llm_provider
+
     llm = PlatformSettings.from_env().llm
-    return GeminiProvider(
-        model=llm.effective_research_model,
-        fallback_model=llm.effective_research_fallback_model,
-        max_retries=llm.max_retries,
-        request_interval=llm.min_request_interval,
-        timeout_seconds=llm.timeout_seconds,
-        max_output_tokens=min(8192, max(2048, llm.direct_chat_max_output_tokens * 2)),
-        system_instruction=_REVISION_SYSTEM_INSTRUCTION,
-        lane="research_workflow",
-        max_concurrency=llm.research_max_concurrency,
-        cb_failure_threshold=llm.provider_cb_failure_threshold,
-        cb_cooldown_seconds=llm.provider_cb_cooldown_seconds,
+    return get_routed_llm_provider(
+        role="reviewer",
+        requires_structured_output=True,
         requires_tool_calling=False,
+        system_instruction=_REVISION_SYSTEM_INSTRUCTION,
+        max_output_tokens=min(8192, max(2048, llm.direct_chat_max_output_tokens * 2)),
     )
 
 

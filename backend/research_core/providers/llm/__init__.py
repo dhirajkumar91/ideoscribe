@@ -25,6 +25,7 @@ from research_core.providers.llm.provider_health import (
 )
 from research_core.providers.llm.quota_manager import ProviderQuotaManager
 from research_core.providers.llm.registry import ProviderRegistry, get_provider_registry
+from research_core.providers.llm.routed_provider import RoutedLLMProvider, get_routed_llm_provider
 from research_core.providers.llm.sambanova import SambaNovaProvider
 
 __all__ = [
@@ -42,12 +43,14 @@ __all__ = [
     "ProviderRegistry",
     "ProviderUsageTracker",
     "RoleBasedModelRouter",
+    "RoutedLLMProvider",
     "SambaNovaProvider",
     "classify_http_failure",
     "create_research_provider",
     "execute_with_retry",
     "get_gateway_model_capability",
     "get_provider_registry",
+    "get_routed_llm_provider",
     "is_model_free_tier_eligible",
     "list_gateway_capabilities",
     "redact_secrets",

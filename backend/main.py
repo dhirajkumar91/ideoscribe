@@ -116,9 +116,13 @@ def _run_execution_worker():
 @asynccontextmanager
 async def lifespan(app):
     from auth.email_sender import smtp_configured
+    from research_core.redis_client import close_redis_client, get_redis_manager
 
     # Stop here with a clear message if STORAGE_MODE=r2 is missing its keys.
     file_storage.check_settings()
+
+    # Non-blocking Redis/Upstash validation; degrades cleanly when unset/offline.
+    get_redis_manager().validate_startup()
 
     if not smtp_configured():
         print(
@@ -132,7 +136,10 @@ async def lifespan(app):
     ).start()
     if os.getenv("EXECUTION_WORKER", "auto").strip().lower() not in {"off", "0", "false"} and "pytest" not in sys.modules:
         threading.Thread(target=_run_execution_worker, name="execution-worker", daemon=True).start()
-    yield
+    try:
+        yield
+    finally:
+        close_redis_client()
 
 
 app = FastAPI(

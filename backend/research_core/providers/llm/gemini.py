@@ -286,7 +286,17 @@ def _get_or_create_shared_client(
         try:
             from google.genai import types as genai_types
 
-            http_options = genai_types.HttpOptions(timeout=timeout_ms)
+            retry_opts = None
+            if hasattr(genai_types, "HttpRetryOptions"):
+                try:
+                    # Disable hidden SDK-level 429/5xx retries so failover happens immediately.
+                    retry_opts = genai_types.HttpRetryOptions(attempts=1)
+                except Exception:
+                    retry_opts = None
+            if retry_opts is not None:
+                http_options = genai_types.HttpOptions(timeout=timeout_ms, retry_options=retry_opts)
+            else:
+                http_options = genai_types.HttpOptions(timeout=timeout_ms)
         except Exception:
             http_options = None
 
@@ -335,6 +345,7 @@ _NON_FALLBACK_CLASSIFICATIONS = {
     "invalid_structured_output_schema",
     "invalid_model_request",
     "authentication_failed",
+    "billing_blocked",
     "unsupported_model",
 }
 
@@ -496,6 +507,9 @@ class GeminiProvider(LLMProvider):
         cb_cooldown_seconds: float | None = None,
         requires_tool_calling: bool = False,
         client: Any | None = None,
+        health_tracker: Any | None = None,
+        quota_manager: Any | None = None,
+        usage_tracker: Any | None = None,
         sleep=time.sleep,
         api_mode: str | None = None,
         project: str | None = None,
@@ -600,6 +614,9 @@ class GeminiProvider(LLMProvider):
             float(cb_cooldown_seconds if cb_cooldown_seconds is not None else os.getenv("PROVIDER_CB_COOLDOWN_SECONDS", "20")),
         )
         self.last_call_metrics: dict[str, Any] = {}
+        self.health_tracker = health_tracker
+        self.quota_manager = quota_manager
+        self.usage_tracker = usage_tracker
         self._shared_client = client is None
 
         self._sleep = sleep
@@ -698,10 +715,24 @@ class GeminiProvider(LLMProvider):
         error: Exception,
         status: int | None,
     ) -> str:
+        text = str(error).lower()
+        if status == 402 or any(
+            tok in text
+            for tok in (
+                "payment required",
+                "payment_method_required",
+                "insufficient balance",
+                "insufficient credits",
+                "billing disabled",
+                "billing not enabled",
+            )
+        ):
+            return "billing_blocked"
+
         if GeminiProvider._daily_quota(error):
             return "daily_quota_exceeded"
 
-        if status in (401, 403) or "api key not valid" in str(error).lower():
+        if status in (401, 403) or "api key not valid" in text:
             return "authentication_failed"
 
         if GeminiProvider._is_schema_error(error, status):
@@ -898,7 +929,12 @@ class GeminiProvider(LLMProvider):
                 classification = self._failure_classification(exc, status)
                 is_retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
-                if not is_retryable or attempt == self.max_retries:
+                # Never sleep inside the request path on rate limits or quota exhaustion; fail over immediately.
+                if (
+                    classification in {"rate_limited", "daily_quota_exceeded", "billing_blocked", "authentication_failed"}
+                    or not is_retryable
+                    or attempt == self.max_retries
+                ):
                     break
 
                 base_delay = self._retry_after(exc) or min(2 ** attempt, 30)
@@ -1016,6 +1052,16 @@ class GeminiProvider(LLMProvider):
                 usage = _usage_dict(response)
                 latency_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
                 record_model_success(self._circuit_key(selected), latency_ms)
+                if self.health_tracker is not None:
+                    self.health_tracker.record_success("gemini", latency_ms, model=selected)
+                if self.quota_manager is not None:
+                    self.quota_manager.record_request(
+                        "gemini", selected, tokens=int((usage or {}).get("total_tokens") or 0)
+                    )
+                if self.usage_tracker is not None:
+                    self.usage_tracker.record(
+                        provider="gemini", model=selected, usage=usage, latency_ms=latency_ms
+                    )
                 self.last_call_metrics = {
                     "model": selected,
                     "llm_latency_ms": latency_ms,
@@ -1042,18 +1088,97 @@ class GeminiProvider(LLMProvider):
                 )
 
             except Exception as exc:
+                from research_core.providers.llm.errors import parse_reset_info
+
                 last_error = exc
                 status = self._status(exc)
                 classification = self._failure_classification(exc, status)
                 retryable = classification in _RETRYABLE_CLASSIFICATIONS
+                raw_delay, is_auth_reset = parse_reset_info(None, str(exc))
                 if classification == "daily_quota_exceeded":
-                    record_model_quota_exhausted(self._circuit_key(selected), self._quota_reset_seconds(exc))
+                    eff_cd = raw_delay if raw_delay is not None else self._quota_reset_seconds(exc)
+                    record_model_quota_exhausted(self._circuit_key(selected), eff_cd)
+                    if self.health_tracker is not None:
+                        self.health_tracker.record_failure(
+                            "gemini",
+                            "quota_exhausted",
+                            model=selected,
+                            limit_scope="daily",
+                            cooldown_seconds=eff_cd,
+                            reset_is_authoritative=is_auth_reset,
+                        )
+                    if self.quota_manager is not None:
+                        self.quota_manager.mark_exhausted(
+                            "gemini",
+                            selected,
+                            cooldown_seconds=eff_cd,
+                            reason="daily_quota_exceeded",
+                            limit_scope="daily",
+                            reset_is_authoritative=is_auth_reset,
+                        )
+                elif classification == "billing_blocked":
+                    eff_cd = raw_delay if raw_delay is not None else 3600.0
+                    record_model_transient_failure(
+                        self._circuit_key(selected),
+                        classification,
+                        failure_threshold=1,
+                        cooldown_seconds=eff_cd,
+                    )
+                    if self.health_tracker is not None:
+                        self.health_tracker.record_failure(
+                            "gemini",
+                            "billing_blocked",
+                            model=selected,
+                            limit_scope="billing",
+                            cooldown_seconds=eff_cd,
+                            reset_is_authoritative=is_auth_reset,
+                        )
+                elif classification == "authentication_failed":
+                    record_model_transient_failure(
+                        self._circuit_key(selected),
+                        classification,
+                        failure_threshold=1,
+                        cooldown_seconds=3600.0,
+                    )
+                    if self.health_tracker is not None:
+                        self.health_tracker.record_failure(
+                            "gemini",
+                            "authentication_failed",
+                            model=selected,
+                            limit_scope="auth",
+                            cooldown_seconds=3600.0,
+                        )
                 elif classification in _RETRYABLE_CLASSIFICATIONS:
                     record_model_transient_failure(
                         self._circuit_key(selected),
                         classification,
                         failure_threshold=self.cb_failure_threshold,
-                        cooldown_seconds=self.cb_cooldown_seconds,
+                        cooldown_seconds=raw_delay if raw_delay is not None else self.cb_cooldown_seconds,
+                    )
+                    if self.health_tracker is not None:
+                        self.health_tracker.record_failure(
+                            "gemini",
+                            "rate_limited" if classification == "rate_limited" else "provider_unavailable",
+                            model=selected,
+                            limit_scope="short_term" if classification == "rate_limited" else "transient",
+                            cooldown_seconds=raw_delay,
+                            reset_is_authoritative=is_auth_reset,
+                        )
+                    if self.quota_manager is not None and classification == "rate_limited":
+                        self.quota_manager.mark_exhausted(
+                            "gemini",
+                            selected,
+                            cooldown_seconds=raw_delay if raw_delay is not None else 15.0,
+                            reason="rate_limited",
+                            limit_scope="short_term",
+                            reset_is_authoritative=is_auth_reset,
+                        )
+                if self.usage_tracker is not None:
+                    self.usage_tracker.record(
+                        provider="gemini",
+                        model=selected,
+                        latency_ms=round((time.perf_counter() - started_at) * 1000.0, 2),
+                        error_category=classification,
                     )
 
                 last_diagnostics = {
@@ -1183,7 +1308,12 @@ class GeminiProvider(LLMProvider):
                 classification = self._failure_classification(exc, status)
                 is_retryable = classification in _RETRYABLE_CLASSIFICATIONS
 
-                if not is_retryable or attempt == self.max_retries:
+                # Never sleep inside the request path on rate limits or quota exhaustion; fail over immediately.
+                if (
+                    classification in {"rate_limited", "daily_quota_exceeded", "billing_blocked", "authentication_failed"}
+                    or not is_retryable
+                    or attempt == self.max_retries
+                ):
                     break
 
                 base_delay = self._retry_after(exc) or min(2 ** attempt, 30)

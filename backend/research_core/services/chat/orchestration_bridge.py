@@ -19,7 +19,7 @@ from .telemetry import ChatPerformanceTracker
 
 logger = logging.getLogger(__name__)
 
-_NON_FALLBACK_CATEGORIES = {"authentication_failed", "invalid_request"}
+_NON_FALLBACK_CATEGORIES = {"invalid_request"}
 
 
 def _specialist_to_role(plan: MasterRoutePlan) -> tuple[str | None, str]:

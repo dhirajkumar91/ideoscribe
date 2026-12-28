@@ -191,8 +191,16 @@ class OpenAICompatibleProvider(LLMProvider):
                     retryable=False,
                 )
             schema_obj = _schema_dict(response_schema)
-            if schema_obj is not None and self.provider_name in {"groq", "sambanova"}:
-                payload["response_format"] = {"type": "json_object"}
+            if schema_obj is not None and caps.supports_json_schema:
+                schema_name = getattr(response_schema, "__name__", None) or schema_obj.get("title") or "structured_response"
+                payload["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": str(schema_name)[:64],
+                        "schema": schema_obj,
+                        "strict": False,
+                    },
+                }
             else:
                 payload["response_format"] = {"type": "json_object"}
 
@@ -228,6 +236,20 @@ class OpenAICompatibleProvider(LLMProvider):
         try:
             return self._execute_sync(selected_model, payload, role=role)
         except ClassifiedProviderError as exc:
+            if (
+                exc.category in {"malformed_structured_output", "unsupported_feature", "invalid_request"}
+                and isinstance(payload.get("response_format"), dict)
+                and payload["response_format"].get("type") == "json_schema"
+            ):
+                json_mode_payload = dict(payload)
+                json_mode_payload["response_format"] = {"type": "json_object"}
+                logger.warning(
+                    "structured_output_fallback provider=%s model=%s from=json_schema to=json_object category=%s",
+                    self.provider_name,
+                    selected_model,
+                    exc.category,
+                )
+                return self._execute_sync(selected_model, json_mode_payload, role=role)
             if exc.category == "malformed_structured_output" and "response_format" in payload:
                 relaxed_payload = dict(payload)
                 relaxed_payload.pop("response_format", None)
@@ -523,14 +545,20 @@ class OpenAICompatibleProvider(LLMProvider):
                 self.provider_name,
                 err.category,
                 model=model,
+                limit_scope=err.limit_scope,
                 cooldown_seconds=err.retry_after_seconds,
+                reset_at_epoch=err.reset_at_epoch,
+                reset_is_authoritative=err.reset_is_authoritative,
             )
-        if self.quota_manager is not None and err.category in {"quota_exhausted", "rate_limited"}:
+        if self.quota_manager is not None and err.category in {"quota_exhausted", "rate_limited", "billing_blocked"}:
             self.quota_manager.mark_exhausted(
                 self.provider_name,
                 model,
                 cooldown_seconds=err.retry_after_seconds,
+                reset_at_epoch=err.reset_at_epoch,
                 reason=err.category,
+                limit_scope=err.limit_scope,
+                reset_is_authoritative=err.reset_is_authoritative,
             )
         if self.usage_tracker is not None:
             self.usage_tracker.record(

@@ -139,8 +139,10 @@ def _handle_err(exc: Exception) -> HTTPException:
 @router.get("/agents/providers")
 def list_agent_providers(_client_id: str = Depends(required_client_id)) -> dict[str, Any]:
     reg = get_provider_registry()
+    snap = reg.diagnostics_snapshot()
     return {
-        "providers": reg.provider_diagnostics(),
+        "providers": snap["providers"],
+        "redis_coordination": snap["redis_coordination"],
         "search_orchestrator": {
             "exa_configured": ResearchSearchOrchestrator().exa.is_configured,
             "brave_configured": ResearchSearchOrchestrator().brave.is_configured,
@@ -156,6 +158,7 @@ def get_agent_providers_health(_client_id: str = Depends(required_client_id)) ->
         "gateway_health": snap["gateway_health"],
         "gemini_circuit_health": snap["gemini_circuit_health"],
         "quota": snap["quota"],
+        "redis_coordination": snap["redis_coordination"],
     }
 
 
@@ -172,10 +175,12 @@ def get_agent_providers_usage(
             project_id=project_id,
             scope=scope,
         )
+        snap = reg.diagnostics_snapshot()
         return {
             **summary,
-            "quota": reg.quota_manager.status_snapshot(),
-            "usage": reg.usage_tracker.snapshot(),
+            "quota": snap["quota"],
+            "usage": snap["usage"],
+            "redis_coordination": snap["redis_coordination"],
         }
     except Exception as exc:
         raise _handle_err(exc) from exc
