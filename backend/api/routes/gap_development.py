@@ -25,7 +25,8 @@ from research_core.exceptions import (
     ResearchInputValidationError,
 )
 from research_core.ownership import OwnershipViolationError
-from research_core.providers.llm.gemini import GeminiProvider, create_research_provider
+from research_core.providers.llm.base import LLMProvider
+from research_core.providers.llm.routed_provider import get_routed_llm_provider
 from research_core.schemas.experiment_tracking import (
     ExperimentCreateInput,
     ExperimentRunSubmitInput,
@@ -42,9 +43,9 @@ def _repo() -> PostgresGapDevelopmentRepository:
     return PostgresGapDevelopmentRepository()
 
 
-def _llm_provider() -> GeminiProvider:
+def _llm_provider(role: str = "development_planner") -> LLMProvider:
     check_daily_ai_limit()
-    return create_research_provider()
+    return get_routed_llm_provider(role=role, requires_structured_output=True)
 
 
 def _service(*, with_llm: bool = False) -> GapDevelopmentService:
@@ -108,11 +109,35 @@ def _handle_err(exc: Exception) -> HTTPException:
         )
     if isinstance(exc, SandboxRuntimeUnavailableError):
         return HTTPException(status_code=503, detail=_safe_err(exc))
+    if isinstance(exc, ResearchInputValidationError):
+        issues = list(getattr(exc, "validation_errors", None) or [])
+        safe_issues = [
+            {
+                "field_path": str(item.get("field_path", "$")),
+                "error_type": str(item.get("error_type", "validation_error")),
+                "expected": str(item.get("expected", "")),
+            }
+            for item in issues[:25]
+            if isinstance(item, dict)
+        ]
+        if safe_issues:
+            logger.warning(
+                "Gap development validation failed message=%s field_paths=%s",
+                _safe_err(exc),
+                [i["field_path"] for i in safe_issues],
+            )
+            return HTTPException(
+                status_code=422,
+                detail={
+                    "message": _safe_err(exc),
+                    "validation_errors": safe_issues,
+                },
+            )
+        return HTTPException(status_code=422, detail=_safe_err(exc))
     if isinstance(
         exc,
         (
             ExecutionEligibilityError,
-            ResearchInputValidationError,
             ValidationError,
             DocumentValidationError,
             StorageSecurityError,
@@ -120,8 +145,38 @@ def _handle_err(exc: Exception) -> HTTPException:
         ),
     ):
         return HTTPException(status_code=422, detail=_safe_err(exc))
-    if isinstance(exc, (AnalysisParsingError, ResearchCoreError)):
-        logger.warning("Gap development parsing/core failure: %s", _safe_err(exc))
+    if isinstance(exc, AnalysisParsingError):
+        issues = list(getattr(exc, "validation_errors", None) or [])
+        safe_issues = [
+            {
+                "field_path": str(item.get("field_path", "$")),
+                "error_type": str(item.get("error_type", "validation_error")),
+                "expected": str(item.get("expected", "")),
+            }
+            for item in issues[:25]
+            if isinstance(item, dict)
+        ]
+        category = getattr(exc, "error_category", None) or "schema_validation"
+        logger.warning(
+            "Gap development parsing failure category=%s retry_attempted=%s field_paths=%s",
+            category,
+            bool(getattr(exc, "retry_attempted", False)),
+            [i["field_path"] for i in safe_issues],
+        )
+        if safe_issues:
+            return HTTPException(
+                status_code=502,
+                detail={
+                    "message": _safe_err(exc),
+                    "error_type": "AnalysisParsingError",
+                    "category": category,
+                    "retry_attempted": bool(getattr(exc, "retry_attempted", False)),
+                    "validation_errors": safe_issues,
+                },
+            )
+        return HTTPException(status_code=502, detail=_safe_err(exc))
+    if isinstance(exc, ResearchCoreError):
+        logger.warning("Gap development core failure: %s", _safe_err(exc))
         return HTTPException(status_code=502, detail=_safe_err(exc))
     if isinstance(exc, SQLAlchemyError):
         logger.exception("Gap development database persistence failure")
@@ -411,6 +466,7 @@ def workspace_create_or_generate_solutions(
                 body.hypothesis_id,
                 domain_id=body.domain_id,
                 strategies=body.strategies,
+                pretrained_justification=body.pretrained_justification,
             )
         return svc.create_solution(
             owner_id,

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from research_core.domains.builtin import create_default_domain_registry
 from research_core.exceptions import (
@@ -24,6 +25,8 @@ from research_core.services.model_management.component_registry import (
 )
 from research_core.utils.json_parser import parse_json_response
 from research_core.utils.llm_output import as_list, as_text, normalize_complexity, normalize_model_strategy, pick_items
+
+logger = logging.getLogger(__name__)
 
 
 # ---- Compact branch-free response schema for Gemini structured output ----
@@ -64,6 +67,13 @@ class _GeminiArchCandidateSchema(BaseModel):
 
 class _GeminiArchResponseSchema(BaseModel):
     candidates: list[_GeminiArchCandidateSchema]
+
+
+class _GeneratedCandidatesWrapper(BaseModel):
+    candidates: list[dict[str, Any]] = Field(min_length=1, max_length=5)
+
+
+logger = logging.getLogger(__name__)
 
 
 # "batch x 1 x T", "batch × 64", "batch, 64, T": separators between dimensions.
@@ -133,15 +143,41 @@ def _normalize_candidate_dict(
     framework: str,
 ) -> dict[str, Any]:
     raw_spec = cand.get("architecture_spec")
-    spec_in = dict(raw_spec) if isinstance(raw_spec, dict) else dict(cand)
+    is_nested = isinstance(raw_spec, dict)
+    spec_in = dict(raw_spec) if is_nested else dict(cand)
+
+    # Lift existing outer metadata when nested inside architecture_spec, and map unambiguous aliases only.
+    for canonical, alias in (("model_name", "name"), ("description", "summary"), ("model_strategy", "strategy")):
+        cur_val = spec_in.get(canonical)
+        if not (isinstance(cur_val, str) and cur_val.strip()):
+            candidates_for_field = []
+            if alias in spec_in:
+                candidates_for_field.append(spec_in.get(alias))
+            if is_nested:
+                candidates_for_field.append(cand.get(canonical))
+                candidates_for_field.append(cand.get(alias))
+            for fallback_val in candidates_for_field:
+                if isinstance(fallback_val, str) and fallback_val.strip():
+                    spec_in[canonical] = fallback_val.strip()
+                    break
 
     spec_in.setdefault("research_hypothesis_id", str(hypothesis.get("id") or ""))
     spec_in.setdefault("solution_design_id", str(solution_design.get("id") or ""))
     spec_in.setdefault("methodology_id", str(methodology.get("id") or ""))
     spec_in.setdefault("domain_id", domain_id)
     spec_in["framework"] = framework
-    if spec_in.get("model_strategy") or cand.get("model_strategy"):
-        spec_in["model_strategy"] = normalize_model_strategy(spec_in.get("model_strategy") or cand.get("model_strategy"))
+    raw_strategy = spec_in.get("model_strategy") or cand.get("model_strategy")
+    if isinstance(raw_strategy, str) and raw_strategy.strip():
+        norm_key = raw_strategy.strip().lower().replace("-", "_").replace(" ", "_")
+        if norm_key in {"custom_from_scratch", "hybrid_architecture", "pretrained_adaptation"}:
+            spec_in["model_strategy"] = norm_key
+        elif any(tok in norm_key for tok in ("pretrain", "fine_tun", "finetun", "transfer")):
+            spec_in["model_strategy"] = "pretrained_adaptation"
+        elif "hybrid" in norm_key:
+            spec_in["model_strategy"] = "hybrid_architecture"
+        else:
+            # Leave unrecognized enum untouched so Pydantic validation rejects it loudly.
+            spec_in["model_strategy"] = raw_strategy.strip()
 
     if not str(spec_in.get("architecture_type") or "").strip():
         spec_in["architecture_type"] = (
@@ -293,7 +329,47 @@ def generate_architecture_candidates(
         "2. If a candidate uses `pretrained_adaptation`, `pretrained_justification` MUST be non-empty explaining why scratch/hybrid is insufficient.\n"
         "3. Every component in `components` MUST use a `registry_key` from AVAILABLE COMPONENTS below, include ALL `required_config_keys` in `config_json` (a valid JSON object string), and preserve exact matching adjacent tensor feature/channel dims along `component_connections`.\n"
         "4. Label every memory/FLOP/parameter figure as an estimate with explicit assumptions; NEVER invent measured accuracy/F1 scores.\n"
-        "5. Provide non-empty `architecture_type`, `input_shape`, `output_shape`, `components`, `component_connections`, `loss_functions`, `evaluation_metrics`, `limitations`, and `expected_limitations`.\n\n"
+        "5. Every candidate MUST include ALL required fields shown in the JSON OUTPUT CONTRACT below (especially `model_name`, `description`, `architecture_type`, `model_strategy`, `technical_rationale`, `input_shape`, `output_shape`, `components`, `component_connections`, `loss_functions`, `evaluation_metrics`, `limitations`, `expected_limitations`, `implementation_complexity`).\n\n"
+        "JSON OUTPUT CONTRACT (return ONE JSON object matching this exact structure):\n"
+        + json.dumps(
+            {
+                "candidates": [
+                    {
+                        "model_name": "Descriptive non-empty model name (1..200 chars)",
+                        "description": "Concise architectural summary (1..4000 chars)",
+                        "architecture_type": "e.g., custom_neural_architecture",
+                        "model_strategy": "custom_from_scratch | hybrid_architecture | pretrained_adaptation",
+                        "pretrained_justification": "Required non-empty string if model_strategy is pretrained_adaptation, else empty string",
+                        "technical_rationale": "Why this architecture addresses the approved hypothesis and methodology",
+                        "input_shape": ["batch", "channels_or_features"],
+                        "output_shape": ["batch", "num_outputs"],
+                        "components": [
+                            {
+                                "component_id": "comp_1",
+                                "registry_key": "exact key from AVAILABLE COMPONENTS",
+                                "category": "component category",
+                                "description": "component role",
+                                "config_json": "{\"key\": \"value\"}",
+                                "input_shape": ["batch", "dim_in"],
+                                "output_shape": ["batch", "dim_out"],
+                            }
+                        ],
+                        "component_connections": [{"source": "comp_1", "target": "comp_2"}],
+                        "loss_functions": ["CrossEntropyLoss"],
+                        "evaluation_metrics": ["metric name"],
+                        "limitations": ["Concrete architectural limitation"],
+                        "expected_advantages": ["Concrete advantage"],
+                        "expected_limitations": ["Concrete limitation"],
+                        "suggested_baselines": ["Baseline model"],
+                        "suggested_ablation_studies": ["Ablation study"],
+                        "implementation_complexity": "low | medium | high",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        + "\n\n"
         f"DOMAIN GUIDANCE ({plugin.domain_id}):\n"
         + json.dumps({
             "guidance": plugin.architecture_design_guidance(),
@@ -332,59 +408,131 @@ def generate_architecture_candidates(
         + f"\n\nGenerate {min(max(int(count), 1), 4)} candidate(s) matching the response schema with key `candidates`."
     )
 
-    raw = provider.generate(
-        prompt,
-        model=model,
-        temperature=0.2,
-        response_mime_type="application/json",
-        response_schema=_GeminiArchResponseSchema,
-    )
-    try:
-        candidates = pick_items(
-            parse_json_response(raw.text),
-            ("candidates", "architectures", "architecture_candidates", "models"),
-            required=("architecture_spec", "components", "architecture_name", "name"),
-            limit=5,
-        )
-    except AnalysisParsingError as exc:
-        raise AnalysisParsingError(f"Failed to parse generated architecture candidates: {exc}") from exc
-    if not candidates:
-        raise AnalysisParsingError("Generated architecture candidates contained no candidates.")
+    last_issues: list[dict[str, str]] = []
+    last_category = "schema_validation"
+    last_exc: Exception | None = None
 
-    bundles: list[ArchitectureCandidateBundle] = []
-    skipped: list[str] = []
-    rejected_pretrained = 0
-    for cand in candidates:
-        normalized = _normalize_candidate_dict(
-            cand,
-            hypothesis=hypothesis,
-            solution_design=solution_design,
-            methodology=methodology,
-            domain_id=plugin.domain_id,
-            framework=framework,
+    for attempt in range(2):
+        current_prompt = prompt
+        if attempt > 0:
+            if last_category == "incomplete_json":
+                current_prompt += (
+                    "\n\nCORRECTION REQUIRED (PREVIOUS OUTPUT TRUNCATED): Your previous JSON output was incomplete. "
+                    "Return ONE complete, concise JSON object with key `candidates` closing every brace and bracket."
+                )
+            else:
+                current_prompt += (
+                    "\n\nCORRECTION REQUIRED: Your previous response failed validation. "
+                    "Preserve valid architecture details and regenerate the complete JSON object fixing ONLY these issues:\n"
+                    + json.dumps(last_issues, ensure_ascii=False)
+                )
+
+        # Genuine provider failures (rate limits, auth, config, network) propagate directly without schema retry.
+        raw = provider.generate(
+            current_prompt,
+            model=model,
+            temperature=0.2,
+            response_mime_type="application/json",
+            response_schema=_GeminiArchResponseSchema,
         )
-        spec_in = normalized["architecture_spec"]
-        if forbid_pretrained and (
-            spec_in.get("model_strategy") == "pretrained_adaptation"
-            or (
-                isinstance(spec_in.get("pretrained_provenance"), dict)
-                and str(spec_in["pretrained_provenance"].get("backbone_name") or "").strip()
-            )
-        ):
-            # A pretrained candidate when a from-scratch model was asked for is dropped.
-            rejected_pretrained += 1
-            continue
+
         try:
-            bundles.append(ArchitectureCandidateBundle.model_validate(normalized))
-        except ValidationError as exc:
-            # One malformed candidate must not discard the valid ones.
-            skipped.append(str(validation_issues(exc)))
-    if bundles:
-        return bundles
-    if rejected_pretrained and not skipped:
-        raise ResearchInputValidationError(
-            "Generator attempted to substitute pretrained_adaptation when custom_from_scratch was requested."
+            parsed = parse_json_response(raw.text)
+            wrapped = _GeneratedCandidatesWrapper.model_validate(parsed)
+        except (AnalysisParsingError, ValidationError, ValueError) as exc:
+            last_exc = exc
+            if isinstance(exc, ValidationError):
+                last_category = "schema_validation"
+                last_issues = validation_issues(exc)
+            elif isinstance(exc, AnalysisParsingError):
+                msg_low = str(exc).lower()
+                last_category = "incomplete_json" if ("incomplete json" in msg_low or "truncated" in msg_low) else "json_invalid"
+                last_issues = exc.validation_errors or [
+                    {"field_path": "$", "error_type": last_category, "expected": "One complete JSON object with non-empty 'candidates' array"}
+                ]
+            else:
+                last_category = "json_invalid"
+                last_issues = [{"field_path": "$", "error_type": "json_invalid", "expected": str(exc)[:200]}]
+            logger.warning(
+                "architecture_generation_validation_failed attempt=%d category=%s field_paths=%s",
+                attempt + 1,
+                last_category,
+                [i.get("field_path", "$") for i in last_issues[:15]],
+            )
+            if attempt == 1:
+                raise AnalysisParsingError(
+                    f"Failed to parse generated architecture candidates after corrective retry ({last_category}).",
+                    validation_errors=last_issues,
+                    retry_attempted=True,
+                    error_category=last_category,
+                ) from last_exc
+            continue
+
+        bundles: list[ArchitectureCandidateBundle] = []
+        attempt_issues: list[dict[str, str]] = []
+        first_val_exc: ValidationError | None = None
+        rejected_pretrained = 0
+        for idx, cand in enumerate(wrapped.candidates):
+            normalized = _normalize_candidate_dict(
+                cand,
+                hypothesis=hypothesis,
+                solution_design=solution_design,
+                methodology=methodology,
+                domain_id=plugin.domain_id,
+                framework=framework,
+            )
+            spec_in = normalized["architecture_spec"]
+            if forbid_pretrained and (
+                spec_in.get("model_strategy") == "pretrained_adaptation"
+                or (
+                    isinstance(spec_in.get("pretrained_provenance"), dict)
+                    and str(spec_in["pretrained_provenance"].get("backbone_name") or "").strip()
+                )
+            ):
+                rejected_pretrained += 1
+                continue
+            try:
+                bundles.append(ArchitectureCandidateBundle.model_validate(normalized))
+            except ValidationError as exc:
+                if first_val_exc is None:
+                    first_val_exc = exc
+                for issue in validation_issues(exc):
+                    prefix = f"candidates.{idx}." if len(wrapped.candidates) > 1 else ""
+                    attempt_issues.append(
+                        {
+                            "field_path": f"{prefix}{issue['field_path']}",
+                            "error_type": issue["error_type"],
+                            "expected": issue["expected"],
+                        }
+                    )
+
+        if bundles and not attempt_issues:
+            return bundles
+        if rejected_pretrained and not bundles and not attempt_issues:
+            raise ResearchInputValidationError(
+                "Generator attempted to substitute pretrained_adaptation when custom_from_scratch was requested."
+            )
+
+        last_exc = first_val_exc
+        last_category = "schema_validation"
+        last_issues = attempt_issues
+        logger.warning(
+            "architecture_generation_validation_failed attempt=%d category=%s field_paths=%s",
+            attempt + 1,
+            last_category,
+            [i.get("field_path", "$") for i in last_issues[:15]],
         )
+        if attempt == 1:
+            raise AnalysisParsingError(
+                "Generated candidate failed ArchitectureSpecification validation after corrective retry.",
+                validation_errors=last_issues,
+                retry_attempted=True,
+                error_category="schema_validation",
+            ) from last_exc
+
     raise AnalysisParsingError(
-        f"Generated candidate failed ArchitectureSpecification validation: {'; '.join(skipped)[:500]}"
+        "Generated architecture candidates failed validation.",
+        validation_errors=last_issues,
+        retry_attempted=True,
+        error_category=last_category,
     )

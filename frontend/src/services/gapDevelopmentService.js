@@ -5,11 +5,32 @@ import { createSSEParser } from '../utils/projectConversation'
 async function parseApiResponse(response) {
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const detail = Array.isArray(data.detail)
-      ? data.detail.map((item) => item?.msg || JSON.stringify(item)).join('; ')
-      : data.detail
-    const err = new Error(typeof detail === 'string' && detail ? detail : `Request failed (${response.status}).`)
+    let message = ''
+    let validationErrors = []
+    if (Array.isArray(data.detail)) {
+      message = data.detail
+        .map((item) => {
+          const loc = Array.isArray(item?.loc) ? item.loc.slice(1).join('.') : ''
+          return loc ? `${loc}: ${item?.msg || 'invalid value'}` : item?.msg || JSON.stringify(item)
+        })
+        .join('; ')
+    } else if (data.detail && typeof data.detail === 'object') {
+      validationErrors = Array.isArray(data.detail.validation_errors) ? data.detail.validation_errors : []
+      const baseMsg = typeof data.detail.message === 'string' && data.detail.message ? data.detail.message : ''
+      const fieldSummary = validationErrors
+        .map((item) => {
+          const field = item?.field_path || '$'
+          const expected = item?.expected || item?.error_type || 'invalid value'
+          return `${field}: ${expected}`
+        })
+        .join('; ')
+      message = [baseMsg, fieldSummary].filter(Boolean).join(' — ')
+    } else if (typeof data.detail === 'string') {
+      message = data.detail
+    }
+    const err = new Error(message || `Request failed (${response.status}).`)
     err.status = response.status
+    err.validationErrors = validationErrors
     throw err
   }
   return data
