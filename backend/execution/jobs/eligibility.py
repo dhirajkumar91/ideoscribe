@@ -13,8 +13,8 @@ from execution.sandbox.environment_preparer import parse_approved_requirements
 from execution.sandbox.security_policy import build_security_policy
 from execution.sandbox.synthetic_harness import is_synthetic_request
 from research_core.exceptions import AnalysisNotFoundError, ResearchInputValidationError
+from research_core.frameworks import canonical_framework, frameworks_compatible
 from research_core.schemas.execution import ExecutionRequestConfig
-from research_core.utils.frameworks import normalize_framework
 
 
 class ExecutionEligibilityError(ResearchInputValidationError):
@@ -109,7 +109,22 @@ def validate_execution_eligibility(
     # Every other run must name a locked dataset version and an approved split.
     dataset_version: dict[str, Any] | None = None
     dataset_split: dict[str, Any] | None = None
-    if not synthetic:
+    if synthetic:
+        if request.dataset_version_id:
+            dataset_version = repo.get_dataset_version(owner_id, request.dataset_version_id)
+            if dataset_version is None or dataset_version.get("project_id") != project_id:
+                raise ExecutionEligibilityError("Dataset version not found or belongs to a different research project.")
+            if not dataset_version.get("is_locked"):
+                raise ExecutionEligibilityError("Selected dataset version must be immutable (is_locked=True).")
+        if request.dataset_split_id:
+            dataset_split = repo.get_dataset_split(owner_id, request.dataset_split_id)
+            if dataset_split is None or dataset_split.get("project_id") != project_id:
+                raise ExecutionEligibilityError("Dataset split not found or belongs to a different project.")
+            if dataset_version and dataset_split.get("version_id") != dataset_version["id"]:
+                raise ExecutionEligibilityError("Dataset split does not match the selected dataset version.")
+            if dataset_split.get("status") != "approved" or not dataset_split.get("leakage_check_passed", True):
+                raise ExecutionEligibilityError("Dataset split must be approved and pass leakage validation.")
+    else:
         dataset_ver_id = request.dataset_version_id or code_project.get("dataset_version_id")
         if not dataset_ver_id:
             raise ExecutionEligibilityError(
@@ -145,11 +160,13 @@ def validate_execution_eligibility(
     if environment.get("validation_status") not in {"valid", "valid_with_warnings"}:
         raise ExecutionEligibilityError("Selected research environment has not passed validation.")
 
-    cp_fw = normalize_framework(code_project.get("framework"))
-    env_fw = normalize_framework(environment.get("framework"))
-    if env_fw and env_fw not in {"none", "all", cp_fw}:
+    cp_fw_raw = str(code_project.get("framework") or "").strip().lower()
+    env_fw_raw = str(environment.get("framework") or "").strip().lower()
+    cp_fw = canonical_framework(cp_fw_raw)
+    env_fw = canonical_framework(env_fw_raw)
+    if not frameworks_compatible(env_fw, cp_fw):
         raise ExecutionEligibilityError(
-            f"Environment framework '{env_fw}' is incompatible with code project framework '{cp_fw}'."
+            f"Environment framework '{env_fw_raw}' ({env_fw}) is incompatible with code project framework '{cp_fw_raw}' ({cp_fw})."
         )
 
     req_txt = str((code_version.get("files_snapshot") or {}).get("requirements.txt") or "")
@@ -180,8 +197,8 @@ def validate_execution_eligibility(
         "code_version_number": code_version["version_number"],
         "manifest_sha256": (code_version.get("manifest") or {}).get("manifest_sha256"),
         "verified_file_count": len(verified_files),
+        "execution_type": "synthetic" if synthetic else "training",
         "architecture_version_id": arch_version["id"],
-        "execution_type": "synthetic" if synthetic else "project_code",
         "dataset_version_id": dataset_version["id"] if dataset_version else None,
         "dataset_sha256": dataset_version["sha256"] if dataset_version else None,
         "dataset_split_id": dataset_split["id"] if dataset_split else None,

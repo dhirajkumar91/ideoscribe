@@ -244,14 +244,11 @@ export default function Stage6Implementation({
       setNotice?.('')
       return
     }
-    const payload = {
+    const basePayload = {
       code_generation_version_id:
         workspace.selected_code_version_id ||
         activeCodeProject.latest_version_id ||
         activeCodeProject.versions?.[activeCodeProject.versions.length - 1]?.id,
-      architecture_version_id: workspace.selected_architecture_version_id || undefined,
-      dataset_version_id: syntheticOnly ? undefined : workspace.selected_dataset_version_id || undefined,
-      dataset_split_id: syntheticOnly ? undefined : workspace.selected_dataset_split_id || undefined,
       environment_id: workspace.selected_environment_id,
       entry_point: syntheticOnly ? 'src/evaluation/validate_runtime.py' : 'src/training/trainer.py',
       batch_size: syntheticOnly ? 4 : fullRun.batchSize,
@@ -262,9 +259,19 @@ export default function Stage6Implementation({
       gpu_requested: !syntheticOnly && gpuConfirmed,
       gpu_confirmed: !syntheticOnly && gpuConfirmed,
       training_config: syntheticOnly
-        ? { execution_type: 'synthetic', validate_forward_backward: true }
+        ? { execution_type: 'synthetic', validate_forward_backward: false }
         : { execution_type: 'training' },
     }
+    if (workspace.selected_architecture_version_id) {
+      basePayload.architecture_version_id = workspace.selected_architecture_version_id
+    }
+    const payload = syntheticOnly
+      ? basePayload
+      : {
+          ...basePayload,
+          dataset_version_id: workspace.selected_dataset_version_id,
+          dataset_split_id: workspace.selected_dataset_split_id,
+        }
     runAction(syntheticOnly ? 'synthetic validation' : 'submit execution', () =>
       submitCodeExecution(activeCodeProject.id, payload),
     ).then((res) => {

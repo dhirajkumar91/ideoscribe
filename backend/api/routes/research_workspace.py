@@ -248,8 +248,10 @@ def analyze_project_paper(project_external_id: str, paper_id: str,
         repo.attach_report(project["id"], result.metadata.analysis_id, "paper_analysis")
         invalidate_project_context_cache(project["id"])
         return result.model_dump(mode="json")
-    except ResearchCoreError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        __import__("api.services.quick_tools", fromlist=["_raise_http"])._raise_http(exc)
 
 
 @router.post("/projects/{project_external_id}/gap-analysis")
@@ -325,8 +327,8 @@ def analyze_project_gaps(project_external_id: str, body: ProjectResearchRequest,
                 "persisted_gaps": persisted_gaps}
     except HTTPException:
         raise
-    except ResearchCoreError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        __import__("api.services.quick_tools", fromlist=["_raise_http"])._raise_http(exc)
 
 
 @router.post("/projects/{project_external_id}/comparison")
@@ -361,8 +363,8 @@ def compare_project_papers(project_external_id: str, body: ProjectResearchReques
         return result.model_dump(mode="json")
     except HTTPException:
         raise
-    except ResearchCoreError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        __import__("api.services.quick_tools", fromlist=["_raise_http"])._raise_http(exc)
 
 
 @router.get("/projects/{project_external_id}/reports")

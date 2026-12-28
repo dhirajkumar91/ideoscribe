@@ -141,3 +141,230 @@ export function deriveArchitectureReadiness(design, codeProjects = [], execution
           : 'spec_only',
   }
 }
+
+function _sortNewestFirst(items = []) {
+  return items
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const ta = a.item?.created_at ? Date.parse(a.item.created_at) : NaN
+      const tb = b.item?.created_at ? Date.parse(b.item.created_at) : NaN
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta
+      const va = Number(a.item?.version_number)
+      const vb = Number(b.item?.version_number)
+      if (Number.isFinite(va) && Number.isFinite(vb) && va !== vb) return vb - va
+      return b.idx - a.idx
+    })
+    .map(({ item }) => item)
+}
+
+function _belongsToProject(item, projectId) {
+  if (!item) return false
+  if (!projectId || !item.project_id) return true
+  return String(item.project_id) === String(projectId)
+}
+
+function _isCodeVersionValid(version, codeProject) {
+  if (!version?.id || !codeProject?.id) return { ok: false, reason: 'Code generation version is missing.' }
+  if (version.code_project_id && String(version.code_project_id) !== String(codeProject.id)) {
+    return {
+      ok: false,
+      reason: `Selected code version (${version.id.slice(0, 8)}) belongs to a different code project.`,
+    }
+  }
+  if (version.status === 'proposed' || version.is_approved === false) {
+    return {
+      ok: false,
+      reason: `Code version v${version.version_number || '?'} on "${codeProject.name || codeProject.id.slice(0, 8)}" is not approved.`,
+    }
+  }
+  const vr = version.validation_report
+  if (vr && typeof vr === 'object' && Object.keys(vr).length > 0) {
+    if (vr.valid === false || (Array.isArray(vr.errors) && vr.errors.length > 0)) {
+      return {
+        ok: false,
+        reason: `Code version v${version.version_number || '?'} failed static validation.`,
+      }
+    }
+  } else if (['invalid', 'failed'].includes(String(codeProject.validation_status || '').toLowerCase())) {
+    return {
+      ok: false,
+      reason: `Code project "${codeProject.name || codeProject.id.slice(0, 8)}" failed static validation.`,
+    }
+  }
+  return { ok: true, reason: '' }
+}
+
+/**
+ * Resolve consistent Stage 7 experiment bindings from workspace selections.
+ * Never combines a code project ID from one project with a code version ID from another.
+ */
+export function resolveStage7ExperimentBinding({
+  workspace = null,
+  approvedModels = [],
+  approvedCodeProjects = [],
+  allCodeProjects = null,
+} = {}) {
+  const projectId = workspace?.project_id || null
+  const warnings = []
+  let error = ''
+
+  // 1. Model design: prefer workspace.selected_model_design_id (must belong to project & be approved)
+  const eligibleModels = approvedModels.filter(
+    (m) => m?.review_status === 'approved' && _belongsToProject(m, projectId),
+  )
+  let modelDesign = null
+  if (workspace?.selected_model_design_id) {
+    modelDesign = eligibleModels.find((m) => m.id === workspace.selected_model_design_id) || null
+    if (!modelDesign && eligibleModels.length > 0) {
+      warnings.push('Workspace selected model design is unavailable or unapproved; falling back to the newest approved model design.')
+    }
+  }
+  if (!modelDesign) {
+    modelDesign = _sortNewestFirst(eligibleModels)[0] || null
+  }
+
+  let architectureVersionId = null
+  if (modelDesign) {
+    const modelVersions = Array.isArray(modelDesign.versions) ? modelDesign.versions : []
+    if (workspace?.selected_architecture_version_id) {
+      const matchedArch = modelVersions.find((v) => v.id === workspace.selected_architecture_version_id)
+      if (matchedArch || modelVersions.length === 0) {
+        architectureVersionId = workspace.selected_architecture_version_id
+      } else {
+        const newestArch = _sortNewestFirst(modelVersions)[0]
+        architectureVersionId = newestArch?.id || modelDesign.latest_version_id || null
+      }
+    } else {
+      const newestArch = _sortNewestFirst(modelVersions)[0]
+      architectureVersionId = newestArch?.id || modelDesign.latest_version_id || null
+    }
+  }
+
+  // 2. Code project: prefer workspace.selected_code_project_id; otherwise newest approved project with a valid approved version
+  const eligibleCodeProjects = approvedCodeProjects.filter(
+    (c) => c?.review_status === 'approved' && _belongsToProject(c, projectId),
+  )
+  const allProjectsPool = Array.isArray(allCodeProjects) && allCodeProjects.length > 0 ? allCodeProjects : approvedCodeProjects
+
+  const findNewestValidVersion = (cp) => {
+    const vers = _sortNewestFirst(Array.isArray(cp?.versions) ? cp.versions : [])
+    return vers.find((v) => _isCodeVersionValid(v, cp).ok) || null
+  }
+
+  let codeProject = null
+  let usedProjectFallback = false
+  if (workspace?.selected_code_project_id) {
+    const selected = eligibleCodeProjects.find((c) => c.id === workspace.selected_code_project_id) || null
+    if (selected) {
+      codeProject = selected
+    } else {
+      usedProjectFallback = true
+      warnings.push('Workspace selected code project is unavailable or unapproved; falling back to the newest approved code project.')
+    }
+  }
+  if (!codeProject) {
+    const newestFirst = _sortNewestFirst(eligibleCodeProjects)
+    codeProject = newestFirst.find((cp) => Boolean(findNewestValidVersion(cp))) || newestFirst[0] || null
+  }
+
+  // 3. Code version: resolved STRICTLY from the selected codeProject
+  let codeVersion = null
+  if (codeProject) {
+    const projectVersions = Array.isArray(codeProject.versions) ? codeProject.versions : []
+    const wsVersionId = workspace?.selected_code_version_id || null
+
+    if (wsVersionId) {
+      const inSelectedProject = projectVersions.find((v) => v.id === wsVersionId) || null
+      if (inSelectedProject) {
+        const check = _isCodeVersionValid(inSelectedProject, codeProject)
+        if (check.ok) {
+          codeVersion = inSelectedProject
+        } else {
+          error = check.reason
+        }
+      } else {
+        // Check whether workspace.selected_code_version_id belongs to a DIFFERENT code project
+        const owningProject = allProjectsPool.find(
+          (cp) => cp.id !== codeProject.id && Array.isArray(cp.versions) && cp.versions.some((v) => v.id === wsVersionId),
+        )
+        if (owningProject) {
+          if (usedProjectFallback) {
+            error = `Workspace selected code project is unavailable/unapproved, and selected version (${wsVersionId.slice(0, 8)}) belongs to a different project (${owningProject.id.slice(0, 8)}). Approve a matching code project and version in Stage 6.`
+          } else {
+            error = `Selected code version (${wsVersionId.slice(0, 8)}) belongs to a different code project (${owningProject.id.slice(0, 8)}) than "${codeProject.name || codeProject.id.slice(0, 8)}". Select a matching project and version in Stage 6.`
+          }
+        } else if (projectVersions.length > 0) {
+          error = `Selected code version (${wsVersionId.slice(0, 8)}) was not found in "${codeProject.name || codeProject.id.slice(0, 8)}".`
+        } else if (codeProject.latest_version_id && codeProject.latest_version_id === wsVersionId) {
+          codeVersion = { id: wsVersionId, code_project_id: codeProject.id, is_approved: true }
+        } else {
+          error = `Selected code version (${wsVersionId.slice(0, 8)}) does not match the selected code project.`
+        }
+      }
+    } else {
+      const newestValid = findNewestValidVersion(codeProject)
+      if (newestValid) {
+        codeVersion = newestValid
+      } else if (projectVersions.length > 0) {
+        const firstCheck = _isCodeVersionValid(_sortNewestFirst(projectVersions)[0], codeProject)
+        error = firstCheck.reason || 'Selected code project has no approved version that passed static validation.'
+      } else if (codeProject.latest_version_id) {
+        const syntheticVer = {
+          id: codeProject.latest_version_id,
+          code_project_id: codeProject.id,
+          is_approved: codeProject.review_status === 'approved',
+        }
+        const check = _isCodeVersionValid(syntheticVer, codeProject)
+        if (check.ok) {
+          codeVersion = syntheticVer
+        } else {
+          error = check.reason
+        }
+      } else {
+        error = 'Selected code project has no available approved code generation version.'
+      }
+    }
+  } else {
+    error = 'No approved code project is available for this research project.'
+  }
+
+  // Final consistency guard: never allow mismatched project/version pair
+  if (!error && codeProject && codeVersion?.code_project_id && String(codeVersion.code_project_id) !== String(codeProject.id)) {
+    error = 'Resolved code project and code generation version do not match.'
+  }
+
+  return {
+    modelDesign,
+    architectureVersionId,
+    codeProject,
+    codeVersion,
+    warnings,
+    error,
+    valid: Boolean(!error && modelDesign && codeProject && codeVersion?.id),
+  }
+}
+
+/**
+ * Build the strict ExperimentRunSubmitInput payload for Stage 7 run dispatch.
+ * Never emits top-level `execution_type`; backend derives it from the persisted config snapshot.
+ */
+export function buildExperimentRunDispatchPayload(
+  experiment,
+  {
+    approvedForExecution = false,
+    gpuConfirmed = false,
+    notes = '',
+    executionOverrides = {},
+  } = {},
+) {
+  return {
+    config_version_id: experiment?.current_config_version_id || null,
+    approved_for_execution: Boolean(approvedForExecution),
+    gpu_confirmed: Boolean(gpuConfirmed),
+    notes: typeof notes === 'string' ? notes.trim() : '',
+    execution_overrides:
+      executionOverrides && typeof executionOverrides === 'object' && !Array.isArray(executionOverrides)
+        ? { ...executionOverrides }
+        : {},
+  }
+}

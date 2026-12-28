@@ -13,6 +13,7 @@ from research_core.adapters.pdf_adapter import PDFAdapter
 from research_core.config import PlatformSettings
 from research_core.exceptions import ResearchCoreError
 from research_core.providers.llm.gemini import create_research_provider
+from research_core.providers.llm.routed_provider import get_routed_llm_provider
 from research_core.schemas.research_gap import ResearchGapConfig
 from research_core.services.comparison import ComparisonService
 from research_core.services.gap_analysis import GapAnalysisService
@@ -50,12 +51,34 @@ def _prepare_collection(files, minimum_count):
 
 def _services(*, model_override: str | None = None):
     settings = PlatformSettings.from_env()
-    provider = create_research_provider(model_override=model_override, requires_tool_calling=True)
+    if model_override:
+        paper_provider = create_research_provider(model_override=model_override, requires_tool_calling=True)
+        gap_provider = paper_provider
+        comparison_provider = paper_provider
+    else:
+        paper_provider = get_routed_llm_provider(
+            role="paper_analyst",
+            requires_structured_output=True,
+            requires_tool_calling=False,
+            max_output_tokens=4096,
+        )
+        gap_provider = get_routed_llm_provider(
+            role="gap_researcher",
+            requires_structured_output=True,
+            requires_tool_calling=False,
+            max_output_tokens=12288,
+        )
+        comparison_provider = get_routed_llm_provider(
+            role="cross_paper_analyst",
+            requires_structured_output=True,
+            requires_tool_calling=False,
+            max_output_tokens=8192,
+        )
     repository = create_research_repository()
     pdf_adapter = PDFAdapter(settings.storage.upload_temp_dir, settings.storage.max_pdf_bytes)
-    paper_service = PaperAnalysisService(provider, pdf_adapter, repository)
-    gap_service = GapAnalysisService(provider, repository)
-    comparison_service = ComparisonService(provider, repository)
+    paper_service = PaperAnalysisService(paper_provider, pdf_adapter, repository)
+    gap_service = GapAnalysisService(gap_provider, repository)
+    comparison_service = ComparisonService(comparison_provider, repository)
     workflow = ResearchWorkflowService(paper_service, gap_service)
     return repository, paper_service, gap_service, comparison_service, workflow
 
@@ -76,13 +99,75 @@ def _raise_http(error):
     if isinstance(error, HTTPException):
         raise error
     if isinstance(error, ResearchCoreError):
-        status = 422 if type(error).__name__ in {
-            "DocumentValidationError", "ResearchInputValidationError", "InsufficientAnalysisInputError"
-        } else 502
-        raise HTTPException(status_code=status, detail=str(error)) from error
+        etype = type(error).__name__
+        if etype in {"DocumentValidationError", "ResearchInputValidationError", "InsufficientAnalysisInputError"}:
+            msg = str(error)
+            status = 413 if "byte limit" in msg.lower() or "size limit" in msg.lower() or "exceeds the" in msg.lower() else 422
+            raise HTTPException(status_code=status, detail=msg) from error
+        if etype == "ProviderConfigurationError":
+            raise HTTPException(
+                status_code=503,
+                detail=f"No compatible AI model is currently available for this request. {error}",
+            ) from error
+        if etype == "ProviderGenerationError":
+            diag = getattr(error, "diagnostics", None) or {}
+            corr = getattr(error, "correlation_id", None) or str(uuid4())
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "message": str(error),
+                    "error_type": etype,
+                    "category": diag.get("provider_error_classification") or "provider_generation_failed",
+                    "correlation_id": corr,
+                },
+            ) from error
+        if etype == "AnalysisParsingError":
+            corr = str(uuid4())
+            issues = list(getattr(error, "validation_errors", None) or [])
+            safe_issues = [
+                {
+                    "field_path": str(item.get("field_path", "$")),
+                    "error_type": str(item.get("error_type", "validation_error")),
+                    "expected": str(item.get("expected", "")),
+                }
+                for item in issues[:20]
+                if isinstance(item, dict)
+            ]
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "message": str(error),
+                    "error_type": etype,
+                    "category": getattr(error, "error_category", None) or "schema_validation",
+                    "retry_attempted": bool(getattr(error, "retry_attempted", False)),
+                    "validation_errors": safe_issues,
+                    "correlation_id": corr,
+                },
+            ) from error
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    if hasattr(error, "category") and hasattr(error, "retryable"):
+        corr = str(uuid4())
+        logger.warning(
+            "Provider failure in Quick Tools correlation_id=%s category=%s provider=%s",
+            corr,
+            getattr(error, "category", "unknown"),
+            getattr(error, "provider", "unknown"),
+        )
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": str(error),
+                "error_type": type(error).__name__,
+                "category": getattr(error, "category", "provider_error"),
+                "correlation_id": corr,
+            },
+        ) from error
     correlation_id = str(uuid4())
     logger.exception("Unexpected Quick Tools failure correlation_id=%s", correlation_id)
-    raise HTTPException(status_code=502, detail=f"Research analysis could not be completed. Reference: {correlation_id}") from error
+    raise HTTPException(
+        status_code=500,
+        detail=f"An unexpected error occurred during research analysis. Reference: {correlation_id}",
+    ) from error
 
 
 def analyze_paper(filename, content):

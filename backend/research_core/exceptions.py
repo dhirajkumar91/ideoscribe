@@ -25,10 +25,11 @@ class ProviderGenerationError(ResearchCoreError):
 class AnalysisParsingError(ResearchCoreError):
     """Provider output was not valid JSON or did not match its schema."""
 
-    def __init__(self, message: str, *, validation_errors=None, retry_attempted: bool = False):
+    def __init__(self, message: str, *, validation_errors=None, retry_attempted: bool = False, error_category: str | None = None):
         super().__init__(message)
         self.validation_errors = validation_errors or []
         self.retry_attempted = retry_attempted
+        self.error_category = error_category
 
 
 class ResearchInputValidationError(ResearchCoreError):

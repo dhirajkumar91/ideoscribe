@@ -23,7 +23,7 @@ _DIRECT_SYSTEM_INSTRUCTION = (
     "Answer directly without inventing citations, paper analyses, or experimental results."
 )
 
-_NON_RETRYABLE_DIRECT = {"authentication_failed", "invalid_request"}
+_NON_RETRYABLE_DIRECT = {"invalid_request"}
 
 
 def _build_direct_prompt(

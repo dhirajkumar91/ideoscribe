@@ -28,7 +28,6 @@ _ESCALATABLE_REASONS = {
 }
 
 _NON_FALLBACK_CATEGORIES = {
-    "authentication_failed",
     "invalid_request",
 }
 
@@ -236,13 +235,15 @@ class RoleBasedModelRouter:
             )
         max_attempts = 1 + max(0, self._registry.settings.gateway.max_provider_fallbacks)
         chosen_candidates = list(candidates[:max_attempts])
-        if self._registry.settings.agents.enable_provider_fallback and max_attempts > 1:
+        if self._registry.settings.agents.enable_provider_fallback:
             seen_providers = {c.provider for c in chosen_candidates}
             for extra in candidates[max_attempts:]:
                 if extra.provider not in seen_providers:
                     chosen_candidates.append(extra)
                     seen_providers.add(extra.provider)
-                    break
+                    # Always allow reaching distinct backup providers (including Gemini) cleanly.
+                    if len(chosen_candidates) >= max_attempts + 2:
+                        break
 
         out: list[ModelSelection] = []
         for idx, cand in enumerate(chosen_candidates):
@@ -320,8 +321,9 @@ class RoleBasedModelRouter:
 
         max_attempts = 1 + max(0, self._registry.settings.gateway.max_provider_fallbacks)
         last_error: Exception | None = None
+        attempts_trace: list[dict[str, Any]] = []
 
-        for cand in candidates[:max_attempts]:
+        for idx, cand in enumerate(chosen_candidates_for_sync := (candidates[: max_attempts + 2] if self._registry.settings.agents.enable_provider_fallback else candidates[:max_attempts])):
             prov = self._registry.create_provider(
                 cand.provider,
                 model=cand.model,
@@ -340,6 +342,9 @@ class RoleBasedModelRouter:
                 estimated_token_budget=cand.capabilities.context_window,
                 fallback_candidates=[],
             )
+            self._registry.health_tracker.record_router_metric("attempts", 1)
+            if idx > 0:
+                self._registry.health_tracker.record_router_metric("fallbacks", 1)
             try:
                 resp = prov.generate(
                     prompt,
@@ -348,10 +353,13 @@ class RoleBasedModelRouter:
                     response_mime_type=response_mime_type,
                     response_schema=response_schema,
                 )
+                self._registry.health_tracker.record_router_metric("successes", 1)
                 return resp, sel
             except ClassifiedProviderError as exc:
                 last_error = exc
+                attempts_trace.append({"provider": cand.provider, "model": cand.model, "category": exc.category})
                 if exc.category in _NON_FALLBACK_CATEGORIES:
+                    self._registry.health_tracker.record_router_metric("failures", 1)
                     raise
                 logger.warning(
                     "Model fallback triggered role=%s failed=%s:%s category=%s",
@@ -363,6 +371,7 @@ class RoleBasedModelRouter:
                 continue
             except Exception as exc:
                 last_error = exc
+                attempts_trace.append({"provider": cand.provider, "model": cand.model, "category": type(exc).__name__})
                 logger.warning(
                     "Model fallback triggered role=%s failed=%s:%s error=%s",
                     role,
@@ -372,5 +381,6 @@ class RoleBasedModelRouter:
                 )
                 continue
 
+        self._registry.health_tracker.record_router_metric("failures", 1)
         assert last_error is not None
         raise last_error

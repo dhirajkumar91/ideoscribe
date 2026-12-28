@@ -200,9 +200,16 @@ Return ONLY valid JSON matching this structure:
 {
   "research_domain": "",
   "configuration_applied": {
-    "selected_dimensions": [],
-    "multi_dimensional_enabled": true,
-    "multi_dimensional_strategy": "automatic",
+    "gap_discovery": {
+      "enabled": true,
+      "dimensions": [],
+      "selection_mode": "all"
+    },
+    "multi_dimensional_investigation": {
+      "enabled": true,
+      "strategy": "automatic",
+      "combinations": []
+    },
     "minimum_gap_target": 4
   },
   "cross_paper_comparison": {
@@ -248,7 +255,13 @@ Return ONLY valid JSON matching this structure:
       "relationship_observed": "",
       "gap_description": "",
       "supporting_papers": [],
-      "evidence": [],
+      "evidence": [
+        {
+          "paper": "",
+          "observation": "",
+          "page_or_section": ""
+        }
+      ],
       "gap_origin": "cross_paper_inference | hypothesis | contradictory_findings",
       "confidence": "low | medium | high",
       "causality_status": "directly_tested | association_only | hypothesis"

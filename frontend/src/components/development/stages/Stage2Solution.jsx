@@ -87,11 +87,18 @@ export default function Stage2Solution({
   const [formOpen, setFormOpen] = useState(false)
 
   const [title, setTitle] = useState('')
+  const [researchProblem, setResearchProblem] = useState('')
   const [approach, setApproach] = useState('')
   const [reasoning, setReasoning] = useState('')
   const [advantages, setAdvantages] = useState('')
   const [limitations, setLimitations] = useState('')
   const [compute, setCompute] = useState('Single workstation CPU or 1x GPU')
+
+  const defaultResearchProblem = useMemo(
+    () => (snapMeta.description || snapMeta.title || '').trim().slice(0, 4000),
+    [snapMeta.description, snapMeta.title],
+  )
+  const effectiveResearchProblem = researchProblem.trim() || defaultResearchProblem
 
   const [compareOpen, setCompareOpen] = useState(false)
   const [editTarget, setEditTarget] = useState(null)
@@ -150,6 +157,10 @@ export default function Stage2Solution({
   const handleCreateManual = (e) => {
     e.preventDefault()
     if (!effectiveHypId) return
+    if (!effectiveResearchProblem) {
+      setNotice?.('Please enter a research problem statement before saving the solution proposal.')
+      return
+    }
     runAction('create solution', () =>
       createWorkspaceSolutions(workspace.id, {
         mode: 'manual',
@@ -157,7 +168,7 @@ export default function Stage2Solution({
         title: title.trim(),
         model_strategy: strategy,
         pretrained_justification: justification.trim(),
-        research_problem: snapMeta.description,
+        research_problem: effectiveResearchProblem,
         proposed_approach: approach.trim(),
         technical_reasoning: reasoning.trim(),
         expected_advantages: splitLines(advantages),
@@ -167,6 +178,7 @@ export default function Stage2Solution({
     ).then((res) => {
       if (res) {
         setTitle('')
+        setResearchProblem('')
         setApproach('')
         setReasoning('')
         setAdvantages('')
@@ -328,15 +340,21 @@ export default function Stage2Solution({
                   <form onSubmit={handleCreateManual} className="ws-card-inset grid gap-3 p-4 @2xl:grid-cols-2">
                     <label className="space-y-1 @2xl:col-span-2">
                       <span className="ws-label">Solution Title *</span>
-                      <input required value={title} onChange={(e) => setTitle(e.target.value)} className="ws-input text-xs" placeholder="e.g., Learnable Scattering + Sparse Cross-Attention Network" />
+                      <input required maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} className="ws-input text-xs" placeholder="e.g., Learnable Scattering + Sparse Cross-Attention Network" />
                     </label>
+                    {!defaultResearchProblem && (
+                      <label className="space-y-1 md:col-span-2">
+                        <span className="ws-label">Research Problem *</span>
+                        <textarea required maxLength={4000} rows={2} value={researchProblem} onChange={(e) => setResearchProblem(e.target.value)} className="ws-textarea text-xs" placeholder="State the verified research problem this solution addresses..." />
+                      </label>
+                    )}
                     <label className="space-y-1">
                       <span className="ws-label">Proposed Technical Approach *</span>
-                      <textarea required rows={3} value={approach} onChange={(e) => setApproach(e.target.value)} className="ws-textarea text-xs" placeholder="Describe architecture components, feature pipeline, and training objective..." />
+                      <textarea required maxLength={6000} rows={3} value={approach} onChange={(e) => setApproach(e.target.value)} className="ws-textarea text-xs" placeholder="Describe architecture components, feature pipeline, and training objective..." />
                     </label>
                     <label className="space-y-1">
                       <span className="ws-label">Technical Reasoning *</span>
-                      <textarea required rows={3} value={reasoning} onChange={(e) => setReasoning(e.target.value)} className="ws-textarea text-xs" placeholder="Why this directly resolves the gap identified in the snapshot..." />
+                      <textarea required maxLength={6000} rows={3} value={reasoning} onChange={(e) => setReasoning(e.target.value)} className="ws-textarea text-xs" placeholder="Why this directly resolves the gap identified in the snapshot..." />
                     </label>
                     <label className="space-y-1">
                       <span className="ws-label">Expected Advantages (one per line)</span>

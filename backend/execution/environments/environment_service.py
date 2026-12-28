@@ -18,6 +18,7 @@ from research_core.exceptions import (
     AnalysisNotFoundError,
     ResearchInputValidationError,
 )
+from research_core.frameworks import canonical_framework
 from research_core.ownership import (
     OwnershipContext,
     OwnershipViolationError,
@@ -177,8 +178,9 @@ class ResearchEnvironmentService:
         )
         validation = detection["validation"]
         selected_fw = (framework or detection["recommended_setup"]["recommended_framework"] or "none").strip().lower()
-        fw_alias = {"pytorch": "torch", "tf": "tensorflow"}.get(selected_fw, selected_fw)
-        fw_ver = (detection["frameworks"].get(fw_alias) or {}).get("version")
+        canonical_fw = canonical_framework(selected_fw) or "none"
+        detector_key = {"pytorch": "torch"}.get(canonical_fw, canonical_fw)
+        fw_ver = (detection["frameworks"].get(detector_key) or {}).get("version")
 
         storage_paths = {role: info["path"] for role, info in detection["storage"]["paths"].items()}
 
@@ -189,7 +191,7 @@ class ResearchEnvironmentService:
             "operating_system": f"{detection['machine']['os_name']} {detection['machine']['os_release']}".strip(),
             "python_executable": detection["python_environment"]["current_executable"],
             "python_version": detection["python_environment"]["current_version"],
-            "framework": fw_alias or "none",
+            "framework": canonical_fw,
             "framework_version": fw_ver,
             "compute_provider": compute_provider,
             "device_type": device_type.strip().lower(),

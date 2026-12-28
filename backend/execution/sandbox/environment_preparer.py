@@ -8,6 +8,7 @@ from typing import Any
 
 from execution.sandbox.base import SandboxExecutor
 from research_core.exceptions import ResearchInputValidationError
+from research_core.frameworks import canonical_framework
 
 # Strictly allowlisted reproducible base images (researchers cannot supply arbitrary images)
 APPROVED_BASE_IMAGES: dict[str, dict[str, str]] = {
@@ -33,7 +34,7 @@ _BLOCKED_REQUIREMENT_MARKERS = ("git+", "http://", "https://", "file://", "-e ",
 
 
 def resolve_approved_base_image(*, framework: str, gpu_requested: bool) -> str:
-    fw = str(framework or "pytorch").strip().lower()
+    fw = canonical_framework(framework or "pytorch")
     if fw not in APPROVED_BASE_IMAGES:
         raise ResearchInputValidationError(f"Unsupported execution framework '{framework}'.")
     tier = "gpu" if gpu_requested else "cpu"
@@ -90,7 +91,8 @@ def prepare_execution_environment(
     cached_image: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve approved image + dependencies cleanly, reusing cached builds when available."""
-    base_image = resolve_approved_base_image(framework=framework, gpu_requested=gpu_requested)
+    fw_canon = canonical_framework(framework) or "pytorch"
+    base_image = resolve_approved_base_image(framework=fw_canon, gpu_requested=gpu_requested)
     approved_deps = parse_approved_requirements(requirements_txt, dependency_policy=dependency_policy)
     dep_hash = compute_environment_cache_key(
         environment_id=str(environment["id"]),
@@ -108,7 +110,7 @@ def prepare_execution_environment(
             "prep_log": f"Reused cached environment image {cached_image['image_tag']}.",
         }
 
-    tag = f"topicdoc-exec-{framework.lower()}:{dep_hash[:12]}"
+    tag = f"topicdoc-exec-{fw_canon}:{dep_hash[:12]}"
     prepared = executor.prepare_environment(
         image_spec={
             "base_image": base_image,

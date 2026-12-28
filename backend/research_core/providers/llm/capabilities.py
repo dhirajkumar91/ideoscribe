@@ -23,6 +23,7 @@ class ModelCapabilities:
     provider: str = ""
     model: str = ""
     free_tier_eligible: bool = True
+    supports_json_schema: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -60,6 +61,7 @@ _CAPABILITIES: dict[tuple[str, str], ModelCapabilities] = {
         provider="groq",
         model="openai/gpt-oss-120b",
         free_tier_eligible=True,
+        supports_json_schema=True,
     ),
     ("sambanova", "gpt-oss-120b"): ModelCapabilities(
         context_window=131_072,
@@ -88,6 +90,7 @@ _CAPABILITIES: dict[tuple[str, str], ModelCapabilities] = {
         provider="gemini",
         model="gemini-3.8-flash",
         free_tier_eligible=True,
+        supports_json_schema=True,
     ),
     ("gemini", "gemini-3.5-flash-lite"): ModelCapabilities(
         context_window=1_048_576,
@@ -102,6 +105,7 @@ _CAPABILITIES: dict[tuple[str, str], ModelCapabilities] = {
         provider="gemini",
         model="gemini-3.5-flash-lite",
         free_tier_eligible=True,
+        supports_json_schema=True,
     ),
     ("gemini", "gemini-2.5-flash"): ModelCapabilities(
         context_window=1_048_576,
@@ -116,6 +120,7 @@ _CAPABILITIES: dict[tuple[str, str], ModelCapabilities] = {
         provider="gemini",
         model="gemini-2.5-flash",
         free_tier_eligible=True,
+        supports_json_schema=True,
     ),
     ("gemini", "gemini-2.5-pro"): ModelCapabilities(
         context_window=2_097_152,
@@ -130,6 +135,7 @@ _CAPABILITIES: dict[tuple[str, str], ModelCapabilities] = {
         provider="gemini",
         model="gemini-2.5-pro",
         free_tier_eligible=True,
+        supports_json_schema=True,
     ),
 }
 

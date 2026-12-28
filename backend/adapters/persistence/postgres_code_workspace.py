@@ -186,6 +186,8 @@ class PostgresCodeWorkspaceRepository:
                 return None
             return {
                 "id": str(row.id),
+                "project_id": str(row.project_id),
+                "owner_id": row.owner_id,
                 "storage_uri": row.storage_uri,
                 "sha256": row.sha256,
             }
@@ -205,6 +207,8 @@ class PostgresCodeWorkspaceRepository:
                 return None
             return {
                 "id": str(row.id),
+                "version_id": str(row.version_id),
+                "project_id": str(row.project_id),
                 "status": row.status,
                 "random_seed": row.random_seed,
                 "split_assignments": row.split_assignments or {},
@@ -229,6 +233,8 @@ class PostgresCodeWorkspaceRepository:
                 return None
             return {
                 "id": str(row.id),
+                "version_id": str(row.version_id),
+                "project_id": str(row.project_id),
                 "status": row.status,
                 "random_seed": row.random_seed,
                 "split_assignments": row.split_assignments or {},

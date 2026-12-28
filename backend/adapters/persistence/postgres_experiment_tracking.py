@@ -260,6 +260,31 @@ class PostgresExperimentTrackingRepository:
                 return None
             return {
                 "id": str(row.id),
+                "code_project_id": str(row.code_project_id),
+                "project_id": str(row.project_id),
+                "status": row.status,
+                "is_approved": bool(row.is_approved),
+                "manifest": row.manifest or {},
+                "files_snapshot": row.files_snapshot or {},
+                "validation_report": row.validation_report or {},
+            }
+
+    def get_code_version_by_id(self, owner_id: str, version_id: str) -> dict[str, Any] | None:
+        vid = _maybe_uuid(version_id)
+        if vid is None:
+            return None
+        with self._session_factory() as session:
+            row = session.scalar(
+                select(CodeGenerationVersion).where(
+                    CodeGenerationVersion.owner_id == owner_id,
+                    CodeGenerationVersion.id == vid,
+                )
+            )
+            if row is None:
+                return None
+            return {
+                "id": str(row.id),
+                "code_project_id": str(row.code_project_id),
                 "project_id": str(row.project_id),
                 "status": row.status,
                 "is_approved": bool(row.is_approved),

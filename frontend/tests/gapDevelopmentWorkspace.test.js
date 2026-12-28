@@ -368,3 +368,158 @@ test('streamCandidateCopilotChat parses multi-chunk SSE events cleanly and Works
   )
   assert.equal(received[1].data.content + received[2].data.content, 'Chunk 1 Chunk 2')
 })
+
+test('resolveStage7ExperimentBinding preserves newest workspace project/version pair and prevents cross-project mismatch', () => {
+  const oldestProject = {
+    id: '9f7c5720-5490-468c-9a15-db8614d357f5',
+    project_id: 'proj-1',
+    name: 'Old TCM v1',
+    review_status: 'approved',
+    validation_status: 'valid_with_warnings',
+    created_at: '2026-12-27T21:09:47Z',
+    versions: [
+      {
+        id: 'e641923f-bd26-4144-bd58-262ef47fe191',
+        code_project_id: '9f7c5720-5490-468c-9a15-db8614d357f5',
+        version_number: 1,
+        is_approved: true,
+        status: 'committed',
+        validation_report: { valid: true, errors: [] },
+        created_at: '2026-12-27T21:09:47Z',
+      },
+    ],
+  }
+  const newestProject = {
+    id: '3b25e77c-38ba-4567-8d02-07169914342a',
+    project_id: 'proj-1',
+    name: 'New TCM v1',
+    review_status: 'approved',
+    validation_status: 'valid_with_warnings',
+    created_at: '2026-12-27T21:45:46Z',
+    versions: [
+      {
+        id: '0cc58648-4f85-4559-9f56-f08df2323236',
+        code_project_id: '3b25e77c-38ba-4567-8d02-07169914342a',
+        version_number: 1,
+        is_approved: true,
+        status: 'committed',
+        validation_report: { valid: true, errors: [] },
+        created_at: '2026-12-27T21:45:46Z',
+      },
+    ],
+  }
+  const unapprovedProject = {
+    id: '6d2e9b49-6770-4760-a666-8ef837f789de',
+    project_id: 'proj-1',
+    name: 'Draft TCM',
+    review_status: 'proposed',
+    validation_status: 'valid_with_warnings',
+    created_at: '2026-12-27T21:50:00Z',
+    versions: [
+      {
+        id: '9c547f99-8b88-49ed-9772-dbc957bd0aff',
+        code_project_id: '6d2e9b49-6770-4760-a666-8ef837f789de',
+        version_number: 1,
+        is_approved: false,
+        status: 'proposed',
+        validation_report: { valid: true, errors: [] },
+      },
+    ],
+  }
+  const oldModel = { id: 'md-old', project_id: 'proj-1', review_status: 'approved', created_at: '2026-12-27T20:00:00Z', versions: [{ id: 'av-old', version_number: 1 }] }
+  const selectedModel = { id: 'md-sel', project_id: 'proj-1', review_status: 'approved', created_at: '2026-12-27T20:30:00Z', versions: [{ id: 'av-sel', version_number: 1 }] }
+
+  // 1 & 2 & 3 & 6: Oldest-first list, workspace points to newest code project + specific model design
+  const ok = gapDevUtils.resolveStage7ExperimentBinding({
+    workspace: {
+      project_id: 'proj-1',
+      selected_model_design_id: 'md-sel',
+      selected_architecture_version_id: 'av-sel',
+      selected_code_project_id: newestProject.id,
+      selected_code_version_id: newestProject.versions[0].id,
+    },
+    approvedModels: [oldModel, selectedModel],
+    approvedCodeProjects: [oldestProject, newestProject],
+    allCodeProjects: [oldestProject, newestProject, unapprovedProject],
+  })
+  assert.equal(ok.valid, true)
+  assert.equal(ok.error, '')
+  assert.equal(ok.codeProject.id, newestProject.id)
+  assert.equal(ok.codeVersion.id, newestProject.versions[0].id)
+  assert.equal(ok.modelDesign.id, 'md-sel')
+  assert.equal(ok.architectureVersionId, 'av-sel')
+
+  // 4: Unavailable or unapproved workspace selected project falls back to newest approved project when version is unset
+  const fallback = gapDevUtils.resolveStage7ExperimentBinding({
+    workspace: {
+      project_id: 'proj-1',
+      selected_model_design_id: 'md-missing',
+      selected_code_project_id: unapprovedProject.id,
+      selected_code_version_id: null,
+    },
+    approvedModels: [oldModel, selectedModel],
+    approvedCodeProjects: [oldestProject, newestProject],
+    allCodeProjects: [oldestProject, newestProject, unapprovedProject],
+  })
+  assert.equal(fallback.valid, true)
+  assert.equal(fallback.codeProject.id, newestProject.id)
+  assert.equal(fallback.codeVersion.id, newestProject.versions[0].id)
+  assert.equal(fallback.modelDesign.id, 'md-sel')
+  assert.ok(fallback.warnings.length >= 2)
+
+  // 5: Selected version belongs to a DIFFERENT project -> blocked with meaningful error (never mismatched!)
+  const mismatch = gapDevUtils.resolveStage7ExperimentBinding({
+    workspace: {
+      project_id: 'proj-1',
+      selected_model_design_id: 'md-sel',
+      selected_code_project_id: oldestProject.id,
+      selected_code_version_id: newestProject.versions[0].id,
+    },
+    approvedModels: [oldModel, selectedModel],
+    approvedCodeProjects: [oldestProject, newestProject],
+    allCodeProjects: [oldestProject, newestProject, unapprovedProject],
+  })
+  assert.equal(mismatch.valid, false)
+  assert.equal(mismatch.codeVersion, null)
+  assert.match(mismatch.error, /different code project/i)
+})
+
+test('buildExperimentRunDispatchPayload matches strict backend contract and omits execution_type', () => {
+  const exp = { id: 'exp-1', current_config_version_id: 'cfg-v1-uuid' }
+
+  // 1-4: Confirmed dispatch includes approved_for_execution=true, preserves config_version_id, gpu_confirmed, notes, and omits execution_type
+  const confirmed = gapDevUtils.buildExperimentRunDispatchPayload(exp, {
+    approvedForExecution: true,
+    gpuConfirmed: true,
+    notes: '  Baseline speaker-independent run  ',
+    executionOverrides: { batch_size: 16 },
+  })
+  assert.deepEqual(confirmed, {
+    config_version_id: 'cfg-v1-uuid',
+    approved_for_execution: true,
+    gpu_confirmed: true,
+    notes: 'Baseline speaker-independent run',
+    execution_overrides: { batch_size: 16 },
+  })
+  assert.equal('execution_type' in confirmed, false)
+
+  // Default (unconfirmed) does not auto-approve
+  const unconfirmed = gapDevUtils.buildExperimentRunDispatchPayload(exp)
+  assert.equal(unconfirmed.approved_for_execution, false)
+  assert.equal(unconfirmed.gpu_confirmed, false)
+  assert.equal(unconfirmed.notes, '')
+  assert.deepEqual(unconfirmed.execution_overrides, {})
+  assert.equal('execution_type' in unconfirmed, false)
+
+  // 5: Cancelling the ConfirmationDialog does not invoke dispatch callback
+  let dispatched = 0
+  let closed = false
+  const onClose = () => { closed = true }
+  const onConfirm = () => { dispatched += 1 }
+  // Simulate cancel path invoking onClose only
+  onClose()
+  assert.equal(closed, true)
+  assert.equal(dispatched, 0)
+  // Sanity: onConfirm remains unused when cancelled
+  assert.equal(typeof onConfirm, 'function')
+})

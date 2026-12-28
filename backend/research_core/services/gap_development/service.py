@@ -533,6 +533,7 @@ class GapDevelopmentService:
         *,
         domain_id: str = "general",
         strategies: list[str] | None = None,
+        pretrained_justification: str = "",
     ) -> dict[str, Any]:
         if self.provider is None:
             raise ResearchInputValidationError(
@@ -545,6 +546,7 @@ class GapDevelopmentService:
             HypothesisData.model_validate(hyp),
             domain_id=domain_id,
             strategies=strategies,
+            pretrained_justification=pretrained_justification,
             ownership_context=ctx,
         )
         saved_items: list[dict[str, Any]] = []
@@ -939,17 +941,76 @@ class GapDevelopmentService:
             raise ResearchInputValidationError("Locking the experiment plan needs a dataset version and a split.")
         if bool(dataset_version_id) != bool(dataset_split_id):
             raise ResearchInputValidationError("Choose both a dataset version and a split, or neither.")
+
+        # Verify approved model architecture linkage before locking Stage 5.
+        model_design_id = ws.get("selected_model_design_id")
+        if model_design_id:
+            design = self.model_repo.get_model_design(owner_id, str(model_design_id))
+            if design is None or design["project_id"] != bundle.project_id:
+                raise AnalysisNotFoundError("Selected model architecture was not found in this project.")
+            if design.get("review_status") != "approved":
+                raise ResearchInputValidationError(
+                    "Selected model architecture must be approved before locking the experiment plan."
+                )
+
         dver = split = None
         if dataset_version_id:
+            # Verify immutable dataset version belongs to this project.
             dver = self.dataset_repo.get_version(owner_id, dataset_version_id)
             if dver is None or dver["project_id"] != bundle.project_id:
                 raise AnalysisNotFoundError("Dataset version was not found in this project.")
+
+            # Verify split belongs to the selected version, is approved, and passed leakage checks.
             split = self.dataset_repo.get_split(owner_id, dataset_split_id)
             if split is None or split["project_id"] != bundle.project_id or split["version_id"] != dver["id"]:
                 raise ResearchInputValidationError("Dataset split does not belong to the selected dataset version.")
+            if split.get("status") != "approved":
+                raise ResearchInputValidationError(
+                    "Dataset split must be approved before locking the experiment plan."
+                )
+            if split.get("leakage_check_passed") is not True:
+                raise ResearchInputValidationError(
+                    "Dataset split failed leakage checks and cannot be used in an experiment plan."
+                )
+
+        # Verify compute environment ownership/project scope and explicit validation policy.
         env = self.env_repo.get(owner_id, environment_id)
-        if env is None or (env.get("project_id") and env["project_id"] != bundle.project_id):
+        if (
+            env is None
+            or env.get("owner_id") != owner_id
+            or (env.get("project_id") and env["project_id"] != bundle.project_id)
+        ):
             raise AnalysisNotFoundError("Research environment was not found for this project.")
+
+        env_status = str(env.get("validation_status") or "").strip().lower()
+        if env_status not in {"valid", "valid_with_warnings"}:
+            env_report = env.get("validation_report") or {}
+            env_errors = env_report.get("errors") or []
+            err_hint = f" ({len(env_errors)} blocking error(s))" if env_errors else ""
+            raise ResearchInputValidationError(
+                f"Research environment validation status '{env_status or 'unknown'}' is not eligible{err_hint}. "
+                "Resolve validation errors and re-validate before locking the experiment plan."
+            )
+        warning_count = len((env.get("validation_report") or {}).get("warnings") or [])
+
+        # Record previous selection clearly if overwriting an existing bound/completed plan.
+        prev_selection = {
+            "dataset_version_id": ws.get("selected_dataset_version_id"),
+            "dataset_split_id": ws.get("selected_dataset_split_id"),
+            "environment_id": ws.get("selected_environment_id"),
+            "model_design_id": model_design_id,
+        }
+        was_bound = any(
+            prev_selection.get(k) for k in ("dataset_version_id", "dataset_split_id", "environment_id")
+        )
+        new_dver_id = dver["id"] if dver is not None else prev_selection["dataset_version_id"]
+        new_split_id = split["id"] if split is not None else prev_selection["dataset_split_id"]
+        changed = (
+            prev_selection["dataset_version_id"] != new_dver_id
+            or prev_selection["dataset_split_id"] != new_split_id
+            or prev_selection["environment_id"] != env["id"]
+        )
+        action = "experiment_plan_updated" if (was_bound and changed) else "experiment_plan_saved"
 
         already_locked = (ws.get("stage_statuses") or {}).get("experiment_planning") == "completed"
         stage_patch: dict[str, str] = {
@@ -963,13 +1024,37 @@ class GapDevelopmentService:
             if ws["current_stage"] == "experiment_planning":
                 next_stage = "implementation"
 
-        selected_updates = {"selected_environment_id": env["id"]}
-        if dver is not None:
+        selected_updates: dict[str, Any] = {"selected_environment_id": env["id"]}
+        warn_suffix = f" ({warning_count} env warning(s))" if env_status == "valid_with_warnings" else ""
+        if dver is not None and split is not None:
             selected_updates["selected_dataset_version_id"] = dver["id"]
             selected_updates["selected_dataset_split_id"] = split["id"]
-            note = f"Bound dataset v{dver['version_number']}, split '{split['name']}', env '{env['environment_name']}'."
+            note = (
+                f"Bound dataset v{dver['version_number']} ({dver['id']}), "
+                f"split '{split['name']}' ({split['id']}), "
+                f"env '{env['environment_name']}' ({env['id']}, status={env_status}{warn_suffix})"
+                + (f", model {model_design_id}" if model_design_id else "")
+                + "."
+            )
         else:
-            note = f"Chose computer '{env['environment_name']}'."
+            note = f"Chose computer '{env['environment_name']}' ({env['id']}, status={env_status}{warn_suffix})."
+        history_entry = self._history(
+            action,
+            from_stage=ws["current_stage"],
+            to_stage=next_stage or "experiment_planning",
+            actor=owner_id,
+            note=note,
+        )
+        history_entry["bindings"] = {
+            "dataset_version_id": new_dver_id,
+            "dataset_split_id": new_split_id,
+            "environment_id": env["id"],
+            "model_design_id": model_design_id,
+            "environment_validation_status": env_status,
+            "environment_warning_count": warning_count,
+        }
+        if was_bound and changed:
+            history_entry["previous_bindings"] = prev_selection
 
         hydrated = self.repo.update_workspace_state(
             owner_id,
@@ -977,13 +1062,7 @@ class GapDevelopmentService:
             current_stage=next_stage,
             stage_statuses_patch=stage_patch,
             selected_updates=selected_updates,
-            history_entry=self._history(
-                "experiment_plan_saved",
-                from_stage=ws["current_stage"],
-                to_stage=next_stage or "experiment_planning",
-                actor=owner_id,
-                note=note,
-            ),
+            history_entry=history_entry,
         )
         return {"workspace": hydrated}
 
@@ -1012,6 +1091,7 @@ class GapDevelopmentService:
             owner_id=owner_id,
             model_design_id=model_design_id,
             project_name=project_name,
+            dataset_version_id=ws.get("selected_dataset_version_id"),
             dataset_split_id=dataset_split_id or ws.get("selected_dataset_split_id"),
             framework_version=framework_version,
         )

@@ -24,51 +24,82 @@ class RedisResearchCache:
 
     def __init__(self, client: Any | None = None, *, ttl_seconds: int | None = None) -> None:
         self.ttl_seconds = max(1, int(ttl_seconds or os.getenv("RESEARCH_CACHE_TTL_SECONDS", "3600")))
+        self._explicit_client = client
         self.client = client
         if self.client is None:
-            url = os.getenv("REDIS_URL", "").strip()
-            if url:
-                try:
-                    from redis import Redis
-                    self.client = Redis.from_url(url, decode_responses=True, socket_connect_timeout=0.5, socket_timeout=0.5)
-                except Exception as exc:
-                    logger.warning("Research Redis cache unavailable category=%s", type(exc).__name__)
+            try:
+                from research_core.redis_client import get_redis_manager
+
+                mgr = get_redis_manager()
+                self.client = mgr.get_client()
+            except Exception as exc:
+                logger.warning("Research Redis cache unavailable category=%s", type(exc).__name__)
+                self.client = None
+
+    def _active_client(self) -> Any | None:
+        if self._explicit_client is not None:
+            return self._explicit_client
+        try:
+            from research_core.redis_client import get_redis_manager
+
+            client = get_redis_manager().get_client()
+            self.client = client
+            return client
+        except Exception:
+            self.client = None
+            return None
 
     @property
     def enabled(self) -> bool:
-        return self.client is not None
+        return self._active_client() is not None
 
     def get(self, key: str) -> Any | None:
-        if self.client is None:
+        client = self._active_client()
+        if client is None:
             return None
         try:
-            payload = self.client.get(key)
+            payload = client.get(key)
             return json.loads(payload) if payload is not None else None
         except Exception as exc:
             logger.warning("Research Redis cache read failed category=%s", type(exc).__name__)
+            if self._explicit_client is None:
+                from research_core.redis_client import get_redis_manager
+
+                get_redis_manager().mark_operation_failure(exc)
             return None
 
     def set(self, key: str, value: Any) -> None:
-        if self.client is None:
+        client = self._active_client()
+        if client is None:
             return
         try:
-            self.client.set(key, json.dumps(value, ensure_ascii=False, separators=(",", ":")), ex=self.ttl_seconds)
+            client.set(key, json.dumps(value, ensure_ascii=False, separators=(",", ":")), ex=self.ttl_seconds)
         except Exception as exc:
             logger.warning("Research Redis cache write failed category=%s", type(exc).__name__)
+            if self._explicit_client is None:
+                from research_core.redis_client import get_redis_manager
+
+                get_redis_manager().mark_operation_failure(exc)
 
     def delete(self, key: str) -> None:
-        if self.client is None:
+        client = self._active_client()
+        if client is None:
             return
         try:
-            self.client.delete(key)
+            client.delete(key)
         except Exception as exc:
             logger.warning("Research Redis cache invalidation failed category=%s", type(exc).__name__)
+            if self._explicit_client is None:
+                from research_core.redis_client import get_redis_manager
+
+                get_redis_manager().mark_operation_failure(exc)
 
     @contextmanager
     def lock(self, key: str):
-        if self.client is None:
+        client = self._active_client()
+        if client is None:
             raise ConnectionError("Redis is not configured")
-        lock = self.client.lock(f"{key}:lock", timeout=180, blocking_timeout=120, thread_local=False)
+        lock = client.lock(f"{key}:lock", timeout=180, blocking_timeout=120, thread_local=False)
         acquired = lock.acquire()
         if not acquired:
             raise TimeoutError("Timed out waiting for an identical research operation")
@@ -164,27 +195,37 @@ class CachedAnalysisRepository:
     @contextmanager
     def generation_lock(self, identity: str):
         key = _cache_key("generation", identity)
+        cm = None
         if self.cache.enabled:
+            redis_cm = self.cache.lock(key)
             try:
-                with self.cache.lock(key):
-                    yield
-                return
+                redis_cm.__enter__()
             except TimeoutError:
                 raise
-            except ConnectionError:
+            except Exception as exc:
                 # A lost/unavailable Redis cache must not block research. The
                 # PostgreSQL adapter provides cross-process advisory locking.
-                logger.warning("Research cache lock unavailable; using PostgreSQL lock")
-            except Exception as exc:
-                logger.warning("Research cache lock failed category=%s; using PostgreSQL lock", type(exc).__name__)
-        lock = getattr(self.repository, "generation_lock", None)
-        if callable(lock):
-            with lock(identity):
-                yield
-        else:
-            # Non-PostgreSQL test/host repositories remain usable; their save
-            # contract is still responsible for durable idempotency.
+                logger.warning(
+                    "Research cache lock unavailable category=%s; using PostgreSQL lock",
+                    type(exc).__name__,
+                )
+            else:
+                cm = redis_cm
+        if cm is None:
+            pg_lock = getattr(self.repository, "generation_lock", None)
+            if callable(pg_lock):
+                cm = pg_lock(identity)
+                cm.__enter__()
+        if cm is None:
             yield
+            return
+        try:
+            yield
+        except BaseException as exc:
+            if not cm.__exit__(type(exc), exc, exc.__traceback__):
+                raise
+        else:
+            cm.__exit__(None, None, None)
 
 
 def build_cached_repository(repository: Any) -> CachedAnalysisRepository:

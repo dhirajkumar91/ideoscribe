@@ -1,20 +1,21 @@
-"""Quota manager and bounded concurrency guard for free-tier-safe multi-provider execution.
+"""Quota manager and bounded concurrency guard backed by shared Redis coordination.
 
 Coordinates RPM, RPD, TPM, TPD, header-reported remaining quotas separately from
-local estimates, cooldown windows on 429/daily quota exhaustion, and optional Redis
-backing (falling back safely to an in-process coordinator when Redis is absent;
-in-process limits apply per Python process only).
+local estimates, cooldown windows with authoritative vs estimated reset timestamps,
+and reuses the centralized RedisClientManager (degrading cleanly to local state).
 """
 
 from __future__ import annotations
 
+import json
 import logging
-import os
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
+
+from research_core.redis_client import get_redis_manager, model_cooldown_key, model_quota_key
 
 logger = logging.getLogger(__name__)
 
@@ -27,18 +28,18 @@ class ProviderQuotaState:
     estimated_rpd: int = 0
     estimated_tpm: int = 0
     estimated_tpd: int = 0
-    # Header-confirmed fields stay None unless actually returned by provider headers.
     confirmed_remaining_requests: int | None = None
     confirmed_remaining_tokens: int | None = None
     confirmed_reset_seconds: float | None = None
-    cooldown_until: float = 0.0
+    cooldown_until_epoch: float = 0.0
     cooldown_reason: str = ""
+    reset_is_authoritative: bool = False
     active_concurrency: int = 0
     max_concurrency: int = 2
 
 
 class ProviderQuotaManager:
-    """Thread-safe quota tracker & semaphore pool across LLM providers."""
+    """Thread-safe quota tracker & semaphore pool coordinated across workers via Redis."""
 
     def __init__(
         self,
@@ -46,40 +47,37 @@ class ProviderQuotaManager:
         free_tier_only: bool = True,
         allow_paid_requests: bool = False,
         default_cooldown_seconds: float = 300.0,
+        redis_manager: Any | None = None,
     ) -> None:
         self.free_tier_only = free_tier_only
         self.allow_paid_requests = False if free_tier_only else allow_paid_requests
         self.default_cooldown_seconds = max(5.0, float(default_cooldown_seconds))
+        self._redis_manager = redis_manager
         self._lock = threading.Lock()
         self._req_minute: dict[tuple[str, str], deque[float]] = {}
         self._req_day: dict[tuple[str, str], deque[float]] = {}
         self._tok_minute: dict[tuple[str, str], deque[tuple[float, int]]] = {}
         self._tok_day: dict[tuple[str, str], deque[tuple[float, int]]] = {}
         self._confirmed: dict[tuple[str, str], dict[str, Any]] = {}
-        self._cooldowns: dict[tuple[str, str], tuple[float, str]] = {}
+        # (reset_at_epoch, reason, is_authoritative)
+        self._cooldowns: dict[tuple[str, str], tuple[float, str, bool]] = {}
         self._semaphores: dict[str, threading.BoundedSemaphore] = {}
         self._max_conc: dict[str, int] = {}
         self._active: dict[str, int] = {}
-        self._redis_client: Any | None = None
-        self._redis_checked = False
 
     def _get_redis(self) -> Any | None:
-        if self._redis_checked:
-            return self._redis_client
-        self._redis_checked = True
-        url = os.getenv("REDIS_URL", "").strip()
-        if not url:
-            return None
+        mgr = self._redis_manager or get_redis_manager()
         try:
-            import redis
-
-            client = redis.Redis.from_url(url, socket_connect_timeout=1.5, socket_timeout=1.5)
-            client.ping()
-            self._redis_client = client
+            return mgr.get_client()
         except Exception:
-            logger.info("Redis unavailable for quota coordination; using local in-process coordinator.")
-            self._redis_client = None
-        return self._redis_client
+            return None
+
+    def _mark_redis_err(self, exc: Exception) -> None:
+        mgr = self._redis_manager or get_redis_manager()
+        try:
+            mgr.mark_operation_failure(exc)
+        except Exception:
+            pass
 
     def configure_concurrency(self, provider: str, max_concurrent: int) -> None:
         prov = provider.lower()
@@ -90,7 +88,8 @@ class ProviderQuotaManager:
                 self._semaphores[prov] = threading.BoundedSemaphore(limit)
                 self._active.setdefault(prov, 0)
 
-    def acquire_slot(self, provider: str, max_concurrent: int = 2, timeout: float = 30.0) -> bool:
+    def acquire_slot(self, provider: str, max_concurrent: int = 2, timeout: float = 0.05) -> bool:
+        """Fast non-blocking/short-timeout slot grab so saturated providers fail over immediately."""
         prov = provider.lower()
         with self._lock:
             if prov not in self._semaphores:
@@ -99,7 +98,7 @@ class ProviderQuotaManager:
                 self._semaphores[prov] = threading.BoundedSemaphore(limit)
                 self._active[prov] = 0
             sem = self._semaphores[prov]
-        acquired = sem.acquire(timeout=timeout)
+        acquired = sem.acquire(timeout=max(0.0, timeout))
         if acquired:
             with self._lock:
                 self._active[prov] = self._active.get(prov, 0) + 1
@@ -135,6 +134,7 @@ class ProviderQuotaManager:
     ) -> None:
         key = (provider.lower(), model)
         now = time.time()
+        conf_update: dict[str, Any] = {}
         with self._lock:
             self._req_minute.setdefault(key, deque()).append(now)
             self._req_day.setdefault(key, deque()).append(now)
@@ -162,17 +162,24 @@ class ProviderQuotaManager:
                         conf["reset_seconds"] = float(hdrs["retry-after"])
                     except ValueError:
                         pass
+                conf_update = dict(conf)
 
         r = self._get_redis()
         if r is not None:
             try:
-                rkey = f"ideoscribe:quota:{key[0]}:{key[1]}:{int(now // 60)}"
+                qkey = model_quota_key(key[0], key[1])
                 pipe = r.pipeline()
-                pipe.incrby(rkey, 1)
-                pipe.expire(rkey, 120)
+                pipe.hincrby(qkey, "requests_total", 1)
+                if tokens > 0:
+                    pipe.hincrby(qkey, "tokens_total", int(tokens))
+                if conf_update.get("remaining_requests") is not None:
+                    pipe.hset(qkey, "remaining_requests", int(conf_update["remaining_requests"]))
+                if conf_update.get("remaining_tokens") is not None:
+                    pipe.hset(qkey, "remaining_tokens", int(conf_update["remaining_tokens"]))
+                pipe.expire(qkey, 86400 * 2)
                 pipe.execute()
-            except Exception:
-                pass
+            except Exception as exc:
+                self._mark_redis_err(exc)
 
     def mark_exhausted(
         self,
@@ -180,17 +187,64 @@ class ProviderQuotaManager:
         model: str,
         *,
         cooldown_seconds: float | None = None,
+        reset_at_epoch: float | None = None,
         reason: str = "quota_exhausted",
+        limit_scope: str = "quota",
+        reset_is_authoritative: bool = False,
     ) -> None:
         key = (provider.lower(), model)
-        cd = cooldown_seconds if cooldown_seconds is not None else self.default_cooldown_seconds
-        until = time.monotonic() + max(5.0, float(cd))
+        now = time.time()
+        if reset_at_epoch is not None and reset_at_epoch > now:
+            until = float(reset_at_epoch)
+            cd = until - now
+        else:
+            cd = cooldown_seconds if cooldown_seconds is not None else self.default_cooldown_seconds
+            cd = max(1.0, float(cd))
+            until = now + cd
         with self._lock:
-            self._cooldowns[key] = (until, reason)
+            self._cooldowns[key] = (until, reason, reset_is_authoritative)
+
+        r = self._get_redis()
+        if r is not None:
+            try:
+                payload = {
+                    "status": "rate_limited" if "rate" in reason else "quota_exhausted",
+                    "reason": reason,
+                    "limit_scope": limit_scope,
+                    "reset_at_epoch": until,
+                    "reset_is_authoritative": reset_is_authoritative,
+                    "updated_at": now,
+                }
+                r.set(model_cooldown_key(key[0], key[1]), json.dumps(payload), ex=max(1, int(cd)))
+            except Exception as exc:
+                self._mark_redis_err(exc)
 
     def has_quota(self, provider: str, model: str) -> bool:
         key = (provider.lower(), model)
-        now = time.monotonic()
+        now = time.time()
+
+        r = self._get_redis()
+        if r is not None:
+            try:
+                raw_cd = r.get(model_cooldown_key(key[0], key[1]))
+                if raw_cd:
+                    data = json.loads(raw_cd) if isinstance(raw_cd, str) else raw_cd
+                    if isinstance(data, dict) and float(data.get("reset_at_epoch") or 0.0) > now:
+                        return False
+                rem = r.hget(model_quota_key(key[0], key[1]), "remaining_requests")
+                if rem is not None:
+                    try:
+                        if int(rem) <= 0:
+                            # Allow recovery if local cooldown already expired and reset wasn't active.
+                            if not raw_cd:
+                                pass
+                            else:
+                                return False
+                    except ValueError:
+                        pass
+            except Exception as exc:
+                self._mark_redis_err(exc)
+
         with self._lock:
             cd = self._cooldowns.get(key)
             if cd is not None:
@@ -204,7 +258,7 @@ class ProviderQuotaManager:
 
     def status_snapshot(self) -> list[dict[str, Any]]:
         now_wall = time.time()
-        now_mono = time.monotonic()
+        coord_mode = "redis" if self._get_redis() is not None else "local_fallback"
         with self._lock:
             all_keys = set(self._req_day.keys()) | set(self._confirmed.keys()) | set(self._cooldowns.keys())
             items: list[dict[str, Any]] = []
@@ -219,7 +273,7 @@ class ProviderQuotaManager:
                 self._prune(td, now_wall - 86400.0, with_tokens=True)
                 conf = self._confirmed.get(key) or {}
                 cd = self._cooldowns.get(key)
-                cd_rem = round(max(0.0, cd[0] - now_mono), 1) if cd and cd[0] > now_mono else 0.0
+                cd_rem = round(max(0.0, cd[0] - now_wall), 1) if cd and cd[0] > now_wall else 0.0
                 items.append(
                     {
                         "provider": key[0],
@@ -233,9 +287,11 @@ class ProviderQuotaManager:
                         "confirmed_reset_seconds": conf.get("reset_seconds"),
                         "cooldown_remaining_seconds": cd_rem,
                         "cooldown_reason": cd[1] if cd and cd_rem > 0 else "",
+                        "reset_at_epoch": cd[0] if cd and cd_rem > 0 else None,
+                        "reset_is_authoritative": cd[2] if cd and cd_rem > 0 else False,
                         "active_concurrency": self._active.get(key[0], 0),
                         "max_concurrency": self._max_conc.get(key[0]),
-                        "coordination_mode": "redis" if self._redis_client is not None else "in_process",
+                        "coordination_mode": coord_mode,
                     }
                 )
             return items
