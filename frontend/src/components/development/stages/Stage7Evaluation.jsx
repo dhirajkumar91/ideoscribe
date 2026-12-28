@@ -38,6 +38,10 @@ import {
   runErrorAnalysis,
   runStatisticalAnalysis,
 } from '../../../services/evaluationService'
+import {
+  buildExperimentRunDispatchPayload,
+  resolveStage7ExperimentBinding,
+} from '../../../utils/gapDevelopment'
 
 const ANALYSIS_TABS = [
   { key: 'metrics', label: 'Metrics Overview' },
@@ -82,13 +86,25 @@ export default function Stage7Evaluation({
   const [proposalTitle, setProposalTitle] = useState('')
   const [proposalRationale, setProposalRationale] = useState('')
   const [proposals, setProposals] = useState([])
+  const [bindingError, setBindingError] = useState('')
 
-  const activeCodeProject = approvedCodeProjects[0] || null
+  const binding = useMemo(
+    () =>
+      resolveStage7ExperimentBinding({
+        workspace,
+        approvedModels,
+        approvedCodeProjects,
+        allCodeProjects: workspace?.artifacts?.code_projects || approvedCodeProjects,
+      }),
+    [workspace, approvedModels, approvedCodeProjects],
+  )
+  const activeModelDesign = binding.modelDesign
+  const activeCodeProject = binding.codeProject
+  const activeCodeVersion = binding.codeVersion
   const canCreateExperiment = Boolean(
     !readOnly &&
       activeMethodology &&
-      approvedModels[0] &&
-      activeCodeProject &&
+      binding.valid &&
       workspace.selected_dataset_version_id &&
       workspace.selected_dataset_split_id &&
       workspace.selected_environment_id,
@@ -134,6 +150,21 @@ export default function Stage7Evaluation({
 
   const handleCreateExperiment = (e) => {
     e.preventDefault()
+    setBindingError('')
+    if (!binding.valid || !activeModelDesign || !activeCodeProject || !activeCodeVersion?.id) {
+      setBindingError(
+        binding.error ||
+          'A consistent, approved model design, code project, and code generation version are required before creating an experiment.',
+      )
+      return
+    }
+    if (
+      activeCodeVersion.code_project_id &&
+      String(activeCodeVersion.code_project_id) !== String(activeCodeProject.id)
+    ) {
+      setBindingError('Selected code generation version does not belong to the selected code project.')
+      return
+    }
     if (!canCreateExperiment) return
     const payload = {
       name: expName.trim(),
@@ -142,20 +173,14 @@ export default function Stage7Evaluation({
         hypothesis_id: workspace.selected_hypothesis_id || approvedHypotheses[0]?.id,
         solution_design_id: workspace.selected_solution_id || approvedSolutions[0]?.id,
         methodology_id: activeMethodology.id,
-        model_design_id: approvedModels[0].id,
-        architecture_version_id:
-          workspace.selected_architecture_version_id ||
-          approvedModels[0].versions?.[approvedModels[0].versions.length - 1]?.id ||
-          approvedModels[0].latest_version_id,
+        model_design_id: activeModelDesign.id,
+        architecture_version_id: binding.architectureVersionId,
         code_project_id: activeCodeProject.id,
-        code_generation_version_id:
-          workspace.selected_code_version_id ||
-          activeCodeProject.versions?.[activeCodeProject.versions.length - 1]?.id ||
-          activeCodeProject.latest_version_id,
+        code_generation_version_id: activeCodeVersion.id,
         dataset_version_id: workspace.selected_dataset_version_id,
         dataset_split_id: workspace.selected_dataset_split_id,
         environment_id: workspace.selected_environment_id,
-        framework: approvedModels[0].framework || 'pytorch',
+        framework: activeCodeProject.framework || activeModelDesign.framework || 'pytorch',
         random_seed: Number(expSeed) || 42,
       },
     }
@@ -200,6 +225,19 @@ export default function Stage7Evaluation({
           title="Create an experiment"
           subtitle="Uses everything you approved, with fixed settings, so it can be repeated."
         >
+          {(binding.warnings.length > 0 || bindingError) && (
+            <div className="mb-3 space-y-1.5 text-xs">
+              {binding.warnings.map((w, i) => (
+                <div key={i} className="ws-card-inset flex items-center gap-2 px-3 py-2 text-amber-300">
+                  <ShieldAlert size={13} className="shrink-0" />
+                  <span>{w}</span>
+                </div>
+              ))}
+              {bindingError && (
+                <div className="ws-alert-error rounded px-3 py-2">{bindingError}</div>
+              )}
+            </div>
+          )}
           <form onSubmit={handleCreateExperiment} className="grid gap-3 @2xl:grid-cols-4">
             <label className="space-y-1">
               <span className="ws-label">Experiment Name *</span>
@@ -213,7 +251,10 @@ export default function Stage7Evaluation({
               <span className="ws-label">Seed</span>
               <input type="number" value={expSeed} onChange={(e) => setExpSeed(e.target.value)} className="ws-input text-xs tabular-nums" />
             </label>
-            <div className="@2xl:col-span-4 flex justify-end">
+            <div className="@2xl:col-span-4 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[11px] ws-subtle-text">
+                Code: {activeCodeProject.id.slice(0, 8)} · v{activeCodeVersion?.version_number || '?'} ({activeCodeVersion?.id?.slice(0, 8)}) · Model: {activeModelDesign?.id?.slice(0, 8)}
+              </span>
               <button type="submit" disabled={Boolean(busyAction)} className="ws-btn-primary px-4 py-2 text-xs">
                 {busyAction === 'create experiment' ? <LoaderCircle size={13} className="animate-spin" /> : <Plus size={13} />}
                 Create Versioned Experiment
@@ -225,7 +266,8 @@ export default function Stage7Evaluation({
         <div className="ws-card-inset flex items-center gap-2.5 p-3.5 text-xs ws-muted">
           <ShieldAlert size={14} className="text-amber-400 shrink-0" />
           <span>
-            Creating new experiments requires approved architecture (Stage 4), locked dataset/split/environment plan (Stage 5), and approved code (Stage 6).
+            {binding.error ||
+              'Creating new experiments requires approved architecture (Stage 4), locked dataset/split/environment plan (Stage 5), and approved code (Stage 6).'}
           </span>
         </div>
       )}
@@ -661,12 +703,15 @@ export default function Stage7Evaluation({
         onConfirm={() => {
           const exp = pendingRunDispatch
           setPendingRunDispatch(null)
+          if (!exp) return
+          const dispatchPayload = buildExperimentRunDispatchPayload(exp, {
+            approvedForExecution: true,
+            gpuConfirmed: false,
+            notes: '',
+            executionOverrides: {},
+          })
           runAction('dispatch run', () =>
-            submitWorkspaceExperimentRun(workspace.id, exp.id, {
-              config_version_id: exp.current_config_version_id,
-              execution_type: 'training',
-              gpu_confirmed: false,
-            }),
+            submitWorkspaceExperimentRun(workspace.id, exp.id, dispatchPayload),
           ).then((res) => {
             if (res) setNotice?.(`Dispatched sandboxed run for "${exp.name}".`)
           })

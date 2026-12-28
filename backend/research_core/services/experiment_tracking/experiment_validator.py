@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from research_core.exceptions import AnalysisNotFoundError, ResearchInputValidationError
+from research_core.frameworks import canonical_framework, frameworks_compatible
 from research_core.schemas.experiment_tracking import ExperimentConfigSnapshot
-from research_core.utils.frameworks import normalize_framework
 
 
 def validate_experiment_references(
@@ -57,7 +57,9 @@ def validate_experiment_references(
         raise ResearchInputValidationError("Architecture version does not belong to the selected model design.")
 
     code_proj = repo.get_code_project(owner_id, config.code_project_id)
-    if code_proj is None or code_proj["project_id"] != canonical_pid:
+    if code_proj is None:
+        raise ResearchInputValidationError(f"Code project '{config.code_project_id}' was not found.")
+    if code_proj["project_id"] != canonical_pid:
         raise ResearchInputValidationError("Code project must exist within the target research project.")
     if code_proj.get("review_status") != "approved":
         raise ResearchInputValidationError("Referenced code project must be approved.")
@@ -65,8 +67,22 @@ def validate_experiment_references(
         raise ResearchInputValidationError("Code project does not correspond to the selected model design.")
 
     code_ver = repo.get_code_version(owner_id, code_proj["id"], version_id=config.code_generation_version_id)
-    if code_ver is None or code_ver.get("project_id") != canonical_pid:
+    if code_ver is None:
+        by_id_fn = getattr(repo, "get_code_version_by_id", None)
+        other_ver = by_id_fn(owner_id, config.code_generation_version_id) if callable(by_id_fn) else None
+        if other_ver is not None and other_ver.get("code_project_id") != code_proj["id"]:
+            raise ResearchInputValidationError(
+                f"Selected code generation version '{config.code_generation_version_id}' does not belong to "
+                f"code project '{code_proj['id']}'."
+            )
         raise ResearchInputValidationError("Selected code generation version does not exist in this project.")
+    if code_ver.get("project_id") != canonical_pid:
+        raise ResearchInputValidationError("Selected code generation version does not exist in this project.")
+    if code_ver.get("code_project_id") and code_ver.get("code_project_id") != code_proj["id"]:
+        raise ResearchInputValidationError(
+            f"Selected code generation version '{config.code_generation_version_id}' does not belong to "
+            f"code project '{code_proj['id']}'."
+        )
     if code_ver.get("status") == "proposed" or not code_ver.get("is_approved"):
         raise ResearchInputValidationError("Selected code generation version must be explicitly approved.")
     if not (code_ver.get("validation_report") or {}).get("valid"):
@@ -98,13 +114,20 @@ def validate_experiment_references(
     if env.get("validation_status") not in {"valid", "valid_with_warnings"}:
         raise ResearchInputValidationError("Selected research environment must pass validation first.")
 
-    cfg_fw = normalize_framework(config.framework)
-    cp_fw = normalize_framework(code_proj.get("framework"))
-    env_fw = normalize_framework(env.get("framework"))
-    if cp_fw and cfg_fw != cp_fw:
-        raise ResearchInputValidationError(f"Configured framework '{cfg_fw}' does not match code project framework '{cp_fw}'.")
-    if env_fw and env_fw not in {"none", "all", cfg_fw}:
-        raise ResearchInputValidationError(f"Environment framework '{env_fw}' is incompatible with '{cfg_fw}'.")
+    cfg_fw_raw = str(config.framework or "").strip().lower()
+    cp_fw_raw = str(code_proj.get("framework") or "").strip().lower()
+    env_fw_raw = str(env.get("framework") or "").strip().lower()
+    cfg_fw = canonical_framework(cfg_fw_raw)
+    cp_fw = canonical_framework(cp_fw_raw)
+    env_fw = canonical_framework(env_fw_raw)
+    if cp_fw and not frameworks_compatible(cfg_fw, cp_fw):
+        raise ResearchInputValidationError(
+            f"Configured framework '{cfg_fw_raw}' ({cfg_fw}) does not match code project framework '{cp_fw_raw}' ({cp_fw})."
+        )
+    if env_fw and env_fw != "all" and not frameworks_compatible(env_fw, cfg_fw):
+        raise ResearchInputValidationError(
+            f"Environment framework '{env_fw_raw}' ({env_fw}) is incompatible with '{cfg_fw_raw}' ({cfg_fw})."
+        )
 
     return {
         "project": proj,
