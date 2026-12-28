@@ -9,7 +9,8 @@ import re
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import cast, func, select, update
+from sqlalchemy.dialects.postgresql import JSONPATH
 
 from database.models.research_session import ResearchSession, ResearchSessionEntry
 from database.session import SessionLocal
@@ -185,6 +186,103 @@ def append_search_entry(owner_id, session_id, query, snapshot):
         session.last_activity_at = _now()
         db.commit()
         return str(entry.id), count + 1
+
+
+def recent_turns(owner_id, session_id, limit=6):
+    """The latest questions of a session, oldest first, for understanding follow-ups.
+
+    Each item: {"id", "message", "searched_for", "filters", "titles", "numbers", "answer"}. Only these
+    small parts of the saved results are read, not the passages. Returns []
+    for a missing session or one owned by someone else.
+    """
+    session_uuid = _as_uuid(session_id)
+    if session_uuid is None:
+        return []
+    snapshot = ResearchSessionEntry.result_snapshot
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(
+                ResearchSessionEntry.id,
+                ResearchSessionEntry.query,
+                snapshot["answer"]["text"].astext,
+                snapshot["query"].astext,
+                snapshot["interpretation"],
+                func.jsonb_path_query_array(snapshot, cast("$.results[0 to 9].title", JSONPATH)),
+                func.jsonb_path_query_array(snapshot, cast("$.results[0 to 9].card_number", JSONPATH)),
+            )
+            .join(ResearchSession, ResearchSession.id == ResearchSessionEntry.session_id)
+            .where(
+                ResearchSessionEntry.session_id == session_uuid,
+                ResearchSession.owner_id == owner_id,
+                ResearchSession.deleted_at.is_(None),
+            )
+            .order_by(ResearchSessionEntry.created_at.desc())
+            .limit(limit)
+        ).all()
+    turns = []
+    for entry_id, message, answer, searched_query, interpretation, titles, numbers in reversed(rows):
+        interpretation = interpretation if isinstance(interpretation, dict) else {}
+        turns.append({
+            "id": str(entry_id),
+            "message": message,
+            "answer": answer or None,
+            # Entries saved before conversations were understood searched the message itself.
+            "searched_for": interpretation.get("query") or searched_query or message,
+            "filters": interpretation.get("filters") or {},
+            "titles": [t if isinstance(t, str) else "" for t in (titles or [])],
+            # Card numbers when the turn re-showed earlier papers ("compare #1 and #3"); else 1, 2, ...
+            "numbers": [n for n in (numbers or []) if isinstance(n, int)],
+        })
+    return turns
+
+
+def get_entry(owner_id, entry_id):
+    """One saved question with its results: {"id", "session_id", "query", "snapshot"}, or None."""
+    entry_uuid = _as_uuid(entry_id)
+    if entry_uuid is None:
+        return None
+    with SessionLocal() as db:
+        entry = db.execute(
+            select(ResearchSessionEntry)
+            .join(ResearchSession, ResearchSession.id == ResearchSessionEntry.session_id)
+            .where(
+                ResearchSessionEntry.id == entry_uuid,
+                ResearchSession.owner_id == owner_id,
+                ResearchSession.deleted_at.is_(None),
+            )
+        ).scalar_one_or_none()
+        if entry is None:
+            return None
+        return {
+            "id": str(entry.id),
+            "session_id": str(entry.session_id),
+            "query": entry.query,
+            "snapshot": entry.result_snapshot or {},
+        }
+
+
+def attach_answer(owner_id, entry_id, answer):
+    """Save the written answer into an entry's saved results. True when saved."""
+    entry_uuid = _as_uuid(entry_id)
+    if entry_uuid is None:
+        return False
+    with SessionLocal() as db:
+        entry = db.execute(
+            select(ResearchSessionEntry)
+            .join(ResearchSession, ResearchSession.id == ResearchSessionEntry.session_id)
+            .where(
+                ResearchSessionEntry.id == entry_uuid,
+                ResearchSession.owner_id == owner_id,
+                ResearchSession.deleted_at.is_(None),
+            )
+            .with_for_update(of=ResearchSessionEntry)
+        ).scalar_one_or_none()
+        if entry is None:
+            return False
+        # Summaries are merged into the same row in parallel; the lock keeps both.
+        entry.result_snapshot = {**(entry.result_snapshot or {}), "answer": _json_safe(answer)}
+        db.commit()
+        return True
 
 
 def set_generated_title(session_id, title):

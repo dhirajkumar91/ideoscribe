@@ -37,6 +37,7 @@ export default function DocumentResultCard({
   rank,
   relevance,
   terms = [],
+  actions = null,
 }) {
   const [expanded, setExpanded] = useState(false)
   const authors = Array.isArray(paper.authors) ? paper.authors.filter(a => a && String(a).trim() && String(a).trim() !== ',') : []
@@ -160,7 +161,7 @@ export default function DocumentResultCard({
             )}
           </div>
         </div>
-        <div className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:items-stretch">
+        <div className="flex shrink-0 flex-row flex-wrap items-center gap-2 sm:flex-col sm:flex-nowrap sm:items-stretch">
           {paper.pdf_url && (
             <a href={paper.pdf_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900">
               <ExternalLink size={13} /> Open PDF
@@ -179,6 +180,7 @@ export default function DocumentResultCard({
           >
             {expanded ? <><ChevronUp size={14} /> Collapse</> : <><ChevronDown size={14} /> Expand</>}
           </button>
+          {actions}
         </div>
       </div>
       {expanded && (

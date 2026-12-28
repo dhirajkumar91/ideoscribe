@@ -12,14 +12,18 @@ import {
   Table2,
   Layers,
   Plus,
+  FileText,
 } from 'lucide-react'
 import { getQueryTerms } from '../utils/highlight'
+import { cardNumber, describeFilters, describePaperRefs, searchedFor } from '../utils/chatInterpretation'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { useAuth } from '../auth/authContext'
-import { getDocumentSummary, searchKnowledgeBase } from '../services/searchService'
+import { getDocumentSummary, searchKnowledgeBase, streamAnswer } from '../services/searchService'
 import { getActivity } from '../services/activityService'
 import { getSharedChat } from '../services/sharedService'
 import DocumentResultCard from '../components/DocumentResultCard'
+import ChatAnswer from '../components/ChatAnswer'
+import PaperHandoff from '../components/PaperHandoff'
 import ErrorBoundary from '../components/ErrorBoundary'
 import { MicButton, VoiceOrb, VoiceRecordingStrip } from '../components/VoiceInput'
 import useVoiceInput from '../hooks/useVoiceInput'
@@ -296,6 +300,13 @@ function makeTurn(fields) {
     key: `turn-${turnCounter}`,
     entryId: null,
     query: '',
+    // How the server read the question: what it searched and with which
+    // filters (null for chats saved before follow-ups were understood).
+    interpretation: null,
+    // A short reply instead of a search (greetings, help, unclear messages).
+    reply: null,
+    // The written answer above the papers (see ChatAnswer for its states).
+    answer: null,
     results: [],
     relevantTables: [],
     summaryPending: {},
@@ -303,6 +314,69 @@ function makeTurn(fields) {
     error: '',
     ...fields,
   }
+}
+
+// Under the question: how it was understood, when that differs from the
+// words typed, with a way back to a literal search.
+function InterpretationNote({ turn, onSearchExact }) {
+  const interpretation = turn.interpretation
+  if (interpretation?.kind === 'papers') {
+    // Answered from papers already on screen: say which, and offer a library search instead.
+    return (
+      <div className="-mt-4 flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs text-slate-500">
+        <FileText size={12} aria-hidden="true" />
+        <span>
+          About <span className="font-medium text-slate-700">{describePaperRefs(interpretation.papers)}</span>, no new search
+        </span>
+        {onSearchExact && (
+          <button
+            type="button"
+            onClick={() => onSearchExact(turn.query)}
+            className="rounded-md px-1.5 py-0.5 font-medium text-slate-600 underline-offset-2 transition hover:bg-slate-100 hover:text-slate-900 hover:underline"
+          >
+            Search the library instead
+          </button>
+        )}
+      </div>
+    )
+  }
+  if (!interpretation || interpretation.kind !== 'search') return null
+  const filters = describeFilters(interpretation.filters)
+  if (!interpretation.rewritten && !filters) return null
+  return (
+    <div className="-mt-4 flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs text-slate-500">
+      <Search size={12} aria-hidden="true" />
+      <span>
+        Searched for <span className="font-medium text-slate-700">“{interpretation.query}”</span>
+        {filters && <span> · {filters}</span>}
+      </span>
+      {onSearchExact && interpretation.method !== 'literal' && (
+        <button
+          type="button"
+          onClick={() => onSearchExact(turn.query)}
+          className="rounded-md px-1.5 py-0.5 font-medium text-slate-600 underline-offset-2 transition hover:bg-slate-100 hover:text-slate-900 hover:underline"
+        >
+          Use my exact words
+        </button>
+      )}
+    </div>
+  )
+}
+
+// The answer saved with a question, or an offer to write one (canWrite:
+// the viewer owns the chat). Null when there is nothing to show.
+function answerFromSnapshot(snapshot, canWrite) {
+  const saved = snapshot?.answer
+  if (saved?.text) {
+    return {
+      status: 'done',
+      text: saved.text,
+      citations: saved.citations || [],
+      followUps: saved.follow_ups || [],
+      truncated: saved.status === 'truncated',
+    }
+  }
+  return canWrite && Array.isArray(snapshot?.results) && snapshot.results.length ? { status: 'idle' } : null
 }
 
 // Three bouncing dots while the agent works, like other chat assistants.
@@ -319,12 +393,28 @@ function ThinkingDots({ label }) {
 
 // One question and its results. Filter and sort are per question, so
 // changing them on an earlier answer leaves the others alone.
-function SearchTurn({ turn }) {
-  const { query, results, relevantTables, summaryPending, summaryNotice, status, error } = turn
+// handoffProjects: the signed-in user's projects, for the "Find gaps" / "Add to project"
+// buttons on each card (null hides them, e.g. for guests and shared chats).
+function SearchTurn({ turn, onSearchExact, onFollowUp, onWriteAnswer, busy = false, handoffProjects = null }) {
+  const { query, results, relevantTables, summaryPending, summaryNotice, status, error, reply, answer } = turn
+  const [flashRank, setFlashRank] = useState(null)
+
+  // A citation [n] jumps to paper card #n (shown even if a source filter hid it).
+  const showCitedPaper = (rank) => {
+    setSourceFilter('all')
+    setFlashRank(rank)
+    requestAnimationFrame(() => {
+      document.getElementById(`${turn.key}-paper-${rank}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+    window.setTimeout(() => setFlashRank((current) => (current === rank ? null : current)), 1600)
+  }
+  const searchQuery = searchedFor(turn)
+  const aboutShownPapers = turn.interpretation?.kind === 'papers'
+  const filterText = describeFilters(turn.interpretation?.filters)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [sortBy, setSortBy] = useState('relevance')
 
-  const queryTerms = useMemo(() => getQueryTerms(query), [query])
+  const queryTerms = useMemo(() => getQueryTerms(searchQuery), [searchQuery])
 
   const sourceCounts = useMemo(() => {
     const counts = new Map()
@@ -338,7 +428,7 @@ function SearchTurn({ turn }) {
     const maxScore = Math.max(0, ...results.map((paper) => Number(paper.document_relevance_score) || 0))
     return results.map((paper, index) => ({
       paper,
-      rank: index + 1,
+      rank: cardNumber(paper, index),
       relevance: maxScore > 0 ? (Number(paper.document_relevance_score) || 0) / maxScore : undefined,
       time: new Date(paper.published_date).getTime(),
     }))
@@ -368,6 +458,19 @@ function SearchTurn({ turn }) {
         </div>
       </div>
 
+      {status === 'done' && <InterpretationNote turn={turn} onSearchExact={onSearchExact} />}
+
+      {status === 'done' && hasResults && answer && (
+        <ChatAnswer
+          answer={answer}
+          papers={results}
+          onCite={showCitedPaper}
+          onFollowUp={onFollowUp}
+          onWrite={onWriteAnswer}
+          followUpsDisabled={busy}
+        />
+      )}
+
       {status === 'loading' && (
         <ThinkingDots label="Searching documents" />
       )}
@@ -391,10 +494,15 @@ function SearchTurn({ turn }) {
             <div className="border-b border-slate-200 pb-3">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="text-lg font-semibold text-slate-900">Matching Documents</h2>
+                  <h2 className="text-lg font-semibold text-slate-900">
+                    {aboutShownPapers ? 'Papers discussed' : 'Matching Documents'}
+                  </h2>
                   <p className="mt-0.5 truncate text-xs text-slate-500">
-                    {sortBy === 'relevance' ? 'Ranked by relevance to' : 'Sorted by publication date for'}{' '}
-                    <span className="font-medium text-slate-700">“{query}”</span>
+                    {aboutShownPapers
+                      ? 'Passages matched to'
+                      : sortBy === 'relevance' ? 'Ranked by relevance to' : 'Sorted by publication date for'}{' '}
+                    <span className="font-medium text-slate-700">“{searchQuery}”</span>
+                    {filterText && <span> · {filterText}</span>}
                   </p>
                 </div>
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-500">
@@ -446,7 +554,10 @@ function SearchTurn({ turn }) {
               {visibleResults.map(({ paper, rank, relevance }, index) => (
                 <div
                   key={paper.document_id}
-                  className="animate-result-enter"
+                  id={`${turn.key}-paper-${rank}`}
+                  className={`animate-result-enter scroll-mt-24 rounded-2xl transition-shadow duration-500 ${
+                    flashRank === rank ? 'ring-2 ring-slate-400 ring-offset-2' : ''
+                  }`}
                   style={{ animationDelay: `${Math.min(index, 8) * 60}ms` }}
                 >
                   <DocumentResultCard
@@ -456,6 +567,7 @@ function SearchTurn({ turn }) {
                     rank={rank}
                     relevance={relevance}
                     terms={queryTerms}
+                    actions={handoffProjects ? <PaperHandoff paper={paper} projects={handoffProjects} /> : null}
                   />
                 </div>
               ))}
@@ -464,13 +576,21 @@ function SearchTurn({ turn }) {
         </ErrorBoundary>
       )}
 
-      {status === 'done' && !hasResults && (
+      {status === 'done' && reply && (
+        <p className="max-w-[85%] text-[15px] leading-7 text-slate-800">{reply}</p>
+      )}
+
+      {status === 'done' && !hasResults && !reply && (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-10 text-center">
           <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
             <Search size={20} />
           </div>
           <p className="text-sm font-medium text-slate-700">No matching documents found</p>
-          <p className="mt-1 text-xs text-slate-500">Try broader terms or a synonym in a follow-up question below.</p>
+          <p className="mt-1 text-xs text-slate-500">
+            {filterText
+              ? `Nothing in your library matches this for ${filterText}. Try a wider range, e.g. "any year".`
+              : 'Try broader terms or a synonym in a follow-up question below.'}
+          </p>
         </div>
       )}
     </article>
@@ -532,21 +652,75 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
   // Saved sessions (Recents). A session id in the URL means "open it";
   // activeSessionRef is the chat that follow-up questions are added to.
   const navigate = useNavigate()
-  const { refreshRecents, setOpenChatTitle } = useOutletContext() || {}
+  const { refreshRecents, setOpenChatTitle, projects } = useOutletContext() || {}
   const { user } = useAuth()
   const [openingSession, setOpeningSession] = useState(Boolean(sessionId || sharedToken))
   const [openError, setOpenError] = useState('')
   const activeSessionRef = useRef(null)
 
+  // Answers being written, by turn key, so Stop and leaving the page can end them.
+  const answerControllersRef = useRef(new Map())
+
   useEffect(() => {
     aliveRef.current = true
+    const controllers = answerControllersRef.current
     return () => {
       aliveRef.current = false
+      controllers.forEach((controller) => controller.abort())
     }
   }, [])
 
   const updateTurn = (key, change) => {
     setTurns((prev) => prev.map((turn) => (turn.key === key ? change(turn) : turn)))
+  }
+
+  // Write (stream) the answer for a saved question from its papers.
+  const startAnswer = async (turn) => {
+    if (!turn.entryId || !turn.results?.length) return
+    answerControllersRef.current.get(turn.key)?.abort()
+    const controller = new AbortController()
+    answerControllersRef.current.set(turn.key, controller)
+    updateTurn(turn.key, (current) => ({ ...current, answer: { status: 'streaming', text: '' } }))
+
+    try {
+      const final = await streamAnswer(turn.entryId, {
+        signal: controller.signal,
+        onToken: (text) => {
+          if (!aliveRef.current) return
+          updateTurn(turn.key, (current) => ({
+            ...current,
+            answer: { ...current.answer, text: `${current.answer?.text || ''}${text}` },
+          }))
+        },
+      })
+      if (!aliveRef.current) return
+      updateTurn(turn.key, (current) => ({
+        ...current,
+        answer: {
+          status: 'done',
+          text: final.text || '',
+          citations: final.citations || [],
+          followUps: final.follow_ups || [],
+          truncated: final.status === 'truncated',
+        },
+      }))
+    } catch (err) {
+      if (!aliveRef.current) return
+      if (err.name === 'AbortError') {
+        // Stopped: keep what was written so far.
+        updateTurn(turn.key, (current) => ({
+          ...current,
+          answer: current.answer?.text ? { ...current.answer, status: 'done', truncated: true } : { status: 'idle' },
+        }))
+        return
+      }
+      updateTurn(turn.key, (current) => ({
+        ...current,
+        answer: { status: err.code === 'ai_limit' ? 'unavailable' : 'error', message: err.message },
+      }))
+    } finally {
+      if (answerControllersRef.current.get(turn.key) === controller) answerControllersRef.current.delete(turn.key)
+    }
   }
 
   // Fetch the summaries a turn is missing, three at a time, and store each
@@ -572,7 +746,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
 
         let summary = null
         try {
-          summary = await getDocumentSummary(turn.query, docId, turn.entryId)
+          summary = await getDocumentSummary(searchedFor(turn), docId, turn.entryId)
         } catch (err) {
           if (err.code === 'ai_limit') {
             // The other papers would be refused too: stop and say why.
@@ -620,6 +794,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
           const snapshot = entry.result_snapshot || {}
           return makeTurn({
             query: entry.query,
+            interpretation: snapshot.interpretation || null,
+            answer: answerFromSnapshot(snapshot, false),
             results: Array.isArray(snapshot.results) ? snapshot.results : [],
             relevantTables: snapshot.relevant_tables || [],
           })
@@ -658,6 +834,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
           return makeTurn({
             entryId: entry.id,
             query: entry.query,
+            interpretation: snapshot.interpretation || null,
+            answer: answerFromSnapshot(snapshot, true),
             results: Array.isArray(snapshot.results) ? snapshot.results : [],
             relevantTables: snapshot.relevant_tables || [],
           })
@@ -688,7 +866,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
 
-  const questionsUsed = turns.filter((turn) => turn.status !== 'error').length
+  const answering = turns.some((turn) => turn.answer?.status === 'streaming')
+  const questionsUsed = turns.filter((turn) => turn.status !== 'error' && !turn.reply).length
   const atLimit = chatFull || questionsUsed >= MAX_QUESTIONS_PER_CHAT
 
   const handleSearch = async (e) => {
@@ -696,6 +875,8 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
 
     const searchQueryText = query.trim()
     if (!searchQueryText || loading) return
+    const literal = literalNextRef.current
+    literalNextRef.current = false
     if (atLimit) {
       // This chat is full: ask the question in a new chat instead.
       navigate('/', { state: { autoQuery: searchQueryText } })
@@ -717,6 +898,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
       const data = await searchKnowledgeBase(searchQueryText, {
         includeSummaries: false,
         sessionId: activeSessionRef.current,
+        literal,
       })
 
       // The backend saved the question (even if Stop was pressed meanwhile).
@@ -738,11 +920,16 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
         ...turn,
         status: 'done',
         entryId: data.entry_id || null,
+        interpretation: data.interpretation || null,
+        reply: data.reply || null,
         results: data.results || [],
         relevantTables: data.relevant_tables || [],
       }
       updateTurn(turn.key, () => answered)
       setLoading(false)
+
+      // The written answer streams in above the papers once they are shown.
+      if (answered.entryId && answered.results.length) void startAnswer(answered)
 
       void fetchSummariesProgressively(answered).then(() => {
         // A new chat's model-written title is ready by now; pick it up.
@@ -772,6 +959,14 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
     formRef.current?.requestSubmit()
   }
 
+  // "Use my exact words": ask the same question again, searched literally.
+  const literalNextRef = useRef(false)
+  const searchExactWords = (text) => {
+    if (loading || !text) return
+    literalNextRef.current = true
+    runExamplePrompt(text)
+  }
+
   // A question asked in a full chat arrives here (new chat) to run first.
   // The history state is cleared so a reload does not ask it again; keeping
   // searchInstanceKey stops SearchWorkspace from remounting this page.
@@ -795,6 +990,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
     event?.preventDefault()
     searchRunRef.current += 1
     setLoading(false)
+    answerControllersRef.current.forEach((controller) => controller.abort())
     setTurns((prev) =>
       prev.map((turn) => (turn.status === 'loading' ? { ...turn, status: 'stopped' } : turn))
     )
@@ -933,7 +1129,7 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
 
           <MicButton voice={voice} disabled={loading} />
 
-          {loading ? (
+          {loading || answering ? (
             <button
               key="stop"
               type="button"
@@ -1065,7 +1261,14 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
                   : undefined
               }
             >
-              <SearchTurn turn={turn} />
+              <SearchTurn
+                turn={turn}
+                onSearchExact={sharedToken ? null : searchExactWords}
+                onFollowUp={sharedToken ? null : runExamplePrompt}
+                onWriteAnswer={sharedToken ? null : () => startAnswer(turn)}
+                busy={loading}
+                handoffProjects={user && !sharedToken ? projects || [] : null}
+              />
             </div>
           ))}
         </div>

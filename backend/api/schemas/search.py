@@ -14,11 +14,22 @@ class DocumentSummaryRequest(BaseModel):
     )
 
 
+class AnswerRequest(BaseModel):
+    entry_id: str = Field(
+        ...,
+        min_length=1,
+        description="Saved question (SearchResponse.entry_id) to answer from its papers.",
+    )
+
+
 class SearchRequest(BaseModel):
     query: str = Field(
-        min_length=3,
+        min_length=1,
         max_length=1000,
-        description="Research topic or question to search for.",
+        description=(
+            "Research topic or question, or a follow-up in plain words. "
+            "Within a session it is read in the light of the earlier questions."
+        ),
     )
     limit: int = Field(
         default=10,
@@ -34,6 +45,10 @@ class SearchRequest(BaseModel):
             "POST /api/search/summary/). Defaults to true so existing "
             "clients keep the previous full-response behaviour."
         ),
+    )
+    literal: bool = Field(
+        default=False,
+        description="Search exactly the words given, without interpreting them.",
     )
     session_id: str | None = Field(
         default=None,
@@ -263,6 +278,9 @@ class ResearchPaperResult(BaseModel):
     """A paper result with document-level and passage-level ranking metadata."""
 
     document_id: str
+    # The paper's number in the answer it was first shown in, when a follow-up
+    # shows earlier papers again ("compare #1 and #3"); cards and citations use it.
+    card_number: int | None = None
     title: str | None = None
     abstract: str | None = None
     authors: list[str] = Field(default_factory=list)
@@ -315,3 +333,33 @@ class SearchResponse(BaseModel):
     entry_id: str | None = None
     # Questions now in the session, including this one.
     entry_count: int | None = None
+    # How the message was understood: what was searched and with which filters.
+    interpretation: "SearchInterpretation | None" = None
+    # A short reply instead of a search (greetings, help, unclear messages).
+    reply: str | None = None
+
+
+class SearchFilters(BaseModel):
+    year_from: int | None = None
+    year_to: int | None = None
+    sources: list[str] | None = None
+
+
+class SearchInterpretation(BaseModel):
+    kind: str = Field(
+        description="search; papers (a question about papers already shown, no new search); or chat (a reply)."
+    )
+    query: str = Field(
+        description="What was searched for, or for papers the question looked for inside them (standalone)."
+    )
+    original: str = Field(description="The message as typed.")
+    method: str = Field(description="literal, rules, model or fallback.")
+    rewritten: bool = False
+    follow_up: bool = False
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+    # kind "papers": the card numbers asked about (empty: all shown) and the question they came from.
+    papers: list[int] = Field(default_factory=list)
+    based_on_entry_id: str | None = None
+
+
+SearchResponse.model_rebuild()

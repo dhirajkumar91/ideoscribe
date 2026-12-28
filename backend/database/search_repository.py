@@ -1,6 +1,7 @@
 import math
 import re
 from collections import defaultdict
+from uuid import UUID
 
 from sqlalchemy import Float, and_, case, func, or_, select
 
@@ -196,6 +197,54 @@ def semantic_search(query_embedding, limit=10):
             result._mapping,
             distance=result._mapping["distance"],
         )
+        for result in results
+    ]
+
+
+def _as_uuid_or_none(value):
+    try:
+        return value if isinstance(value, UUID) else UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def semantic_search_in_documents(query_embedding, document_ids, per_document=6):
+    """The chunks of the given papers closest in meaning to a question.
+
+    Used for follow-up questions about papers already shown: at most
+    ``per_document`` chunks from each paper, nearest first within each paper.
+    """
+    query_embedding = validate_query_embedding(query_embedding)
+    ids = [_as_uuid_or_none(value) for value in document_ids or []]
+    ids = [value for value in ids if value is not None]
+    if not ids or per_document <= 0:
+        return []
+
+    distance = DocumentChunk.embedding.cosine_distance(query_embedding).label("distance")
+    position = (
+        func.row_number()
+        .over(partition_by=DocumentChunk.document_id, order_by=distance.asc())
+        .label("position")
+    )
+    ranked = (
+        select(*_chunk_document_columns(), distance, position)
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            Document.processing_status == "completed",
+            DocumentChunk.document_id.in_(ids),
+        )
+        .subquery()
+    )
+    statement = (
+        select(ranked)
+        .where(ranked.c.position <= per_document)
+        .order_by(ranked.c.distance.asc())
+    )
+    with SessionLocal() as session:
+        results = session.execute(statement).all()
+
+    return [
+        _chunk_result_mapping(result._mapping, distance=result._mapping["distance"])
         for result in results
     ]
 

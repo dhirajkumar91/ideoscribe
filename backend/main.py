@@ -164,6 +164,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Lets the chat read a library PDF's file name when handing it to a paper tool.
+    expose_headers=["Content-Disposition"],
 )
 
 # Groups the AI tokens used by one request (see usage_tracking.py)

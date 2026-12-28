@@ -13,6 +13,7 @@ import GapActions from '../components/journey/GapActions'
 import NextSteps from '../components/journey/NextSteps'
 import { gapStatusLabel, gettingStartedChecklist, suggestNextSteps } from '../utils/researchJourney'
 import WorkspaceMessageContent from '../components/WorkspaceMessageContent'
+import { clearHandedOffPapers, handedOffPapers } from '../utils/handoff'
 import ProjectViews, { ProjectViewTabs } from '../components/project/ProjectViews'
 import {
   GapDecisionModal, GapEditModal, GapFinalizeModal,
@@ -122,6 +123,10 @@ export default function ProjectWorkspace() {
   const fileInput = useRef(null)
   const uploadingIds = useRef(new Set())
   const [papers, setPapers] = useState([])
+  // The project whose saved papers have finished loading (papers from the
+  // research chat's "Add to project" are added only after that, so they are
+  // checked against the project's own papers).
+  const [papersReadyFor, setPapersReadyFor] = useState(null)
   const [selectedPaperId, setSelectedPaperId] = useState(null)
   const [selectedPaperIds, setSelectedPaperIds] = useState([])
   // Which project page fills the centre: the chat, or the papers, gaps or summaries.
@@ -284,6 +289,7 @@ export default function ProjectWorkspace() {
         }))
         const allPapers = [...synchronizedPapers, ...serverOnlyPapers]
         setPapers(allPapers)
+        setPapersReadyFor(projectId)
         if (!localPapers.length && serverOnlyPapers[0]) {
           setSelectedPaperId(serverOnlyPapers[0].id)
           setSelectedPaperIds([serverOnlyPapers[0].id])
@@ -361,6 +367,17 @@ export default function ProjectWorkspace() {
       setOpenChatTitle?.({ id: activeConversation.id, title: activeConversation.title })
     }
   }, [isGeneralScope, activeConversation, setOpenChatTitle])
+
+  // Papers handed over from the research chat ("Add to project" on a paper card).
+  useEffect(() => {
+    if (!projectId || papersReadyFor !== projectId) return
+    const target = `project:${projectId}`
+    const handed = handedOffPapers(target)
+    clearHandedOffPapers(target)
+    if (handed.length) void addPapers(handed)
+    // addPapers reads the papers loaded in this same render; run once per load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [papersReadyFor, projectId])
 
   const hasConversationDraftChanges = (() => {
     try {

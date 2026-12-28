@@ -1,0 +1,91 @@
+{
+  "about": "Example research-chat conversations and how each last message should be understood. Used by tests/test_conversation_eval.py (cases marked rules: true, without the AI model) and by scripts/eval_conversations.py (every case, with the real model). Checks: kind (search | papers | chat); query_has / query_lacks (case-insensitive text the searched-for query must / must not contain); filters (exact); papers (exact card numbers; [] means all the papers shown); follow_up.",
+  "histories": {
+    "ml": [
+      {"message": "machine learning", "searched_for": "machine learning",
+       "titles": ["Machine learning and deep learning", "A Review on Machine Learning in Healthcare",
+                  "Machine learning for speech disorders", "Interpretable machine learning", "Federated learning systems"]}
+    ],
+    "ml_after_2020": [
+      {"message": "machine learning", "searched_for": "machine learning",
+       "titles": ["Machine learning and deep learning", "A Review on Machine Learning in Healthcare"]},
+      {"message": "only after 2020", "searched_for": "machine learning", "filters": {"year_from": 2021},
+       "titles": ["A Review on Machine Learning in Healthcare"]}
+    ],
+    "gnn": [
+      {"message": "graph neural networks for molecules", "searched_for": "graph neural networks for molecules",
+       "titles": ["Message passing networks for quantum chemistry", "Graph attention networks",
+                  "Equivariant GNNs for molecular property prediction", "Self-supervised graph learning", "GNNs in drug discovery",
+                  "A survey of graph neural networks"]}
+    ],
+    "gnn_two_shown": [
+      {"message": "graph neural networks for molecules", "searched_for": "graph neural networks for molecules",
+       "titles": ["Message passing networks for quantum chemistry", "Graph attention networks", "Equivariant GNNs"]},
+      {"message": "compare #1 and #3", "searched_for": "graph neural networks for molecules",
+       "titles": ["Message passing networks for quantum chemistry", "Equivariant GNNs"], "numbers": [1, 3]}
+    ]
+  },
+  "cases": [
+    {"id": "greeting", "message": "hi", "expect": {"kind": "chat"}, "rules": true},
+    {"id": "stretched-greeting", "history": "ml", "message": "heyyy", "expect": {"kind": "chat"}, "rules": true},
+    {"id": "thanks", "history": "ml", "message": "thanks!", "expect": {"kind": "chat"}, "rules": true},
+
+    {"id": "first-topic-keywords", "message": "speech emotion recognition",
+     "expect": {"kind": "search", "query_has": ["speech emotion recognition"], "follow_up": false}, "rules": true},
+    {"id": "first-topic-request-wording", "message": "can you find papers about speech therapy?",
+     "expect": {"kind": "search", "query_has": ["speech therapy"], "query_lacks": ["find", "papers"]}, "rules": true},
+    {"id": "first-topic-with-years", "message": "transformers for audio since 2021",
+     "expect": {"kind": "search", "query_has": ["transformer", "audio"], "query_lacks": ["2021", "since"],
+                "filters": {"year_from": 2021}}, "rules": true},
+
+    {"id": "year-follow-up", "history": "ml", "message": "only after 2020",
+     "expect": {"kind": "search", "query_has": ["machine learning"], "filters": {"year_from": 2021}, "follow_up": true}, "rules": true},
+    {"id": "source-follow-up", "history": "ml", "message": "just arXiv",
+     "expect": {"kind": "search", "query_has": ["machine learning"], "filters": {"sources": ["arXiv"]}}, "rules": true},
+    {"id": "filters-add-up", "history": "ml_after_2020", "message": "only from arXiv",
+     "expect": {"kind": "search", "query_has": ["machine learning"], "filters": {"year_from": 2021, "sources": ["arXiv"]}}, "rules": true},
+    {"id": "year-range-follow-up", "history": "ml", "message": "between 2015 and 2018 please",
+     "expect": {"kind": "search", "query_has": ["machine learning"], "filters": {"year_from": 2015, "year_to": 2018}}, "rules": true},
+    {"id": "the-word-core-is-not-a-source", "history": "ml", "message": "what are the core ideas of transfer learning?",
+     "expect": {"kind": "search", "query_has": ["transfer learning"]}, "rules": false},
+
+    {"id": "what-about", "history": "ml", "message": "what about speech disorders?",
+     "expect": {"kind": "search", "query_has": ["machine learning", "speech disorder"], "follow_up": true}, "rules": true},
+    {"id": "and-in", "history": "ml", "message": "and in healthcare?",
+     "expect": {"kind": "search", "query_has": ["healthcare"]}, "rules": false},
+    {"id": "new-topic", "history": "ml", "message": "reinforcement learning for robotics",
+     "expect": {"kind": "search", "query_has": ["reinforcement learning", "robot"], "query_lacks": ["machine learning"]}, "rules": true},
+    {"id": "new-topic-as-question", "history": "ml", "message": "what is known about protein folding with deep learning?",
+     "expect": {"kind": "search", "query_has": ["protein folding"]}, "rules": false},
+    {"id": "pronoun-topic", "history": "gnn", "message": "are there any that use transformers instead?",
+     "expect": {"kind": "search", "query_has": ["transformer"]}, "rules": false},
+
+    {"id": "compare-hash", "history": "gnn", "message": "compare #1 and #3",
+     "expect": {"kind": "papers", "papers": [1, 3], "query_has": ["graph neural networks"]}, "rules": true},
+    {"id": "paper-number", "history": "gnn", "message": "what does paper 2 propose?",
+     "expect": {"kind": "papers", "papers": [2]}, "rules": true},
+    {"id": "ordinal", "history": "gnn", "message": "what dataset does the second paper use?",
+     "expect": {"kind": "papers", "papers": [2]}, "rules": true},
+    {"id": "last-paper", "history": "gnn", "message": "summarise the last paper",
+     "expect": {"kind": "papers", "papers": [6]}, "rules": true},
+    {"id": "several-numbers", "history": "gnn", "message": "how do papers 2, 4 and 5 evaluate their models?",
+     "expect": {"kind": "papers", "papers": [2, 4, 5]}, "rules": true},
+    {"id": "which-of-these", "history": "gnn", "message": "which of these use attention?",
+     "expect": {"kind": "papers", "papers": []}, "rules": true},
+    {"id": "compare-them", "history": "gnn", "message": "compare them",
+     "expect": {"kind": "papers", "papers": []}, "rules": true},
+    {"id": "simpler", "history": "gnn", "message": "explain your answer more simply",
+     "expect": {"kind": "papers", "papers": []}, "rules": true},
+    {"id": "described-paper", "history": "gnn", "message": "what does the drug discovery one conclude?",
+     "expect": {"kind": "papers", "papers": [5]}, "rules": false},
+    {"id": "keeps-earlier-numbers", "history": "gnn_two_shown", "message": "which of these is more accurate?",
+     "expect": {"kind": "papers", "papers": []}, "rules": true},
+    {"id": "number-from-earlier-turn", "history": "gnn_two_shown", "message": "tell me more about #3",
+     "expect": {"kind": "papers", "papers": [3]}, "rules": true},
+
+    {"id": "first-as-adverb", "history": "gnn", "message": "first, what is machine learning?",
+     "expect": {"kind": "search", "query_has": ["machine learning"]}, "rules": true},
+    {"id": "more-like-this", "history": "gnn", "message": "find more papers like the third one",
+     "expect": {"kind": "search", "query_has": ["equivariant"]}, "rules": true}
+  ]
+}

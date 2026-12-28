@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, FileDown, FileText, Loader2, Upload, X } from 'lucide-react'
 import { analyzeAcrossPapers, analyzePaper, analyzeResearchGaps } from '../services/analysisService'
+import { clearHandedOffPapers, handedOffPapers } from '../utils/handoff'
 
 const DIMENSIONS = [
   ['architectural', 'Architecture'], ['algorithmic', 'Algorithms & models'],
@@ -57,7 +58,12 @@ function FilePicker({ files, setFiles, multiple, maxFiles = 20 }) {
 export default function PaperAnalysisTool({ mode }) {
   const isPaper = mode === 'paper'
   const isGap = mode === 'gap'
-  const [files, setFiles] = useState([])
+  // PDFs handed over from the research chat ("Find gaps" on a paper card).
+  const handoffTarget = isGap ? 'gap' : null
+  const [files, setFiles] = useState(() => (handoffTarget ? handedOffPapers(handoffTarget) : []))
+  useEffect(() => {
+    if (handoffTarget) clearHandedOffPapers(handoffTarget)
+  }, [handoffTarget])
   const [dimensions, setDimensions] = useState(DIMENSIONS.map(([id]) => id))
   const [minimumGapTarget, setMinimumGapTarget] = useState(4)
   const [result, setResult] = useState(null)
