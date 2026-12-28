@@ -160,11 +160,16 @@ export default function Stage5ExperimentPlanning({
   }, [selectedDataset?.id])
 
   const ratioTotal = Number(trainPct) + Number(valPct) + Number(testPct)
-  const envValid = selectedEnv && (selectedEnv.validation_status === 'valid' || selectedEnv.validation_status === 'passed' || selectedEnv.validation_status === 'warning')
+  const envStatus = selectedEnv?.validation_status || 'pending'
+  const envValid = Boolean(
+    selectedEnv && (envStatus === 'valid' || envStatus === 'valid_with_warnings'),
+  )
+  const splitApproved = Boolean(selectedSplit && selectedSplit.status === 'approved')
   const planReadyToLock = Boolean(
     approvedModels.length > 0 &&
       selectedVersion?.id &&
       selectedSplit?.id &&
+      splitApproved &&
       selectedSplit.leakage_check_passed &&
       selectedEnv?.id &&
       envValid,
@@ -636,6 +641,26 @@ export default function Stage5ExperimentPlanning({
                         <MetadataRow label="Device" value={gpu.model || env.device_type || 'cpu'} />
                         <MetadataRow label="Python" value={env.python_version || 'detected'} mono />
                       </div>
+                      {env.validation_status === 'valid_with_warnings' && Array.isArray(env.validation_report?.warnings) && env.validation_report.warnings.length > 0 && (
+                        <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                          <div className="font-medium">Validation warnings (allowed by policy):</div>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                            {env.validation_report.warnings.slice(0, 4).map((w, idx) => (
+                              <li key={idx}>{typeof w === 'string' ? w : w.detail || w.code}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {env.validation_status === 'invalid' && Array.isArray(env.validation_report?.errors) && env.validation_report.errors.length > 0 && (
+                        <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2 text-[11px] text-rose-200">
+                          <div className="font-medium">Blocking validation errors:</div>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                            {env.validation_report.errors.slice(0, 4).map((err, idx) => (
+                              <li key={idx}>{typeof err === 'string' ? err : err.detail || err.code}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-2 border-t pt-2" style={{ borderColor: 'var(--ws-border-subtle)' }}>
                         {!readOnly && (
                           <button
@@ -720,12 +745,12 @@ export default function Stage5ExperimentPlanning({
                 </div>
               </div>
               <div className="ws-card-inset p-2.5">
-                <div className="text-[10px] ws-muted">Dataset and split</div>
+                <div className="text-[10px] ws-muted">Dataset Version &amp; Approved Split</div>
                 <div className="mt-1">
-                  {selectedVersion && selectedSplit?.leakage_check_passed ? (
+                  {selectedVersion && splitApproved && selectedSplit?.leakage_check_passed ? (
                     <StatusBadge status="passed" label={`${selectedDataset?.name} · ${selectedSplit.name}`} />
                   ) : (
-                    <StatusBadge status="pending" label="Needed: dataset + split" />
+                    <StatusBadge status="pending" label="Required: approved, leakage-clear split" />
                   )}
                 </div>
               </div>
@@ -733,9 +758,19 @@ export default function Stage5ExperimentPlanning({
                 <div className="text-[10px] ws-muted">Computer</div>
                 <div className="mt-1">
                   {envValid ? (
-                    <StatusBadge status="passed" label={selectedEnv.environment_name} />
+                    <StatusBadge
+                      status={envStatus === 'valid_with_warnings' ? 'warning' : 'passed'}
+                      label={
+                        envStatus === 'valid_with_warnings'
+                          ? `${selectedEnv.environment_name} (warnings)`
+                          : selectedEnv.environment_name
+                      }
+                    />
                   ) : (
-                    <StatusBadge status="pending" label="Choose a computer" />
+                    <StatusBadge
+                      status={envStatus === 'invalid' ? 'failed' : 'pending'}
+                      label={envStatus === 'invalid' ? 'Invalid environment' : 'Choose & validate a computer'}
+                    />
                   )}
                 </div>
               </div>

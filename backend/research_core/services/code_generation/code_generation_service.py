@@ -63,6 +63,7 @@ class CodeGenerationService:
         owner_id: str,
         model_design_id: str,
         project_name: str | None = None,
+        dataset_version_id: str | None = None,
         dataset_split_id: str | None = None,
         framework_version: str | None = None,
     ) -> dict[str, Any]:
@@ -99,16 +100,25 @@ class CodeGenerationService:
         spec = dict(design.get("architecture_spec") or {})
         framework = str(design.get("framework") or spec.get("framework") or "pytorch").lower()
         methodology = self.repository.get_methodology(owner_id, design["methodology_id"])
+        effective_dataset_ver_id = design.get("dataset_version_id") or dataset_version_id
         dataset_ver = (
-            self.repository.get_dataset_version(owner_id, design["dataset_version_id"])
-            if design.get("dataset_version_id")
+            self.repository.get_dataset_version(owner_id, effective_dataset_ver_id)
+            if effective_dataset_ver_id
             else None
         )
+        if dataset_ver is not None and dataset_ver.get("project_id") != design["project_id"]:
+            raise ResearchInputValidationError(
+                "Selected dataset version does not belong to the model design's project."
+            )
         dataset_split = None
         if dataset_split_id:
             dataset_split = self.repository.get_dataset_split(owner_id, dataset_split_id)
             if not dataset_split or dataset_split.get("status") != "approved":
                 raise ResearchInputValidationError("Referenced dataset split must exist and be approved.")
+            if dataset_ver is None and dataset_split.get("version_id"):
+                dataset_ver = self.repository.get_dataset_version(owner_id, dataset_split["version_id"])
+            if dataset_ver and dataset_split.get("version_id") != dataset_ver["id"]:
+                raise ResearchInputValidationError("Referenced dataset split does not match the selected dataset version.")
         elif dataset_ver:
             dataset_split = self.repository.get_latest_approved_split(owner_id, dataset_ver["id"])
 

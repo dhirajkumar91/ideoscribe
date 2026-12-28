@@ -115,31 +115,42 @@ class ExecutionWorker:
                 version_id=job["code_generation_version_id"],
             )
             synthetic = is_synthetic_request(req_cfg)
-            dataset_version = dataset_split = None
-            if not synthetic:
-                dataset_version = self._repo.get_dataset_version(owner_id, job["dataset_version_id"])
-                dataset_split = self._repo.get_dataset_split(owner_id, job["dataset_split_id"])
+            dataset_version = (
+                self._repo.get_dataset_version(owner_id, job["dataset_version_id"])
+                if job.get("dataset_version_id")
+                else None
+            )
+            dataset_split = (
+                self._repo.get_dataset_split(owner_id, job["dataset_split_id"])
+                if job.get("dataset_split_id")
+                else None
+            )
             environment = self._repo.get_environment(owner_id, job["environment_id"])
 
-            if not all([code_version, environment]) or (not synthetic and not all([dataset_version, dataset_split])):
+            if not all([code_version, environment]):
                 raise ValueError("Missing approved execution dependency snapshot during worker preparation.")
+            if not synthetic and not all([dataset_version, dataset_split]):
+                raise ValueError("Missing approved dataset/split snapshot during training worker preparation.")
 
             _verify_code_snapshot_integrity(code_version, None if synthetic else req_cfg.entry_point)
             _stage_verified_code_snapshot(code_version["files_snapshot"], code_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
             if synthetic:
-                # The app's own check script, added beside the verified snapshot; no dataset is mounted.
+                # The app's own check script, added beside the verified snapshot; data_dir stays empty.
                 harness_path = code_dir / SYNTHETIC_ENTRY_POINT
                 harness_path.parent.mkdir(parents=True, exist_ok=True)
                 harness_path.write_text(HARNESS_SOURCE, encoding="utf-8")
                 data_dir.mkdir(parents=True, exist_ok=True)
-            else:
+            elif dataset_version is not None and dataset_split is not None:
                 stage_verified_dataset_for_job(
                     dataset_version=dataset_version,
                     dataset_split=dataset_split,
                     staging_dir=data_dir,
                     dataset_store=self._dataset_store,
                 )
+            else:
+                data_dir.mkdir(parents=True, exist_ok=True)
+            dataset_mount = SandboxMount(host_path=data_dir, container_path="/workspace/data", read_only=True)
 
             # Controlled image build / cache reuse BEFORE network-disabled execution starts
             from execution.sandbox.environment_preparer import compute_environment_cache_key, parse_approved_requirements, resolve_approved_base_image
@@ -198,7 +209,7 @@ class ExecutionWorker:
                 command=("python", f"/workspace/code/{req_cfg.entry_point}"),
                 working_dir="/workspace/code",
                 code_mount=SandboxMount(host_path=code_dir, container_path="/workspace/code", read_only=True),
-                dataset_mount=SandboxMount(host_path=data_dir, container_path="/workspace/data", read_only=True),
+                dataset_mount=dataset_mount,
                 output_mount=SandboxMount(host_path=output_dir, container_path="/workspace/output", read_only=False),
                 env_vars={
                     "PYTHONUNBUFFERED": "1",

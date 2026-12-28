@@ -64,12 +64,12 @@ class ExecutionJobManager:
         req_payload["code_generation_version_id"] = eligible["code_version"]["id"]
         req_payload["architecture_version_id"] = eligible["architecture_version"]["id"]
         # None for the synthetic check, which runs without a dataset.
-        dataset_version_id = (eligible["dataset_version"] or {}).get("id")
-        dataset_split_id = (eligible["dataset_split"] or {}).get("id")
-        req_payload["dataset_version_id"] = dataset_version_id
+        dataset_ver_id = (eligible.get("dataset_version") or {}).get("id")
+        dataset_split_id = (eligible.get("dataset_split") or {}).get("id")
+        req_payload["dataset_version_id"] = dataset_ver_id
         req_payload["dataset_split_id"] = dataset_split_id
 
-        msg = "Execution job queued after 17-point eligibility verification."
+        msg = "Execution job queued after eligibility verification."
         if retried_from_job_id:
             msg = f"Retry execution job queued from prior job '{retried_from_job_id}'."
 
@@ -80,12 +80,12 @@ class ExecutionJobManager:
                 "code_project_id": cp["id"],
                 "code_generation_version_id": eligible["code_version"]["id"],
                 "architecture_version_id": eligible["architecture_version"]["id"],
-                "dataset_version_id": dataset_version_id,
+                "dataset_version_id": dataset_ver_id,
                 "dataset_split_id": dataset_split_id,
                 "methodology_id": eligible["methodology"]["id"],
                 "environment_id": eligible["environment"]["id"],
                 "retried_from_job_id": retried_from_job_id,
-                "framework": cp["framework"],
+                "framework": eligible["provenance"]["framework"],
                 "status": "queued",
                 "execution_config": req_payload,
                 "resource_policy": policy.model_dump(mode="json"),
