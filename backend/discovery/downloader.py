@@ -1,9 +1,12 @@
 import hashlib
+import os
 import re
+import tempfile
 import threading
 import time
 import uuid
 from datetime import date
+from pathlib import Path
 from urllib.parse import urlparse
 
 import file_storage
@@ -22,7 +25,12 @@ from database.document_repository import (
 # Unfinished downloads (.part files) are written here; finished PDFs are handed
 # to file_storage, which keeps them here too or uploads them to R2.
 DOWNLOAD_DIR = DOWNLOADS_DIR
-DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    # A read-only app folder (AppSail): with STORAGE_MODE=r2 nothing is kept
+    # there, and unfinished downloads go to the temporary folder instead.
+    pass
 
 # (connect, read) timeouts: an unreachable host fails fast, while a slow
 # but live server still gets a full minute between bytes.
@@ -255,6 +263,38 @@ def find_alternative_pdf_urls(paper):
         return []
 
 
+class SaveFailed(Exception):
+    """The PDF arrived but could not be written on this server."""
+
+
+# Why the last download in this thread failed, in plain words (shown to the
+# admin in the discovery page's per-paper details).
+_last_failure = threading.local()
+
+
+def _set_failure(reason):
+    _last_failure.reason = reason
+
+
+def last_failure_reason():
+    return getattr(_last_failure, "reason", None)
+
+
+def _host(url):
+    return urlparse(str(url or "")).hostname or "the site"
+
+
+def _request_failure(url, exc, response):
+    host = _host(getattr(response, "url", None) or url)
+    if response is not None and response.status_code >= 400:
+        return f"{host} answered HTTP {response.status_code}"
+    if isinstance(exc, requests.Timeout) or "timed out" in str(exc).lower():
+        return f"{host} did not respond in time"
+    if isinstance(exc, requests.ConnectionError):
+        return f"could not connect to {host}"
+    return f"{host}: {type(exc).__name__}"
+
+
 class DownloadStalled(Exception):
     """The server stopped sending data at a usable rate."""
 
@@ -321,6 +361,7 @@ def download_pdf_to_temp(url, temporary_path):
     """
 
     response = None
+    _set_failure(None)
 
     try:
         response = _http_session().get(
@@ -353,6 +394,7 @@ def download_pdf_to_temp(url, temporary_path):
 
         if not head:
             print("Rejected: Empty response.")
+            _set_failure(f"{_host(response.url)} sent an empty response")
             return None
 
         # PDF headers may occur within the first 1024 bytes.
@@ -361,27 +403,50 @@ def download_pdf_to_temp(url, temporary_path):
         if header_position == -1:
             print("Rejected: Response is not a valid PDF.")
             print(f"Response preview: {head[:300]!r}")
+            content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip()
+            _set_failure(f"{_host(response.url)} sent a web page, not a PDF"
+                         + (f" ({content_type})" if content_type and "html" not in content_type else ""))
             return None
 
         sha256 = hashlib.sha256(head)
 
-        with open(temporary_path, "wb") as file:
-            file.write(head)
+        try:
+            file = open(temporary_path, "wb")
+        except OSError as exc:
+            raise SaveFailed(exc) from exc
+
+        with file:
+            try:
+                file.write(head)
+            except OSError as exc:
+                raise SaveFailed(exc) from exc
 
             for chunk in iterator:
-                file.write(chunk)
+                try:
+                    file.write(chunk)
+                except OSError as exc:
+                    raise SaveFailed(exc) from exc
                 sha256.update(chunk)
 
         print(f"PDF downloaded successfully: {temporary_path}")
         return sha256.hexdigest()
 
+    except SaveFailed as exc:
+        # Not the paper's fault: every other URL would fail the same way.
+        error = exc.__cause__ or exc
+        print(f"PDF file writing failed: {error}")
+        _set_failure(f"could not save the file on the server: {getattr(error, 'strerror', None) or error}")
+        raise
+
     except DownloadStalled as exc:
         print(f"Rejected: {exc}")
+        _set_failure(f"{_host(url)}: the download stalled")
         return None
 
     except (requests.RequestException, Urllib3HTTPError) as exc:
         # urllib3 errors come from reading the body directly (read1).
         print(f"PDF request failed: {type(exc).__name__}: {exc}")
+        _set_failure(_request_failure(url, exc, response))
 
         if response is not None:
             print(f"HTTP Status: {response.status_code}")
@@ -390,7 +455,9 @@ def download_pdf_to_temp(url, temporary_path):
         return None
 
     except OSError as exc:
-        print(f"PDF file writing failed: {exc}")
+        # Reading the body failed (the network), not writing: writes raise SaveFailed.
+        print(f"PDF request failed: {type(exc).__name__}: {exc}")
+        _set_failure(_request_failure(url, exc, response))
         return None
 
     finally:
@@ -398,12 +465,26 @@ def download_pdf_to_temp(url, temporary_path):
             response.close()
 
 
-def temporary_path_for(file_path):
-    """A temporary path unique to this download, next to file_path."""
+def temporary_folder():
+    """Where unfinished downloads are written.
 
-    return file_path.with_name(
-        f"{file_path.stem}.{uuid.uuid4().hex[:12]}.part"
-    )
+    Local storage: next to the library PDFs, so the finished file is moved
+    into place on the same disk. R2: the system temporary folder (or
+    DOWNLOAD_TEMP_DIR), because the PDF is uploaded and the copy deleted, and
+    the app folder may be read-only (AppSail).
+    """
+
+    if not file_storage.is_remote():
+        return DOWNLOAD_DIR
+    folder = Path(os.getenv("DOWNLOAD_TEMP_DIR") or tempfile.gettempdir()) / "ideoscribe-downloads"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def temporary_path_for(file_path):
+    """A temporary path unique to this download (see temporary_folder)."""
+
+    return temporary_folder() / f"{file_path.stem}.{uuid.uuid4().hex[:12]}.part"
 
 
 def download_and_register_paper(paper):
@@ -469,6 +550,15 @@ def download_and_register_paper(paper):
     temporary_path = temporary_path_for(file_path)
     successful_pdf_url = None
     file_hash = None
+    reasons = []  # why each URL failed, for the message
+
+    def note_failure():
+        reason = last_failure_reason()
+        if reason and reason not in reasons:
+            reasons.append(reason)
+
+    def with_reasons(message):
+        return f"{message.rstrip('.')}: {'; '.join(reasons[:3])}." if reasons else message
 
     try:
         # STEP 1: Attempt the original PDF URL
@@ -480,6 +570,7 @@ def download_and_register_paper(paper):
             successful_pdf_url = original_pdf_url
             print("Original PDF download successful.")
         else:
+            note_failure()
             temporary_path.unlink(missing_ok=True)
 
             # STEP 2: Discover alternative PDF URLs
@@ -494,7 +585,7 @@ def download_and_register_paper(paper):
                 return {
                     "status": "failed",
                     "title": paper.get("title"),
-                    "message": (
+                    "message": with_reasons(
                         "Original PDF unavailable. "
                         "No alternative Open Access PDFs found."
                     ),
@@ -515,13 +606,14 @@ def download_and_register_paper(paper):
                     print("Alternative PDF download successful.")
                     break
 
+                note_failure()
                 temporary_path.unlink(missing_ok=True)
 
             if not successful_pdf_url:
                 return {
                     "status": "failed",
                     "title": paper.get("title"),
-                    "message": (
+                    "message": with_reasons(
                         "Original PDF unavailable. All discovered "
                         "alternative URLs failed or returned invalid PDFs."
                     ),
@@ -570,13 +662,21 @@ def download_and_register_paper(paper):
             "source_name": source_name,
         }
 
+    except SaveFailed:
+        # The server's disk, not the paper: say so instead of "PDF unavailable".
+        return {
+            "status": "failed",
+            "title": paper.get("title"),
+            "message": "The PDF was downloaded but " + (last_failure_reason() or "could not be saved on the server") + ".",
+        }
+
     except Exception as error:
         print(f"Paper processing failed: {error}")
 
         return {
             "status": "failed",
             "title": paper.get("title"),
-            "message": str(error),
+            "message": f"{type(error).__name__}: {error}" if str(error) else type(error).__name__,
         }
 
     finally:
