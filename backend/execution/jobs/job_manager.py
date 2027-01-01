@@ -188,6 +188,51 @@ class ExecutionJobManager:
         samples = self._repo.list_resource_samples(owner_id, job["id"])
         return {"execution_id": job["id"], "artifacts": artifacts, "resource_samples": samples}
 
+    def download_artifact(self, owner_id: str, execution_id: str, artifact_id: str) -> dict[str, Any]:
+        """Return verified binary bytes and safe download metadata for an owner-scoped artifact."""
+        import hashlib
+        from adapters.storage.local_stores import LocalExperimentArtifactStore
+        from research_core.storage.base import StorageSecurityError, StoredObjectRef
+
+        job = self.get_job(owner_id, execution_id)
+        artifact = self._repo.get_artifact(owner_id, job["id"], artifact_id)
+        if artifact is None:
+            raise AnalysisNotFoundError(f"Artifact '{artifact_id}' not found on execution '{execution_id}'.")
+
+        storage_uri = str(artifact.get("storage_uri") or "")
+        prefix = "local://experiment_artifact/"
+        if not storage_uri.startswith(prefix):
+            raise StorageSecurityError("Artifact storage_uri must reference platform ExperimentArtifactStore.")
+        rel_path = storage_uri[len(prefix):]
+        parts = rel_path.split("/")
+        if len(parts) != 4:
+            raise StorageSecurityError("Malformed stored artifact reference.")
+
+        ref = StoredObjectRef(
+            object_id=parts[2],
+            kind="experiment_artifact",
+            owner_id=owner_id,
+            project_id=job["project_id"],
+            relative_path=rel_path,
+            filename=parts[3],
+            sha256=artifact["sha256"],
+            size_bytes=int(artifact["size_bytes"]),
+            storage_uri=storage_uri,
+            content_type=artifact.get("media_type") or "application/octet-stream",
+        )
+        store = LocalExperimentArtifactStore(self._settings.storage.experiment_artifacts_dir)
+        raw = store.get_artifact(ref)
+        if hashlib.sha256(raw).hexdigest() != artifact["sha256"]:
+            raise StorageSecurityError("Artifact SHA-256 checksum verification failed.")
+
+        safe_name = Path(str(artifact.get("relative_path") or "artifact")).name
+        return {
+            "filename": safe_name,
+            "media_type": artifact.get("media_type") or "application/octet-stream",
+            "sha256": artifact["sha256"],
+            "content": raw,
+        }
+
     def get_capabilities(self) -> dict[str, Any]:
         return self._executor.detect_capabilities()
 

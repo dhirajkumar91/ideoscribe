@@ -183,6 +183,11 @@ def validate_execution_eligibility(
         )
 
     caps = capabilities if capabilities is not None else executor.detect_capabilities()
+    if caps.get("sandbox_enabled_in_config") is False:
+        raise SandboxRuntimeUnavailableError(
+            "Sandbox execution is disabled by configuration (SANDBOX_EXECUTION_ENABLED=false). "
+            "Enable it on the backend host before submitting execution jobs."
+        )
     if not caps.get("overall_available"):
         reasons = "; ".join(caps.get("missing_requirements") or ["Sandbox container runtime unavailable."])
         raise SandboxRuntimeUnavailableError(f"Execution rejected: {reasons}")

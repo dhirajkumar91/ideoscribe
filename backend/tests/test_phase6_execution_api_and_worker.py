@@ -19,6 +19,7 @@ def _isolated_storage_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("TOPICDOC_DATASETS_DIR", str(tmp_path / "datasets"))
     monkeypatch.setenv("TOPICDOC_MODELS_DIR", str(tmp_path / "models"))
     monkeypatch.setenv("TOPICDOC_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("SANDBOX_EXECUTION_ENABLED", "true")
 
 
 from fastapi.testclient import TestClient

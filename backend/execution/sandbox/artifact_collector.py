@@ -14,7 +14,7 @@ from research_core.exceptions import ResearchCoreError
 from research_core.storage.base import ExperimentArtifactStore
 
 ALLOWED_ARTIFACT_EXTENSIONS = frozenset({
-    ".json", ".csv", ".txt", ".log", ".yaml", ".yml",
+    ".json", ".jsonl", ".csv", ".txt", ".log", ".yaml", ".yml",
     ".pt", ".pth", ".safetensors", ".onnx", ".keras", ".h5",
     ".png", ".jpg", ".jpeg", ".svg", ".npy", ".npz",
 })
@@ -36,6 +36,10 @@ def _classify_artifact(rel_path: str) -> str:
         return "predictions"
     if "eval" in lower:
         return "evaluation"
+    if "manifest" in lower:
+        return "manifest"
+    if "summary" in lower:
+        return "summary"
     if lower.endswith((".yaml", ".yml")) or "config" in lower:
         return "config"
     if lower.endswith(".log"):
@@ -111,7 +115,11 @@ def collect_sandbox_artifacts(
             if total_bytes > max_total_bytes:
                 raise ArtifactCollectionError(f"Total collected artifact size exceeds {max_total_bytes} bytes.")
 
-            media_type = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+            media_type = (
+                "application/x-ndjson"
+                if ext == ".jsonl"
+                else (mimetypes.guess_type(fname)[0] or "application/octet-stream")
+            )
             # Flatten nested subpaths safely into unique filename segment for LocalExperimentArtifactStore
             safe_store_name = rel_posix.replace("/", "__")
             stored_ref = store.store_artifact(

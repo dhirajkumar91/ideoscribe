@@ -59,6 +59,8 @@ class ExecutionWorker:
         self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
 
     def run_once(self) -> dict[str, Any] | None:
+        if not self._settings.sandbox.enabled:
+            return None
         claimed = self._queue.claim_next(self.worker_id)
         if claimed is None:
             return None
@@ -109,6 +111,10 @@ class ExecutionWorker:
         sandbox_id: str | None = None
 
         try:
+            if not self._settings.sandbox.enabled:
+                raise SandboxRuntimeUnavailableError(
+                    "Sandbox execution is disabled by configuration (SANDBOX_EXECUTION_ENABLED=false)."
+                )
             code_version = self._repo.get_code_version(
                 owner_id,
                 job["code_project_id"],
@@ -216,9 +222,12 @@ class ExecutionWorker:
                     # Run a file such as src/training/trainer.py directly and still import "src.…".
                     "PYTHONPATH": "/workspace/code",
                     "TOPICDOC_JOB_ID": job_id,
+                    "TOPICDOC_EXECUTION_TYPE": "synthetic" if synthetic else "training",
                     "TOPICDOC_SEED": str(req_cfg.seed),
                     "TOPICDOC_BATCH_SIZE": str(req_cfg.batch_size),
                     "TOPICDOC_EPOCH_LIMIT": str(req_cfg.epoch_limit),
+                    "TOPICDOC_LEARNING_RATE": str((req_cfg.training_config or {}).get("learning_rate") or ""),
+                    "TOPICDOC_OPTIMIZER": str((req_cfg.training_config or {}).get("optimizer") or ""),
                     "TOPICDOC_DATASET_DIR": "/workspace/data",
                     "TOPICDOC_OUTPUT_DIR": "/workspace/output",
                 },
@@ -363,3 +372,21 @@ class ExecutionWorker:
                 pass
             if staging_root.exists():
                 shutil.rmtree(staging_root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    import argparse
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    parser = argparse.ArgumentParser(description="Run standalone Ideoscribe ExecutionWorker.")
+    parser.add_argument("--once", action="store_true", help="Process at most one queued job and exit.")
+    parser.add_argument("--poll-interval", type=float, default=2.0, help="Seconds between queue polls.")
+    parser.add_argument("--max-jobs", type=int, default=None, help="Maximum jobs to process before exiting.")
+    args = parser.parse_args()
+    worker = ExecutionWorker()
+    if args.once:
+        res = worker.run_once()
+        print("processed" if res else "idle", res["id"] if res else "")
+    else:
+        worker.run_loop(poll_interval_seconds=args.poll_interval, max_jobs=args.max_jobs)

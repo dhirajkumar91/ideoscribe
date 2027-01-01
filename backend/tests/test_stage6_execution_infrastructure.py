@@ -296,3 +296,72 @@ def test_code_generation_inherits_dataset_version_id_when_model_design_is_null(t
     assert "dv-ws-99" in captured["files"]["src/data/pipeline.py"]
     assert "sp-ws-88" in captured["files"]["src/data/pipeline.py"]
     assert "src/evaluation/validate_runtime.py" in captured["files"]
+
+
+def test_sandbox_disabled_in_config_rejects_eligibility_and_keeps_worker_idle():
+    from dataclasses import replace
+
+    from execution.jobs.worker import ExecutionWorker
+    from execution.sandbox.docker_executor import SandboxRuntimeUnavailableError
+    from research_core.config import PlatformSettings
+
+    class _DisabledExec:
+        def detect_capabilities(self):
+            return {
+                "overall_available": True,
+                "sandbox_enabled_in_config": False,
+                "runtime_version": "29.7.2",
+                "linux_containers_supported": True,
+                "gpu_container_supported": False,
+            }
+
+    repo = _make_exec_repo(cp_framework="pytorch", env_framework="torch")
+    req = ExecutionRequestConfig(
+        environment_id="env-1",
+        dataset_version_id="dv-1",
+        dataset_split_id="sp-1",
+        entry_point="src/training/trainer.py",
+        training_config={"execution_type": "training"},
+    )
+    with pytest.raises(SandboxRuntimeUnavailableError, match="SANDBOX_EXECUTION_ENABLED"):
+        validate_execution_eligibility(
+            repo=repo,
+            owner_id="owner-1",
+            code_project_id="cp-1",
+            request=req,
+            executor=_DisabledExec(),
+        )
+
+    base = PlatformSettings.from_env()
+    disabled_settings = replace(base, sandbox=replace(base.sandbox, enabled=False))
+    transitions: list[dict[str, Any]] = []
+    repo.transition_job = lambda job_id, *, to_status, message="", details=None, owner_id=None, fields=None: (
+        transitions.append({"job_id": job_id, "to_status": to_status, "message": message, "fields": fields})
+        or {"id": job_id, "status": to_status, "error_summary": (fields or {}).get("error_summary", message)}
+    )
+    repo.append_log_entries = lambda **_k: None
+    worker = ExecutionWorker(repository=repo, executor=_DisabledExec(), settings=disabled_settings)
+    assert worker.run_once() is None
+    result = worker.process_job(
+        {
+            "id": "job-disabled",
+            "owner_id": "owner-1",
+            "project_id": "proj-1",
+            "status": "queued",
+            "resource_policy": {
+                "run_as_non_root": True,
+                "network_mode": "none",
+                "read_only_root_fs": True,
+                "code_mount_read_only": True,
+                "dataset_mount_read_only": True,
+            },
+            "execution_config": {
+                "environment_id": "env-1",
+                "entry_point": "src/training/trainer.py",
+                "training_config": {"execution_type": "training"},
+            },
+        }
+    )
+    assert result["status"] == "failed"
+    assert "SANDBOX_EXECUTION_ENABLED" in (result.get("error_summary") or "")
+    assert any(t["to_status"] == "failed" for t in transitions)
