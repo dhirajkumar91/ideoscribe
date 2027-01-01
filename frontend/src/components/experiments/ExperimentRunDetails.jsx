@@ -4,6 +4,7 @@ import { statusBadgeClass } from './experimentUiUtils'
 export default function ExperimentRunDetails({
   run,
   logs,
+  logsError = '',
   onRefreshRun,
 }) {
   if (!run) {
@@ -61,7 +62,9 @@ export default function ExperimentRunDetails({
         <div className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--ws-accent)' }}>
           <Terminal size={13} /> Execution Logs ({logs.length} chunks)
         </div>
-        {logs.length === 0 ? (
+        {logsError ? (
+          <p className="mt-2 text-xs text-red-400">Logs unavailable: {logsError}</p>
+        ) : logs.length === 0 ? (
           <p className="mt-2 text-xs ws-muted">No execution logs recorded for this job yet.</p>
         ) : (
           <pre className="ws-scrollbar mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] leading-5 ws-title">

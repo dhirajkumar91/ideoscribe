@@ -101,6 +101,34 @@ export const recordRunMetric = (runId, payload) =>
 export const listRunArtifacts = (runId) =>
   apiJson(`/experiment-runs/${encodeURIComponent(runId)}/artifacts`)
 
+async function downloadArtifact(path, fallbackName = 'artifact') {
+  const response = await authFetch(`${API_BASE_URL}/api${path}`)
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    const err = new Error(typeof data.detail === 'string' ? data.detail : `Artifact download failed (${response.status}).`)
+    err.status = response.status
+    throw err
+  }
+  const disposition = response.headers.get('Content-Disposition') || ''
+  const match = disposition.match(/filename="([^"]+)"/)
+  const filename = match ? match[1] : fallbackName
+  const sha256 = response.headers.get('X-Artifact-SHA256') || ''
+  const blob = await response.blob()
+  return { blob, filename, sha256 }
+}
+
+export const downloadRunArtifact = (runId, artifactId, fallbackName) =>
+  downloadArtifact(
+    `/experiment-runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId)}/download`,
+    fallbackName,
+  )
+
+export const downloadExecutionArtifact = (executionId, artifactId, fallbackName) =>
+  downloadArtifact(
+    `/executions/${encodeURIComponent(executionId)}/artifacts/${encodeURIComponent(artifactId)}/download`,
+    fallbackName,
+  )
+
 export const getRunReproducibility = (runId) =>
   apiJson(`/experiment-runs/${encodeURIComponent(runId)}/reproducibility`)
 
