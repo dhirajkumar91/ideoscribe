@@ -74,12 +74,12 @@ class EvidenceAggregatorService:
         project_id: str,
         ownership_context: OwnershipContext | None = None,
     ) -> dict[str, Any]:
-        ctx = ownership_context or OwnershipContext(owner_id=owner_id, project_id=project_id, scope="project")
         raw = self._repo.collect_project_artifacts_for_evidence(owner_id, project_id)
         project = raw.get("project")
         if project is None:
             raise AnalysisNotFoundError(f"Project '{project_id}' not found for owner.")
 
+        ctx = ownership_context or OwnershipContext(owner_id=owner_id, project_id=project["id"], scope="project")
         authorize_resource_access(
             ctx,
             ResourceOwnershipRecord(
@@ -94,7 +94,17 @@ class EvidenceAggregatorService:
 
         # 1. Literature evidence
         for p in raw.get("papers") or []:
-            has_meta = bool(p.get("title") or p.get("doi") or p.get("source_url"))
+            missing_meta: list[str] = []
+            if not p.get("authors"):
+                missing_meta.append("authors")
+            if not p.get("published_date"):
+                missing_meta.append("year")
+            if not p.get("source_name"):
+                missing_meta.append("venue")
+            if not p.get("doi"):
+                missing_meta.append("doi")
+            # A paper_title extracted from analysis alone does NOT make bibliographic metadata verified.
+            has_bib_anchor = bool(p.get("authors") or p.get("doi") or p.get("source_url"))
             records.append(
                 EvidenceRecord(
                     evidence_id=f"lit:{p['id']}",
@@ -105,8 +115,14 @@ class EvidenceAggregatorService:
                     origin="literature_reported",
                     content_summary=p.get("title") or p.get("filename") or "Uploaded paper",
                     raw_value_reference=p,
-                    provenance={"external_id": p.get("external_id"), "doi": p.get("doi"), "source_url": p.get("source_url")},
-                    verification_status="verified" if has_meta else "unverified",
+                    provenance={
+                        "external_id": p.get("external_id"),
+                        "doi": p.get("doi"),
+                        "source_url": p.get("source_url"),
+                        "title_source": p.get("title_source"),
+                        "missing_metadata": missing_meta,
+                    },
+                    verification_status="verified" if has_bib_anchor else "unverified",
                     timestamp=p.get("created_at"),
                 )
             )

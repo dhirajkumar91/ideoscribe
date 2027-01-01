@@ -9,6 +9,23 @@ from research_core.services.manuscript.schemas import CitationStyle
 
 _CITE_PATTERN = re.compile(r"\\cite\{([^}]+)\}|\[([A-Za-z0-9_.:-]+)\]")
 
+_RESERVED_BRACKET_MARKERS = frozenset({
+    "literature_reported",
+    "derived_analysis",
+    "execution_generated",
+    "researcher_entered",
+    "supporting",
+    "contradicting",
+    "potentially_solved",
+    "neutral",
+    "inconclusive",
+    "verified",
+    "unverified",
+    "conflicting",
+    "n.d.",
+    "provisional",
+})
+
 
 def _make_citation_key(raw: dict[str, Any], idx: int) -> str:
     authors = raw.get("authors") or []
@@ -87,8 +104,9 @@ def extract_in_text_keys(text: str) -> list[str]:
                     keys.append(k)
         elif match.group(2):
             k = match.group(2).strip()
-            # Ignore pure numeric IEEE citations like [1] and MISSING markers
-            if k and not k.isdigit() and not k.upper().startswith("MISSING:"):
+            low = k.lower()
+            # Ignore pure numeric IEEE citations like [1], MISSING markers, and reserved provenance/date tags.
+            if k and not k.isdigit() and not low.startswith("missing:") and low not in _RESERVED_BRACKET_MARKERS:
                 keys.append(k)
     return keys
 
@@ -109,36 +127,53 @@ class CitationManagerService:
         seen_keys: set[str] = set()
         records: list[dict[str, Any]] = []
 
+        existing_by_key: dict[str, dict[str, Any]] = {}
+        if hasattr(repo, "list_citations"):
+            for ec in repo.list_citations(owner_id, manuscript_id) or []:
+                existing_by_key[ec["citation_key"]] = ec
+
         for idx, p in enumerate(papers, start=1):
             key = _make_citation_key(p, idx)
             while key in seen_keys:
                 key = f"{key}_{idx}"
             seen_keys.add(key)
 
+            existing = existing_by_key.get(key) or {}
+            ex_meta = existing.get("bibliographic_metadata") or {}
+            # Preserve researcher-entered bibliographic fields across evidence refreshes.
+            eff_title = p.get("title") or ex_meta.get("title") or p.get("filename")
+            eff_authors = list(p.get("authors") or ex_meta.get("authors") or [])
+            eff_pub_date = p.get("published_date") or ex_meta.get("published_date")
+            eff_year = (str(eff_pub_date)[:4] if eff_pub_date else None) or ex_meta.get("year")
+            eff_venue = p.get("source_name") or ex_meta.get("venue")
+            eff_doi = p.get("doi") or existing.get("doi")
+            eff_url = p.get("source_url") or existing.get("source_url")
+
             missing: list[str] = []
-            if not p.get("authors"):
+            if not eff_authors:
                 missing.append("authors")
-            if not (p.get("title") or p.get("filename")):
+            if not eff_title:
                 missing.append("title")
-            if not p.get("published_date"):
+            if not eff_year:
                 missing.append("year")
-            if not (p.get("source_name")):
+            if not eff_venue:
                 missing.append("venue")
-            if not p.get("doi"):
+            if not eff_doi:
                 missing.append("doi")
 
             meta = {
-                "title": p.get("title") or p.get("filename"),
-                "authors": list(p.get("authors") or []),
-                "published_date": p.get("published_date"),
-                "year": str(p["published_date"])[:4] if p.get("published_date") else None,
-                "venue": p.get("source_name"),
+                "title": eff_title,
+                "authors": eff_authors,
+                "published_date": eff_pub_date,
+                "year": eff_year,
+                "venue": eff_venue,
                 "external_id": p.get("external_id"),
                 "analysis_report_id": p.get("analysis_report_id"),
+                "title_source": p.get("title_source") or ex_meta.get("title_source"),
             }
-            if missing and not p.get("title"):
+            if missing and not eff_title:
                 ver_status = "incomplete_metadata"
-            elif p.get("analysis_report_id"):
+            elif p.get("analysis_report_id") and not missing:
                 ver_status = "content_inspected"
             elif missing:
                 ver_status = "incomplete_metadata"
@@ -151,8 +186,8 @@ class CitationManagerService:
                     "citation_key": key,
                     "citation_style": citation_style,
                     "bibliographic_metadata": meta,
-                    "source_url": p.get("source_url"),
-                    "doi": p.get("doi"),
+                    "source_url": eff_url,
+                    "doi": eff_doi,
                     "verification_status": ver_status,
                     "reference_number": idx,
                     "missing_fields": missing,
@@ -160,8 +195,8 @@ class CitationManagerService:
                         meta=meta,
                         style=citation_style,
                         number=idx,
-                        doi=p.get("doi"),
-                        source_url=p.get("source_url"),
+                        doi=eff_doi,
+                        source_url=eff_url,
                     ),
                 }
             )
