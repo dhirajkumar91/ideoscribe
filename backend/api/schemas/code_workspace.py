@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -11,6 +13,7 @@ class GenerateCodeRequest(BaseModel):
     project_name: str | None = Field(default=None, max_length=200)
     dataset_split_id: str | None = None
     framework_version: str | None = Field(default=None, max_length=40)
+    task_type: Literal["auto", "audio_classification", "speech_recognition"] | None = None
 
 
 class EditWorkspaceFileRequest(BaseModel):

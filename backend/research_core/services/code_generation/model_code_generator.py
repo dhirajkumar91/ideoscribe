@@ -68,6 +68,12 @@ def _render_pytorch_model(class_name: str, spec: dict[str, Any], components: lis
     for comp in components:
         cid = _safe_identifier(comp["component_id"])
         cat = str(comp.get("category") or "").lower()
+        if cat in {"normalization", "attention", "recurrent", "transformer_block"} and layout == "channels_first":
+            forward_lines.append("        x = x.transpose(1, 2) if x.dim() == 3 else x  # [B, C, T] -> [B, T, C]")
+            layout = "sequence"
+        elif cat == "convolution" and layout == "sequence":
+            forward_lines.append("        x = x.transpose(1, 2) if x.dim() == 3 else x  # [B, T, C] -> [B, C, T]")
+            layout = "channels_first"
         if cat == "recurrent":
             forward_lines.append(f"        x, _ = self.{cid}(x)")
         elif cat == "attention":

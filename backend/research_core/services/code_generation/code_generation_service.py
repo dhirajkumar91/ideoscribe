@@ -66,6 +66,7 @@ class CodeGenerationService:
         dataset_version_id: str | None = None,
         dataset_split_id: str | None = None,
         framework_version: str | None = None,
+        task_type: str | None = None,
     ) -> dict[str, Any]:
         design = self.repository.get_model_design(owner_id, model_design_id)
         if design is None:
@@ -125,6 +126,14 @@ class CodeGenerationService:
         arch_ver = self.repository.get_latest_architecture_version(owner_id, design["id"])
         arch_ver_id = arch_ver["id"] if arch_ver else None
 
+        normalized_task = str(task_type or "").strip().lower() or None
+        if normalized_task == "auto":
+            normalized_task = None
+        if normalized_task not in {None, "audio_classification", "speech_recognition"}:
+            raise ResearchInputValidationError(
+                f"Unsupported task_type '{normalized_task}'. Use 'auto', 'audio_classification', or 'speech_recognition'."
+            )
+
         assembled = assemble_code_project_files(
             architecture_spec=spec,
             framework=framework,
@@ -132,6 +141,7 @@ class CodeGenerationService:
             dataset_version=dataset_ver,
             dataset_split=dataset_split,
             provider=self.provider,
+            task_type=normalized_task,
         )
         files = assembled["files"]
 

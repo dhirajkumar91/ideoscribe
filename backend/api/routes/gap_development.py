@@ -337,6 +337,7 @@ class WorkspaceCodeGenerateRequest(BaseModel):
     project_name: str | None = None
     dataset_split_id: str | None = None
     framework_version: str | None = None
+    task_type: str | None = None
 
 
 class WorkspaceCodeApproveRequest(BaseModel):
@@ -612,6 +613,7 @@ def workspace_generate_code(
             project_name=body.project_name,
             dataset_split_id=body.dataset_split_id,
             framework_version=body.framework_version,
+            task_type=body.task_type,
         )
     except Exception as exc:
         raise _handle_err(exc) from exc
