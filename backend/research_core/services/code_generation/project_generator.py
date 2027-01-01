@@ -140,6 +140,7 @@ def assemble_code_project_files(
     dataset_version: dict[str, Any] | None,
     dataset_split: dict[str, Any] | None,
     provider: LLMProvider | None = None,
+    task_type: str | None = None,
 ) -> dict[str, Any]:
     """Assemble full project file dictionary without writing outside safe workspace boundaries or executing code."""
     fw = str(framework or architecture_spec.get("framework") or "pytorch").strip().lower()
@@ -154,6 +155,7 @@ def assemble_code_project_files(
         architecture_spec,
         framework=fw,
         methodology=methodology,
+        task_type=task_type,
     )
     eval_src = generate_evaluation_source(
         architecture_spec,
@@ -167,6 +169,7 @@ def assemble_code_project_files(
             "model_name": architecture_spec.get("model_name"),
             "strategy": architecture_spec.get("model_strategy"),
             "framework": fw,
+            "task_type": task_type or "auto",
             "dataset_version_id": (dataset_version or {}).get("id"),
             "dataset_split_id": (dataset_split or {}).get("id"),
             "methodology_id": (methodology or {}).get("id"),
@@ -203,6 +206,10 @@ def assemble_code_project_files(
         "tests/__init__.py": "",
         "tests/test_generated_model.py": test_src,
     }
+    if task_type in {"audio_classification", "speech_recognition"}:
+        from research_core.services.code_generation.audio_code_generator import generate_audio_features_source
+
+        files["src/data/audio_features.py"] = generate_audio_features_source()
     return {
         "files": files,
         "llm_metadata": llm_meta,

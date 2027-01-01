@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from adapters.persistence.postgres_execution import PostgresExecutionRepository
 from adapters.persistence.postgres_experiment_tracking import PostgresExperimentTrackingRepository
@@ -280,6 +281,31 @@ def list_run_artifacts(
 ):
     try:
         return _registry().artifacts.list_run_artifacts(owner_id, run_id)
+    except Exception as exc:
+        raise _handle_err(exc) from exc
+
+
+@router.get("/experiment-runs/{run_id}/artifacts/{artifact_id}/download")
+def download_run_artifact(
+    run_id: str,
+    artifact_id: str,
+    owner_id: str = Depends(required_client_id),
+):
+    try:
+        repo = _repository()
+        run = repo.get_run(owner_id, run_id)
+        if run is None:
+            raise AnalysisNotFoundError(f"Experiment run '{run_id}' not found.")
+        exec_mgr = ExecutionJobManager(repository=PostgresExecutionRepository(session_factory=repo._session_factory))
+        downloaded = exec_mgr.download_artifact(owner_id, run["execution_job_id"], artifact_id)
+        return Response(
+            content=downloaded["content"],
+            media_type=downloaded["media_type"],
+            headers={
+                "Content-Disposition": f'attachment; filename="{downloaded["filename"]}"',
+                "X-Artifact-SHA256": downloaded["sha256"],
+            },
+        )
     except Exception as exc:
         raise _handle_err(exc) from exc
 

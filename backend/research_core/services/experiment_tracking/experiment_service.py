@@ -82,6 +82,14 @@ class ExperimentService:
             raise AnalysisNotFoundError(f"Experiment '{experiment_id}' not found.")
         configs = self._repo.list_config_versions(owner_id, exp["id"])
         runs = self._repo.list_runs_for_experiment(owner_id, exp["id"])
+        if hasattr(self._repo, "get_execution_job") and hasattr(self._repo, "sync_run_from_job"):
+            synced_runs = []
+            for run in runs:
+                job = self._repo.get_execution_job(owner_id, run["execution_job_id"]) if run.get("execution_job_id") else None
+                if job and job.get("status") and job["status"] != run.get("status"):
+                    run = self._repo.sync_run_from_job(run["id"], job)
+                synced_runs.append({**run, "execution_job": job} if job is not None else run)
+            runs = synced_runs
         return {**exp, "config_versions": configs, "runs": runs}
 
     def update_experiment(

@@ -66,6 +66,7 @@ export default function ExperimentDashboard() {
   const [selectedRunId, setSelectedRunId] = useState(null)
   const [selectedRun, setSelectedRun] = useState(null)
   const [runLogs, setRunLogs] = useState([])
+  const [runLogsError, setRunLogsError] = useState('')
   const [runMetrics, setRunMetrics] = useState([])
   const [runArtifacts, setRunArtifacts] = useState([])
   const [runRepro, setRunRepro] = useState(null)
@@ -149,41 +150,77 @@ export default function ExperimentDashboard() {
     return () => { active = false }
   }, [selectedExperimentId])
 
-  useEffect(() => {
-    let active = true
-    async function loadRunBundle() {
-      if (!selectedRunId) {
+  const ACTIVE_RUN_STATUSES = useMemo(() => new Set(['queued', 'preparing', 'running', 'cancelling']), [])
+
+  async function refreshRunBundle(runId, { isStillCurrent = () => true } = {}) {
+    if (!runId) {
+      if (isStillCurrent()) {
         setSelectedRun(null)
         setRunLogs([])
+        setRunLogsError('')
         setRunMetrics([])
         setRunArtifacts([])
         setRunRepro(null)
-        return
       }
-      try {
-        const [run, metrics, arts, repro] = await Promise.all([
-          getExperimentRun(selectedRunId),
-          listRunMetrics(selectedRunId).catch(() => ({ metrics: [] })),
-          listRunArtifacts(selectedRunId).catch(() => ({ artifacts: [] })),
-          getRunReproducibility(selectedRunId).catch(() => null),
-        ])
-        if (!active) return
-        setSelectedRun(run)
-        setRunMetrics(metrics.metrics || [])
-        setRunArtifacts(arts.artifacts || [])
-        setRunRepro(repro)
-        if (run?.execution_job_id) {
-          const logsRes = await getExecutionLogs(run.execution_job_id).catch(() => ({ entries: [] }))
-          if (active) setRunLogs(logsRes.entries || [])
-        }
-      } catch (err) {
-        if (!active) return
-        setError(err.message || 'Could not load run bundle.')
-      }
+      return null
     }
-    loadRunBundle()
+    const [run, metrics, arts, repro] = await Promise.all([
+      getExperimentRun(runId),
+      listRunMetrics(runId).catch(() => ({ metrics: [] })),
+      listRunArtifacts(runId).catch(() => ({ artifacts: [] })),
+      getRunReproducibility(runId).catch(() => null),
+    ])
+    if (!isStillCurrent()) return null
+    setSelectedRun(run)
+    setRunMetrics(metrics.metrics || [])
+    setRunArtifacts(arts.artifacts || [])
+    setRunRepro(repro)
+    setSelectedExperiment((prev) => {
+      if (!prev || !Array.isArray(prev.runs)) return prev
+      const nextRuns = prev.runs.map((r) => (r.id === run.id ? { ...r, ...run } : r))
+      return { ...prev, runs: nextRuns }
+    })
+    if (run?.execution_job_id) {
+      try {
+        const logsRes = await getExecutionLogs(run.execution_job_id)
+        if (isStillCurrent()) {
+          setRunLogs(logsRes.entries || [])
+          setRunLogsError('')
+        }
+      } catch (logErr) {
+        if (isStillCurrent()) {
+          setRunLogs([])
+          setRunLogsError(logErr.message || 'Execution logs could not be retrieved from the backend.')
+        }
+      }
+    } else if (isStillCurrent()) {
+      setRunLogs([])
+      setRunLogsError('')
+    }
+    return run
+  }
+
+  useEffect(() => {
+    let active = true
+    Promise.resolve()
+      .then(() => (active ? refreshRunBundle(selectedRunId, { isStillCurrent: () => active }) : null))
+      .catch((err) => {
+        if (active) setError(err.message || 'Could not load run bundle.')
+      })
     return () => { active = false }
   }, [selectedRunId])
+
+  useEffect(() => {
+    if (!selectedRunId || !selectedRun || !ACTIVE_RUN_STATUSES.has(selectedRun.status)) return undefined
+    let active = true
+    const timer = setInterval(() => {
+      refreshRunBundle(selectedRunId, { isStillCurrent: () => active }).catch(() => {})
+    }, 3000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [selectedRunId, selectedRun?.status, ACTIVE_RUN_STATUSES]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeConfigVersion = useMemo(() => {
     const versions = selectedExperiment?.config_versions || []
@@ -352,7 +389,8 @@ export default function ExperimentDashboard() {
                 <ExperimentRunDetails
                   run={selectedRun}
                   logs={runLogs}
-                  onRefreshRun={async (rid) => setSelectedRun(await getExperimentRun(rid))}
+                  logsError={runLogsError}
+                  onRefreshRun={(rid) => refreshRunBundle(rid)}
                 />
 
                 <ExperimentMetricsPanel
@@ -361,7 +399,7 @@ export default function ExperimentDashboard() {
                   onRecordMetric={handleRecordMetric}
                 />
 
-                <ExperimentArtifactsPanel artifacts={runArtifacts} />
+                <ExperimentArtifactsPanel artifacts={runArtifacts} runId={selectedRunId} />
                 </>)}
 
                 {experimentTab === 'advanced' && (<>

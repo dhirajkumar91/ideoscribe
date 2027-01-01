@@ -64,6 +64,7 @@ def generate_code_for_model(
             project_name=body.project_name,
             dataset_split_id=body.dataset_split_id,
             framework_version=body.framework_version,
+            task_type=body.task_type,
         )
     except AnalysisNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -710,9 +710,19 @@ class PostgresGapDevelopmentRepository:
                     if ExperimentRun.__tablename__ in existing_tables
                     else []
                 )
+                jobs_by_id = {j["id"]: j for j in exec_jobs}
+                exp_runs = []
+                for r in runs:
+                    r_dict = _run_payload(r)
+                    matched_job = jobs_by_id.get(r_dict.get("execution_job_id"))
+                    if matched_job:
+                        r_dict["execution_job"] = matched_job
+                        if matched_job.get("status") and matched_job["status"] != r_dict.get("status"):
+                            r_dict["status"] = matched_job["status"]
+                    exp_runs.append(r_dict)
                 exp_dict = _exp_payload(exp)
                 exp_dict["config_versions"] = [_cfg_payload(c) for c in cfgs]
-                exp_dict["runs"] = [_run_payload(r) for r in runs]
+                exp_dict["runs"] = exp_runs
                 exp_payloads.append(exp_dict)
 
             eval_payloads: list[dict[str, Any]] = []

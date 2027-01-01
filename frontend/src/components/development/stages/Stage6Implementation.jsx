@@ -114,6 +114,7 @@ export default function Stage6Implementation({
   const [selectedCodeId, setSelectedCodeId] = useState(
     () => workspace?.selected_code_project_id || codeProjects[0]?.id || '',
   )
+  const [taskType, setTaskType] = useState('auto')
 
   const activeCodeProject = useMemo(
     () => codeProjects.find((c) => c.id === selectedCodeId) || codeProjects[0] || null,
@@ -335,6 +336,7 @@ export default function Stage6Implementation({
                         generateWorkspaceCode(workspace.id, {
                           model_design_id: selectedModelId || approvedModels[0].id,
                           dataset_split_id: workspace.selected_dataset_split_id || undefined,
+                          ...(taskType !== 'auto' ? { task_type: taskType } : {}),
                         }),
                       ).then((res) => {
                         if (res?.code_project?.id) {
@@ -351,7 +353,7 @@ export default function Stage6Implementation({
                 </div>
               }
             >
-              <div className="grid gap-3 @2xl:grid-cols-2">
+              <div className="grid gap-3 @2xl:grid-cols-3">
                 <label className="space-y-1">
                   <span className="ws-label">Approved Architecture</span>
                   <select
@@ -364,6 +366,18 @@ export default function Stage6Implementation({
                         {m.model_name} ({m.framework} · {m.strategy || m.model_strategy})
                       </option>
                     ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="ws-label">Training Task Template</span>
+                  <select
+                    value={taskType}
+                    onChange={(e) => setTaskType(e.target.value)}
+                    className="ws-select text-xs"
+                  >
+                    <option value="auto">Auto / Tabular (Default)</option>
+                    <option value="audio_classification">Audio Classification (Log-Mel CNN)</option>
+                    <option value="speech_recognition">Speech Recognition (CTC BiGRU)</option>
                   </select>
                 </label>
                 {codeProjects.length > 0 && (
@@ -608,13 +622,25 @@ export default function Stage6Implementation({
               {/* Sandboxed Execution & Logs */}
               <DevelopmentCard
                 title="Test-run in a sandbox"
-                subtitle={`Your code runs only inside an isolated Docker container with no internet access${capabilities?.docker_available === false ? ' (Docker is not running on this computer, so nothing can run yet)' : ''}.`}
+                subtitle={`Your code runs only inside an isolated Docker container with no internet access${capabilities?.sandbox_enabled_in_config === false ? ' (disabled by server configuration)' : capabilities?.docker_available === false ? ' (Docker is not running on this computer, so nothing can run yet)' : ''}.`}
               >
+                {capabilities?.sandbox_enabled_in_config === false && (
+                  <div className="mb-4 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                    Sandbox execution is currently disabled by configuration (<code>SANDBOX_EXECUTION_ENABLED=false</code>). New jobs cannot be launched until it is enabled on the backend host.
+                  </div>
+                )}
                 {!readOnly && (() => {
+                  const sandboxDisabled = capabilities?.sandbox_enabled_in_config === false
                   const approved = activeCodeProject.review_status === 'approved'
                   const hasComputer = Boolean(workspace.selected_environment_id)
                   const hasData = Boolean(workspace.selected_dataset_version_id && workspace.selected_dataset_split_id)
-                  const quickBlocked = !approved ? 'Approve the code above first.' : !hasComputer ? 'Choose a computer in step 5 first.' : ''
+                  const quickBlocked = sandboxDisabled
+                    ? 'Sandbox execution is disabled on the backend host.'
+                    : !approved
+                      ? 'Approve the code above first.'
+                      : !hasComputer
+                        ? 'Choose a computer in step 5 first.'
+                        : ''
                   const fullBlocked = quickBlocked || (!hasData ? 'Upload your dataset, make a split and lock the plan in step 5 first.' : '')
                   return (
                     <div className="mb-4 grid gap-3 @2xl:grid-cols-2">
