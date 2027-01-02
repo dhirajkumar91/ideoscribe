@@ -9,6 +9,7 @@ from research_core.services.manuscript.citation_manager import extract_in_text_k
 from research_core.services.manuscript.schemas import ClaimType, ClaimValidationStatus
 
 _NOVELTY_PATTERNS = re.compile(r"\b(novel|first ever|first time|unprecedented|state-of-the-art|sota)\b", re.IGNORECASE)
+_METADATA_VERDICT_PATTERNS = re.compile(r"\bverdict\s*[:=]\s*[a-z_]+\b", re.IGNORECASE)
 _STAT_PATTERNS = re.compile(
     r"\b(statistically significant|significance level|p\s*[<≤]\s*0\.\d+|p-value|confidence interval|cohen'?s d|wilcoxon|paired t-test)\b",
     re.IGNORECASE,
@@ -37,6 +38,12 @@ def _split_sentences(text: str) -> list[str]:
     return sentences
 
 
+def _has_novelty_claim(sentence: str) -> bool:
+    """Detect assertive novelty language while ignoring machine-generated verdict metadata tokens."""
+    cleaned = _METADATA_VERDICT_PATTERNS.sub("", sentence or "")
+    return bool(_NOVELTY_PATTERNS.search(cleaned))
+
+
 def _classify_claim_type(section_type: str, sentence: str) -> ClaimType:
     if _STAT_PATTERNS.search(sentence) or section_type == "statistical_analysis":
         return "statistical_claim"
@@ -44,7 +51,7 @@ def _classify_claim_type(section_type: str, sentence: str) -> ClaimType:
         return "literature_claim"
     if section_type == "limitations":
         return "limitation_claim"
-    if section_type in {"contributions"} or _NOVELTY_PATTERNS.search(sentence):
+    if section_type in {"contributions"} or _has_novelty_claim(sentence):
         return "contribution_claim"
     if section_type == "methodology":
         return "methodology_claim"
@@ -84,13 +91,46 @@ class ClaimValidatorService:
                 name = str(m.get("metric_name") or "").lower()
                 eval_metrics_map.setdefault(name, []).append(float(m["metric_value"]))
 
+        gap_reports = [e for e in ev_by_cat.get("research_gap", []) if e["evidence_id"].startswith("gapv:")]
+        latest_gap_reports = [e for e in gap_reports if (e.get("provenance") or {}).get("is_latest_for_gap") is True] or gap_reports
         gap_verified_unsolved = any(
-            (e.get("raw_value_reference") or {}).get("verification_status") == "verified"
+            (e.get("raw_value_reference") or {}).get("verification_status") == "verified_open"
             and int((e.get("raw_value_reference") or {}).get("potentially_solved_count") or 0) == 0
-            for e in ev_by_cat.get("research_gap", [])
-            if e["evidence_id"].startswith("gapv:")
+            and int((e.get("raw_value_reference") or {}).get("contradicting_count") or 0) == 0
+            for e in latest_gap_reports
         )
-        has_conflicting_gap = any(e.get("verification_status") == "conflicting" for e in ev_by_cat.get("research_gap", []))
+        # Only TRUE direct contradicting evidence counts as conflicting_evidence.
+        # Partial/prior-work overlap (`potentially_solved`) triggers requires_researcher_review.
+        has_contradicting_gap = any(
+            (
+                e["evidence_id"].startswith("gapv:")
+                and int((e.get("raw_value_reference") or {}).get("contradicting_count") or 0) > 0
+            )
+            or (
+                e["evidence_id"].startswith("gapev:")
+                and (e.get("provenance") or {}).get("stance") == "contradicting"
+            )
+            or (
+                e.get("verification_status") == "conflicting"
+                and (e.get("provenance") or {}).get("stance") != "potentially_solved"
+                and (e.get("provenance") or {}).get("overlap_type") != "prior_work_overlap"
+            )
+            for e in ev_by_cat.get("research_gap", [])
+        )
+        overlap_source_keys = {
+            str(
+                (e.get("provenance") or {}).get("normalized_source_key")
+                or (e.get("raw_value_reference") or {}).get("source_title")
+                or e["evidence_id"]
+            ).strip().lower()
+            for e in ev_by_cat.get("research_gap", [])
+            if e["evidence_id"].startswith("gapev:")
+            and (e.get("provenance") or {}).get("stance") == "potentially_solved"
+        }
+        overlap_papers_count = max(
+            len(overlap_source_keys),
+            max((int((e.get("raw_value_reference") or {}).get("potentially_solved_count") or 0) for e in gap_reports), default=0),
+        )
         has_stats = len(ev_by_cat.get("statistical", [])) > 0
         has_ablation = len(ev_by_cat.get("ablation", [])) > 0
 
@@ -119,10 +159,17 @@ class ClaimValidatorService:
                     if ck not in citation_keys:
                         issues.append(f"Unresolved citation key '[{ck}]' in claim.")
 
-                # 2. Check novelty claims
-                if _NOVELTY_PATTERNS.search(sentence) and not gap_verified_unsolved:
+                # 2. Check novelty claims (ignoring machine-generated verdict metadata tokens)
+                is_novelty_claim = _has_novelty_claim(sentence)
+                if is_novelty_claim and has_contradicting_gap:
+                    issues.append("Conflicting literature or direct contradicting gap-verification evidence exists for this topic.")
+                elif is_novelty_claim and overlap_papers_count > 0:
                     issues.append(
-                        "Novelty or SOTA claim lacks verified gap report confirming zero already-solved prior papers."
+                        f"Prior-work overlap detected: {overlap_papers_count} potentially overlapping paper(s) require researcher review before claiming novelty."
+                    )
+                elif is_novelty_claim and not gap_verified_unsolved:
+                    issues.append(
+                        "Novelty or SOTA claim lacks a verified_open gap report confirming zero contradicting or overlapping prior papers."
                     )
 
                 # 3. Check statistical significance assertions
@@ -167,13 +214,10 @@ class ClaimValidatorService:
                 if ctype == "literature_claim" and not (ev_by_cat.get("literature") or extract_in_text_keys(sentence)):
                     issues.append("Literature claim lacks paper citation or retrieved literature evidence.")
 
-                # Determine status honestly
+                # Determine status honestly (hard factual/numerical/citation failures take precedence over conflict labels;
+                # all issues remain recorded in `explanation` and `issues`.)
                 v_status: ClaimValidationStatus
-                if any("conflicting" in i.lower() for i in issues) or (ctype in {"contribution_claim", "literature_claim"} and has_conflicting_gap and _NOVELTY_PATTERNS.search(sentence)):
-                    v_status = "conflicting_evidence"
-                    if has_conflicting_gap:
-                        issues.append("Conflicting literature or gap-verification evidence exists for this topic.")
-                elif any(
+                if any(
                     msg in issue
                     for issue in issues
                     for msg in (
@@ -186,6 +230,10 @@ class ClaimValidatorService:
                     )
                 ):
                     v_status = "unsupported"
+                elif any("conflicting" in i.lower() for i in issues) or (
+                    ctype in {"contribution_claim", "literature_claim"} and has_contradicting_gap and is_novelty_claim
+                ):
+                    v_status = "conflicting_evidence"
                 elif issues:
                     v_status = "requires_researcher_review"
                 elif not linked_ev:

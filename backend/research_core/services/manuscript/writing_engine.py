@@ -237,9 +237,33 @@ class ScientificWritingEngine:
         elif sec_type == "limitations":
             if not relevant and not evals:
                 lines.append("[MISSING: Limitations await gap verification, dataset, or evaluation inputs.]")
+            # Deduplicate overlapping/contradicting papers across historical gap verification reports.
+            seen_lim_gaps: set[str] = set()
             for gv in gaps:
-                if int(gv.get("contradicting_count") or 0) > 0 or int(gv.get("potentially_solved_count") or 0) > 0:
-                    lines.append(f"Gap verification ({gv.get('gap_title')}): {gv.get('potentially_solved_count')} potentially solved prior works and {gv.get('contradicting_count')} contradicting sources were identified.")
+                gid = str(gv.get("gap_id") or gv.get("gap_title") or gv.get("id"))
+                if gid in seen_lim_gaps:
+                    continue
+                seen_lim_gaps.add(gid)
+                same_gap_reports = [g for g in gaps if str(g.get("gap_id") or g.get("gap_title") or g.get("id")) == gid]
+                pot_titles = {
+                    str(ge.get("source_title") or "").strip().lower()
+                    for g in same_gap_reports
+                    for ge in (g.get("evidence") or [])
+                    if (ge.get("stance") or ge.get("classification")) == "potentially_solved"
+                }
+                con_titles = {
+                    str(ge.get("source_title") or "").strip().lower()
+                    for g in same_gap_reports
+                    for ge in (g.get("evidence") or [])
+                    if (ge.get("stance") or ge.get("classification")) == "contradicting"
+                }
+                pot_cnt = len(pot_titles) or max((int(g.get("potentially_solved_count") or 0) for g in same_gap_reports), default=0)
+                con_cnt = len(con_titles) or max((int(g.get("contradicting_count") or 0) for g in same_gap_reports), default=0)
+                if con_cnt > 0 or pot_cnt > 0:
+                    lines.append(
+                        f"Gap verification ({gv.get('gap_title')}): {pot_cnt} potentially overlapping prior work(s) "
+                        f"and {con_cnt} directly contradicting source(s) were identified across verification reports."
+                    )
             for st in stats:
                 for lim in st.get("limitations") or []:
                     lines.append(f"Statistical limitation: {lim}")
@@ -262,8 +286,23 @@ class ScientificWritingEngine:
 
         else:
             if relevant:
-                for rec in relevant[:6]:
-                    lines.append(f"- [{rec['origin']}] {rec['content_summary']}.")
+                seen_summaries: set[str] = set()
+                emitted = 0
+                for rec in relevant:
+                    prov = rec.get("provenance") or {}
+                    # Prefer the latest gap verification report and skip duplicate cross-report evidence rows.
+                    if rec["evidence_id"].startswith("gapv:") and prov.get("is_latest_for_gap") is False:
+                        continue
+                    if rec["evidence_id"].startswith("gapev:") and prov.get("is_duplicate_across_reports") is True:
+                        continue
+                    summary_txt = str(rec.get("content_summary") or "").strip()
+                    if not summary_txt or summary_txt.lower() in seen_summaries:
+                        continue
+                    seen_summaries.add(summary_txt.lower())
+                    lines.append(f"- [{rec['origin']}] {summary_txt}.")
+                    emitted += 1
+                    if emitted >= 6:
+                        break
             else:
                 lines.append(f"[MISSING: Required project evidence for section '{section['heading']}'.]")
 

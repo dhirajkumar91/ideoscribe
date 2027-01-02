@@ -166,29 +166,100 @@ class EvidenceAggregatorService:
                 )
             )
 
-        for gv in raw.get("gap_verifications") or []:
-            status = "verified" if gv.get("verification_status") == "verified" else (
-                "conflicting" if int(gv.get("contradicting_count") or 0) > 0 else "inconclusive"
-            )
+        raw_gvs = sorted(
+            list(raw.get("gap_verifications") or []),
+            key=lambda g: str(g.get("created_at") or ""),
+            reverse=True,
+        )
+        latest_gv_by_gap: dict[str, str] = {}
+        for gv in raw_gvs:
+            gid = str(gv.get("gap_id") or gv.get("gap_title") or gv.get("id") or "")
+            if gid and gid not in latest_gv_by_gap:
+                latest_gv_by_gap[gid] = str(gv["id"])
+
+        seen_gap_evidence_keys: set[str] = set()
+        for gv in raw_gvs:
+            gv_id = str(gv["id"])
+            gid = str(gv.get("gap_id") or gv.get("gap_title") or gv_id)
+            is_latest = latest_gv_by_gap.get(gid) == gv_id
+            gv_status = str(gv.get("verification_status") or "inconclusive")
+            gv_verdict = str(gv.get("novelty_verdict") or "inconclusive")
+            sup_n = int(gv.get("supporting_count") or 0)
+            con_n = int(gv.get("contradicting_count") or 0)
+            pot_n = int(gv.get("potentially_solved_count") or 0)
+
+            if con_n > 0:
+                status = "conflicting"
+            elif gv_status in {"verified", "verified_open"} and pot_n == 0:
+                status = "verified"
+            else:
+                status = "inconclusive"
+
+            gv_evidence = list(gv.get("evidence") or [])
+            unique_sup = len({
+                str(ge.get("source_title") or ge.get("source_identifier") or ge.get("id")).strip().lower()
+                for ge in gv_evidence
+                if (ge.get("stance") or ge.get("classification")) == "supporting"
+            }) or sup_n
+            unique_con = len({
+                str(ge.get("source_title") or ge.get("source_identifier") or ge.get("id")).strip().lower()
+                for ge in gv_evidence
+                if (ge.get("stance") or ge.get("classification")) == "contradicting"
+            }) or con_n
+            unique_pot = len({
+                str(ge.get("source_title") or ge.get("source_identifier") or ge.get("id")).strip().lower()
+                for ge in gv_evidence
+                if (ge.get("stance") or ge.get("classification")) == "potentially_solved"
+            }) or pot_n
+
+            report_label = "latest verification" if is_latest else "historical verification"
             records.append(
                 EvidenceRecord(
-                    evidence_id=f"gapv:{gv['id']}",
+                    evidence_id=f"gapv:{gv_id}",
                     evidence_type="research_gap",
-                    source_entity_id=gv["id"],
-                    source_location=f"gap_verification_reports/{gv['id']}",
+                    source_entity_id=gv_id,
+                    source_location=f"gap_verification_reports/{gv_id}",
                     origin="derived_analysis",
                     content_summary=(
-                        f"{gv.get('gap_title')}: verdict={gv.get('novelty_verdict')}, "
-                        f"supporting={gv.get('supporting_count', 0)}, contradicting={gv.get('contradicting_count', 0)}"
+                        f"{gv.get('gap_title')} ({report_label}, status: {gv_status}, verdict: {gv_verdict}; "
+                        f"{unique_sup} supporting, {unique_con} contradicting, {unique_pot} potentially overlapping prior works)"
                     ),
                     raw_value_reference=gv,
-                    provenance={"gap_id": gv.get("gap_id"), "evidence": gv.get("evidence") or []},
+                    provenance={
+                        "gap_id": gv.get("gap_id"),
+                        "is_latest_for_gap": is_latest,
+                        "verification_status": gv_status,
+                        "novelty_verdict": gv_verdict,
+                        "supporting_count": unique_sup,
+                        "contradicting_count": unique_con,
+                        "potentially_solved_count": unique_pot,
+                        "evidence": gv_evidence,
+                    },
                     verification_status=status,
                     timestamp=gv.get("created_at"),
                 )
             )
-            for ge in gv.get("evidence") or []:
-                stance = ge.get("stance") or ""
+            for ge in gv_evidence:
+                stance = str(ge.get("stance") or ge.get("classification") or "")
+                norm_key = str(ge.get("source_title") or ge.get("source_identifier") or ge.get("id")).strip().lower()
+                dedup_key = f"{gid}:{stance}:{norm_key}"
+                is_dup = dedup_key in seen_gap_evidence_keys
+                seen_gap_evidence_keys.add(dedup_key)
+
+                if stance == "contradicting":
+                    ev_ver_status = "conflicting"
+                    overlap_type = "direct_contradiction"
+                elif stance == "potentially_solved":
+                    # Partial prior-work overlap is NOT equivalent to direct contradiction.
+                    ev_ver_status = "inconclusive"
+                    overlap_type = "prior_work_overlap"
+                elif stance == "supporting":
+                    ev_ver_status = "verified"
+                    overlap_type = "supporting"
+                else:
+                    ev_ver_status = "unverified"
+                    overlap_type = "related"
+
                 records.append(
                     EvidenceRecord(
                         evidence_id=f"gapev:{ge['id']}",
@@ -198,8 +269,16 @@ class EvidenceAggregatorService:
                         origin="literature_reported",
                         content_summary=f"[{stance}] {ge.get('source_title')}: {ge.get('explanation')}",
                         raw_value_reference=ge,
-                        provenance={"verification_report_id": gv["id"], "stance": stance},
-                        verification_status="conflicting" if stance in {"contradicting", "potentially_solved"} else "verified",
+                        provenance={
+                            "verification_report_id": gv_id,
+                            "gap_id": gv.get("gap_id"),
+                            "stance": stance,
+                            "overlap_type": overlap_type,
+                            "is_latest_report": is_latest,
+                            "is_duplicate_across_reports": is_dup,
+                            "normalized_source_key": norm_key,
+                        },
+                        verification_status=ev_ver_status,
                         timestamp=gv.get("created_at"),
                     )
                 )
