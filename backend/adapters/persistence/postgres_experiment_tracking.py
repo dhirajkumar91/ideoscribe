@@ -380,7 +380,21 @@ class PostgresExperimentTrackingRepository:
             return None
         with self._session_factory() as session:
             row = session.scalar(select(ExecutionArtifact).where(ExecutionArtifact.owner_id == owner_id, ExecutionArtifact.id == aid))
-            return {"id": str(row.id), "job_id": str(row.job_id), "sha256": row.sha256} if row else None
+            if row is None:
+                return None
+            return {
+                "id": str(row.id),
+                "job_id": str(row.job_id),
+                "project_id": str(row.project_id),
+                "owner_id": row.owner_id,
+                "relative_path": row.relative_path,
+                "artifact_type": row.artifact_type,
+                "size_bytes": int(row.size_bytes),
+                "sha256": row.sha256,
+                "media_type": row.media_type,
+                "storage_uri": row.storage_uri,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
 
     def list_artifacts_for_job(self, owner_id: str, job_id: str) -> list[dict[str, Any]]:
         jid = _maybe_uuid(job_id)

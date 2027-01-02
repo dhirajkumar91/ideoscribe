@@ -26,15 +26,68 @@ def _normalize_ratios(split_ratios: dict[str, float] | None) -> dict[str, float]
     }
 
 
-def _allocate_counts(n: int, ratios: dict[str, float]) -> dict[str, int]:
+def _allocate_counts(n: int, ratios: dict[str, float], *, ensure_nonzero: bool = False) -> dict[str, int]:
     if n == 0:
         return {"train": 0, "validation": 0, "test": 0}
+    required_splits = [k for k in ("train", "validation", "test") if ratios.get(k, 0.0) > 0.0]
+    if ensure_nonzero and n < len(required_splits):
+        raise ResearchInputValidationError(
+            f"Cannot allocate {n} distinct item(s)/group(s) across {len(required_splits)} non-zero splits "
+            f"({', '.join(required_splits)}). Provide at least {len(required_splits)} distinct groups or adjust split ratios."
+        )
     train_n = int(round(n * ratios["train"]))
     val_n = int(round(n * ratios["validation"]))
     if train_n + val_n > n:
         val_n = max(0, n - train_n)
     test_n = max(0, n - train_n - val_n)
-    return {"train": train_n, "validation": val_n, "test": test_n}
+    counts = {"train": train_n, "validation": val_n, "test": test_n}
+    if ensure_nonzero:
+        # Guarantee every requested split gets at least 1 group by borrowing from the largest split (>1).
+        for split_name in required_splits:
+            if counts[split_name] == 0:
+                donor = max((k for k in required_splits if counts[k] > 1), key=lambda k: counts[k], default=None)
+                if donor is None:
+                    raise ResearchInputValidationError(
+                        f"Insufficient groups ({n}) to populate all requested splits ({', '.join(required_splits)})."
+                    )
+                counts[donor] -= 1
+                counts[split_name] += 1
+    return counts
+
+
+def _compute_class_distribution(
+    records: list[dict[str, Any]],
+    record_ids: list[str],
+    assignments: dict[str, list[str]],
+    label_column: str | None = None,
+) -> dict[str, dict[str, int]]:
+    if not records:
+        return {}
+    rec_by_id = dict(zip(record_ids, records))
+    key = label_column
+    if not key:
+        sample_keys = {str(k).strip().lower(): k for k in records[0].keys()}
+        for cand in ("label", "target", "class", "y", "ground_truth"):
+            if cand in sample_keys:
+                key = sample_keys[cand]
+                break
+    if not key:
+        return {}
+    out: dict[str, dict[str, int]] = {"overall": {}}
+    for rec in records:
+        lbl = str(rec.get(key) if rec.get(key) is not None else "<missing>").strip() or "<missing>"
+        out["overall"][lbl] = out["overall"].get(lbl, 0) + 1
+    for split_name in ("train", "validation", "test"):
+        bucket: dict[str, int] = {}
+        for rid in assignments.get(split_name) or []:
+            rec = rec_by_id.get(rid)
+            if rec is None:
+                continue
+            lbl = str(rec.get(key) if rec.get(key) is not None else "<missing>").strip() or "<missing>"
+            bucket[lbl] = bucket.get(lbl, 0) + 1
+        out[split_name] = dict(sorted(bucket.items()))
+    out["overall"] = dict(sorted(out["overall"].items()))
+    return out
 
 
 def _record_identifier(record: dict[str, Any], index: int, id_column: str | None) -> str:
@@ -91,7 +144,14 @@ def create_reproducible_split(
 
         group_keys = sorted(groups.keys())
         rng.shuffle(group_keys)
-        counts = _allocate_counts(len(group_keys), ratios)
+        required_splits = [k for k in ("train", "validation", "test") if ratios.get(k, 0.0) > 0.0]
+        if len(group_keys) < len(required_splits):
+            raise ResearchInputValidationError(
+                f"Group split requires at least {len(required_splits)} distinct '{grouping_column}' values for "
+                f"splits ({', '.join(required_splits)}), but only {len(group_keys)} found "
+                f"({group_keys}). Add more speakers/groups or adjust split ratios (e.g., validation=0.0)."
+            )
+        counts = _allocate_counts(len(group_keys), ratios, ensure_nonzero=True)
         train_groups = set(group_keys[:counts["train"]])
         val_groups = set(group_keys[counts["train"]:counts["train"] + counts["validation"]])
         test_groups = set(group_keys[counts["train"] + counts["validation"]:])
@@ -170,6 +230,14 @@ def create_reproducible_split(
             group_leakage = True
 
     leakage_passed = (not overlap_detected) and (not group_leakage)
+    group_counts: dict[str, int] = {}
+    if grouping_column and records:
+        rec_by_id = dict(zip(record_ids, records))
+        group_counts = {
+            split_name: len({str(rec_by_id[rid].get(grouping_column)) for rid in rids if rid in rec_by_id})
+            for split_name, rids in assignments.items()
+        }
+    class_distribution = _compute_class_distribution(records, record_ids, assignments, label_column=stratification_column)
     return {
         "dataset_id": dataset_id,
         "version_id": version_id,
@@ -179,6 +247,8 @@ def create_reproducible_split(
         "grouping_column": grouping_column,
         "stratification_column": stratification_column,
         "record_counts": {k: len(v) for k, v in assignments.items()},
+        "group_counts": group_counts,
+        "class_distribution": class_distribution,
         "split_assignments": assignments,
         "leakage_check_passed": leakage_passed,
         "test_holdout_policy": "Test split is reserved for final evaluation only; never use test split for iterative model selection.",

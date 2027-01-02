@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 
 from adapters.persistence.postgres_execution import PostgresExecutionRepository
 from api.client_identity import required_client_id
@@ -131,6 +132,29 @@ def get_execution_artifacts(
         return manager.list_artifacts(owner_id, execution_id)
     except AnalysisNotFoundError as exc:
         raise HTTPException(status_code=404, detail=_safe_error(exc)) from exc
+
+
+@router.get("/executions/{execution_id}/artifacts/{artifact_id}/download")
+def download_execution_artifact(
+    execution_id: str,
+    artifact_id: str,
+    owner_id: str = Depends(required_client_id),
+):
+    manager = _manager()
+    try:
+        downloaded = manager.download_artifact(owner_id, execution_id, artifact_id)
+        return Response(
+            content=downloaded["content"],
+            media_type=downloaded["media_type"],
+            headers={
+                "Content-Disposition": f'attachment; filename="{downloaded["filename"]}"',
+                "X-Artifact-SHA256": downloaded["sha256"],
+            },
+        )
+    except AnalysisNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=_safe_error(exc)) from exc
+    except (StorageSecurityError, SecurityPolicyViolationError) as exc:
+        raise HTTPException(status_code=422, detail=_safe_error(exc)) from exc
 
 
 @router.get("/execution-capabilities")

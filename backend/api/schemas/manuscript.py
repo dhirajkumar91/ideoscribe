@@ -1,6 +1,7 @@
 """FastAPI schemas for Phase 9 Research Manuscript routes."""
 
 from research_core.services.manuscript.schemas import (
+    CitationPatchInput,
     CitationValidateInput,
     FigureGenerateInput,
     GapPaperCreateInput,
@@ -18,6 +19,7 @@ from research_core.services.manuscript.schemas import (
 )
 
 __all__ = [
+    "CitationPatchInput",
     "CitationValidateInput",
     "FigureGenerateInput",
     "GapPaperCreateInput",

@@ -14,6 +14,7 @@ from research_core.services.manuscript.figure_generator import FigureGeneratorSe
 from research_core.services.manuscript.outline_generator import OutlineGeneratorService
 from research_core.services.manuscript.review_service import ManuscriptReviewService
 from research_core.services.manuscript.schemas import (
+    CitationPatchInput,
     CitationValidateInput,
     FigureGenerateInput,
     ManuscriptCreateInput,
@@ -57,11 +58,11 @@ class ManuscriptRegistry:
 
     def create_manuscript(self, *, owner_id: str, project_id: str, payload: ManuscriptCreateInput) -> dict[str, Any]:
         agg = self.evidence.aggregate_project_evidence(owner_id=owner_id, project_id=project_id)
+        canonical_project_id = agg["project"]["id"]
         ms = self.repo.create_manuscript(
             {
                 "owner_id": owner_id,
-                # Store the internal project id even when the caller used the external one.
-                "project_id": (agg.get("raw") or {}).get("project", {}).get("id") or project_id,
+                "project_id": canonical_project_id,
                 "title": payload.title,
                 "research_area": payload.research_area,
                 "manuscript_type": payload.manuscript_type,
@@ -244,7 +245,7 @@ class ManuscriptRegistry:
             )
             if sec["section_type"] == "abstract":
                 self.repo.update_manuscript(owner_id, manuscript_id, {"abstract": draft["content"], "status": "review_required"})
-            elif ms["status"] == "draft":
+            elif ms["status"] in {"draft", "approved", "exported"}:
                 self.repo.update_manuscript(owner_id, manuscript_id, {"status": "review_required"})
 
         sections_now = self.repo.list_sections(owner_id, manuscript_id)
@@ -286,9 +287,15 @@ class ManuscriptRegistry:
     def patch_section(
         self, owner_id: str, manuscript_id: str, section_id: str, payload: SectionPatchInput
     ) -> dict[str, Any]:
-        return self.review.patch_section(
+        updated = self.review.patch_section(
             owner_id=owner_id, manuscript_id=manuscript_id, section_id=section_id, patch=payload, actor="researcher"
         )
+        # Any researcher content edit or accepted AI suggestion invalidates prior approval/export status.
+        if payload.content is not None or payload.suggestion_action == "accept":
+            ms = self.repo.get_manuscript(owner_id, manuscript_id)
+            if ms and ms.get("status") in {"approved", "exported"}:
+                self.repo.update_manuscript(owner_id, manuscript_id, {"status": "review_required"})
+        return updated
 
     def validate_citations(
         self, owner_id: str, manuscript_id: str, payload: CitationValidateInput
@@ -309,6 +316,78 @@ class ManuscriptRegistry:
             inspected_paper_ids=payload.inspected_paper_ids,
             repo=self.repo,
         )
+
+    def update_citation_metadata(
+        self, owner_id: str, manuscript_id: str, citation_id: str, payload: CitationPatchInput
+    ) -> dict[str, Any]:
+        ms = self.repo.get_manuscript(owner_id, manuscript_id)
+        if ms is None:
+            raise AnalysisNotFoundError(f"Manuscript '{manuscript_id}' not found.")
+        existing = self.repo.get_citation(owner_id, manuscript_id, citation_id)
+        if existing is None:
+            raise AnalysisNotFoundError(f"Citation '{citation_id}' not found.")
+
+        meta = dict(existing.get("bibliographic_metadata") or {})
+        if payload.title is not None:
+            meta["title"] = payload.title.strip() or None
+            meta["title_source"] = "researcher_entered" if meta["title"] else None
+        if payload.authors is not None:
+            meta["authors"] = [a.strip() for a in payload.authors if a and a.strip()]
+        if payload.year is not None:
+            clean_yr = payload.year.strip()
+            meta["year"] = clean_yr or None
+            if clean_yr and len(clean_yr) == 4 and clean_yr.isdigit():
+                meta["published_date"] = f"{clean_yr}-01-01"
+            elif not clean_yr:
+                meta["published_date"] = None
+        if payload.venue is not None:
+            meta["venue"] = payload.venue.strip() or None
+
+        doi = existing.get("doi") if payload.doi is None else (payload.doi.strip() or None)
+        source_url = existing.get("source_url") if payload.source_url is None else (payload.source_url.strip() or None)
+
+        missing: list[str] = []
+        if not meta.get("authors"):
+            missing.append("authors")
+        if not meta.get("title"):
+            missing.append("title")
+        if not meta.get("year"):
+            missing.append("year")
+        if not meta.get("venue"):
+            missing.append("venue")
+        if not doi:
+            missing.append("doi")
+
+        ver_status = (
+            "incomplete_metadata"
+            if missing
+            else ("content_inspected" if meta.get("analysis_report_id") else "metadata_exists")
+        )
+        from research_core.services.manuscript.citation_manager import format_citation_entry
+
+        formatted = format_citation_entry(
+            meta=meta,
+            style=existing.get("citation_style") or ms.get("citation_style") or "IEEE",
+            number=existing.get("reference_number"),
+            doi=doi,
+            source_url=source_url,
+        )
+        updated = self.repo.update_citation(
+            owner_id,
+            manuscript_id,
+            citation_id,
+            {
+                "bibliographic_metadata": meta,
+                "doi": doi,
+                "source_url": source_url,
+                "missing_fields": missing,
+                "verification_status": ver_status,
+                "formatted_reference": formatted,
+            },
+        )
+        if updated is None:
+            raise AnalysisNotFoundError(f"Citation '{citation_id}' not found.")
+        return updated
 
     def validate_claims(self, owner_id: str, manuscript_id: str) -> dict[str, Any]:
         ms = self.repo.get_manuscript(owner_id, manuscript_id)

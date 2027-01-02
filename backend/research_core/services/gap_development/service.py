@@ -1076,6 +1076,7 @@ class GapDevelopmentService:
         project_name: str | None = None,
         dataset_split_id: str | None = None,
         framework_version: str | None = None,
+        task_type: str | None = None,
     ) -> dict[str, Any]:
         ws, bundle = self._require_eligible_for_workspace(owner_id, workspace_id)
         design = self.model_repo.get_model_design(owner_id, model_design_id)
@@ -1094,6 +1095,7 @@ class GapDevelopmentService:
             dataset_version_id=ws.get("selected_dataset_version_id"),
             dataset_split_id=dataset_split_id or ws.get("selected_dataset_split_id"),
             framework_version=framework_version,
+            task_type=task_type,
         )
         cp = gen_result.get("code_project", gen_result) if isinstance(gen_result, dict) else gen_result
         ver = gen_result.get("version") or {} if isinstance(gen_result, dict) else {}

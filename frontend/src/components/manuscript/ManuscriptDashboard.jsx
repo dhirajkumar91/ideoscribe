@@ -37,6 +37,7 @@ import {
   getManuscriptBundle,
   getManuscriptEvidence,
   listProjectManuscripts,
+  patchCitation,
   patchOutline,
   patchSection,
   refreshManuscriptEvidence,
@@ -327,6 +328,7 @@ export default function ManuscriptDashboard() {
                       const res = await validateCitations(selectedId, { renumber_ieee: true })
                       setCitationReport(res)
                     })}
+                    onUpdateCitation={(citationId, payload) => runAction(() => patchCitation(selectedId, citationId, payload))}
                     validating={busy}
                   />
                 </div>

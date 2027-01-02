@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import asc, desc, inspect as sa_inspect, select
+from sqlalchemy import asc, desc, inspect as sa_inspect, select, text
 
 from adapters.persistence.postgres_evaluation import PostgresEvaluationRepository
 from adapters.persistence.postgres_experiment_tracking import _maybe_uuid, _uuid
@@ -211,11 +211,10 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
     # ---- Cross-phase project artifact aggregation reads (all owner+project isolated) ----
 
     def collect_project_artifacts_for_evidence(self, owner_id: str, project_id: str) -> dict[str, Any]:
-        # The workspace UI addresses projects by their external (client) id; accept either form.
-        resolved = self.resolve_project(owner_id, str(project_id))
-        pid = _maybe_uuid(resolved["id"]) if resolved else None
-        if pid is None:
+        resolved = self.resolve_project(owner_id, project_id)
+        if resolved is None:
             return {"project": None}
+        pid = _uuid(resolved["id"])
         with self._session_factory() as session:
             insp = sa_inspect(session.bind)
             project = session.scalar(
@@ -278,8 +277,20 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                     if hashes:
                         for doc in session.scalars(select(Document).where(Document.file_hash.in_(hashes))).all():
                             docs_by_hash[doc.file_hash] = doc
+                analysis_titles: dict[str, str] = {}
+                analysis_ids = [p.analysis_report_id for p in papers if p.analysis_report_id]
+                if analysis_ids and insp.has_table("analysis_reports"):
+                    for rep in session.scalars(select(AnalysisReport).where(AnalysisReport.id.in_(analysis_ids))).all():
+                        body = rep.report or {}
+                        an = body.get("analysis") if isinstance(body, dict) else None
+                        if isinstance(an, dict):
+                            ptitle = str(an.get("paper_title") or "").strip()
+                            if ptitle:
+                                analysis_titles[str(rep.id)] = ptitle
                 for p in papers:
                     doc = docs_by_ext.get(p.external_id) or docs_by_hash.get(p.file_hash)
+                    rep_id_str = str(p.analysis_report_id) if p.analysis_report_id else None
+                    fallback_title = analysis_titles.get(rep_id_str) if rep_id_str else None
                     out["papers"].append(
                         {
                             "id": str(p.id),
@@ -287,8 +298,9 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                             "filename": p.filename,
                             "file_hash": p.file_hash,
                             "status": p.status,
-                            "analysis_report_id": str(p.analysis_report_id) if p.analysis_report_id else None,
-                            "title": doc.title if doc else None,
+                            "analysis_report_id": rep_id_str,
+                            "title": (doc.title if doc and doc.title else None) or fallback_title,
+                            "title_source": "document_metadata" if (doc and doc.title) else ("paper_analysis" if fallback_title else None),
                             "abstract": doc.abstract if doc else None,
                             "authors": list(doc.authors or []) if doc and doc.authors else [],
                             "published_date": doc.published_date.isoformat() if doc and doc.published_date else None,
@@ -771,12 +783,16 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                     )
                 ).all()
                 for er in errs:
+                    summary_payload = dict(er.summary_json or {})
                     out["error_reports"].append(
                         {
                             "id": str(er.id),
                             "evaluation_id": str(er.evaluation_id),
-                            "summary": dict(er.summary or {}),
-                            "group_breakdown": dict(er.group_breakdown or {}),
+                            "group_by_field": er.group_by_field,
+                            "summary": summary_payload,
+                            "summary_json": summary_payload,
+                            "group_breakdown": dict(summary_payload.get("group_breakdown") or {}),
+                            "examples": list(er.examples or []),
                             "created_at": er.created_at.isoformat() if er.created_at else None,
                         }
                     )
@@ -796,7 +812,10 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                             "baseline_evaluation_id": str(rb.baseline_evaluation_id),
                             "transformation_id": rb.transformation_id,
                             "severity_level": float(rb.severity_level),
-                            "degradation_summary": dict(rb.degradation_summary or {}),
+                            "baseline_metrics": dict(rb.baseline_metrics or {}),
+                            "perturbed_metrics": dict(rb.perturbed_metrics or {}),
+                            "degradation_summary": dict(rb.degradation_deltas or {}),
+                            "degradation_deltas": dict(rb.degradation_deltas or {}),
                             "created_at": rb.created_at.isoformat() if rb.created_at else None,
                         }
                     )
@@ -809,12 +828,17 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                     )
                 ).all()
                 for rp in reps:
+                    missing = list(rp.missing_fields or [])
                     out["reproducibility_manifests"].append(
                         {
                             "id": str(rp.id),
                             "run_id": str(rp.run_id),
-                            "fingerprint": rp.fingerprint,
-                            "is_reproducible": bool(rp.is_reproducible),
+                            "fingerprint": rp.fingerprint_sha256,
+                            "fingerprint_sha256": rp.fingerprint_sha256,
+                            "is_reproducible": len(missing) == 0,
+                            "dimensions": dict(rp.dimensions or {}),
+                            "missing_fields": missing,
+                            "limitations": list(rp.limitations or []),
                             "manifest_json": dict(rp.manifest_json or {}),
                             "created_at": rp.created_at.isoformat() if rp.created_at else None,
                         }
@@ -860,10 +884,10 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
             return _manuscript_payload(row) if row else None
 
     def list_manuscripts(self, owner_id: str, project_id: str) -> list[dict[str, Any]]:
-        resolved = self.resolve_project(owner_id, str(project_id))
-        pid = _maybe_uuid(resolved["id"]) if resolved else None
-        if pid is None:
+        resolved = self.resolve_project(owner_id, project_id)
+        if resolved is None:
             return []
+        pid = _uuid(resolved["id"])
         with self._session_factory() as session:
             rows = session.scalars(
                 select(ResearchManuscript)
@@ -1346,6 +1370,52 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                 ).all()
                 return [_citation_payload(r) for r in final_rows]
 
+    def get_citation(self, owner_id: str, manuscript_id: str, citation_id: str) -> dict[str, Any] | None:
+        mid = _maybe_uuid(manuscript_id)
+        cid = _maybe_uuid(citation_id)
+        if mid is None or cid is None:
+            return None
+        with self._session_factory() as session:
+            row = session.scalar(
+                select(ManuscriptCitation).where(
+                    ManuscriptCitation.owner_id == owner_id,
+                    ManuscriptCitation.manuscript_id == mid,
+                    ManuscriptCitation.id == cid,
+                )
+            )
+            return _citation_payload(row) if row else None
+
+    def update_citation(
+        self, owner_id: str, manuscript_id: str, citation_id: str, updates: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        mid = _maybe_uuid(manuscript_id)
+        cid = _maybe_uuid(citation_id)
+        if mid is None or cid is None:
+            return None
+        with self._session_factory() as session:
+            with session.begin():
+                row = session.scalar(
+                    select(ManuscriptCitation).where(
+                        ManuscriptCitation.owner_id == owner_id,
+                        ManuscriptCitation.manuscript_id == mid,
+                        ManuscriptCitation.id == cid,
+                    )
+                )
+                if row is None:
+                    return None
+                for attr in (
+                    "bibliographic_metadata",
+                    "source_url",
+                    "doi",
+                    "verification_status",
+                    "formatted_reference",
+                    "missing_fields",
+                ):
+                    if attr in updates:
+                        setattr(row, attr, updates[attr])
+                session.flush()
+                return _citation_payload(row)
+
     def list_citations(self, owner_id: str, manuscript_id: str) -> list[dict[str, Any]]:
         mid = _maybe_uuid(manuscript_id)
         if mid is None:
@@ -1361,11 +1431,30 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
     # ---- Figures & Tables ----
 
     def create_manuscript_artifact(self, data: dict[str, Any]) -> dict[str, Any]:
+        checksum = data.get("checksum") or ""
+        mid = _uuid(data["manuscript_id"])
         with self._session_factory() as session:
             with session.begin():
+                if checksum:
+                    if session.bind is not None and session.bind.dialect.name == "postgresql":
+                        lock_key = f"ms_art:{data['manuscript_id']}:{data['artifact_kind']}:{data['artifact_type']}:{checksum}"
+                        session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
+                    existing = session.scalar(
+                        select(ManuscriptArtifact)
+                        .where(
+                            ManuscriptArtifact.owner_id == data["owner_id"],
+                            ManuscriptArtifact.manuscript_id == mid,
+                            ManuscriptArtifact.artifact_kind == data["artifact_kind"],
+                            ManuscriptArtifact.artifact_type == data["artifact_type"],
+                            ManuscriptArtifact.checksum == checksum,
+                        )
+                        .order_by(asc(ManuscriptArtifact.created_at))
+                    )
+                    if existing is not None:
+                        return _artifact_payload(existing)
                 row = ManuscriptArtifact(
                     owner_id=data["owner_id"],
-                    manuscript_id=_uuid(data["manuscript_id"]),
+                    manuscript_id=mid,
                     artifact_kind=data["artifact_kind"],
                     artifact_type=data["artifact_type"],
                     title=data["title"],
@@ -1376,7 +1465,7 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                     rendered_markdown=data.get("rendered_markdown") or "",
                     rendered_latex=data.get("rendered_latex") or "",
                     storage_uri=data.get("storage_uri") or "",
-                    checksum=data.get("checksum") or "",
+                    checksum=checksum,
                 )
                 session.add(row)
                 session.flush()
@@ -1400,19 +1489,41 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
     # ---- Exports ----
 
     def create_manuscript_export(self, data: dict[str, Any]) -> dict[str, Any]:
+        mid = _uuid(data["manuscript_id"])
+        vid = _uuid(data["manuscript_version_id"])
+        venue = (data.get("target_venue") or "").strip()
+        exp_status = data.get("export_status") or "completed"
         with self._session_factory() as session:
             with session.begin():
+                if exp_status == "completed":
+                    if session.bind is not None and session.bind.dialect.name == "postgresql":
+                        lock_key = f"ms_exp:{data['manuscript_id']}:{data['manuscript_version_id']}:{data['export_format']}:{venue}"
+                        session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
+                    existing = session.scalar(
+                        select(ManuscriptExport)
+                        .where(
+                            ManuscriptExport.owner_id == data["owner_id"],
+                            ManuscriptExport.manuscript_id == mid,
+                            ManuscriptExport.manuscript_version_id == vid,
+                            ManuscriptExport.export_format == data["export_format"],
+                            ManuscriptExport.target_venue == venue,
+                            ManuscriptExport.export_status == "completed",
+                        )
+                        .order_by(asc(ManuscriptExport.created_at))
+                    )
+                    if existing is not None:
+                        return _export_payload(existing)
                 row = ManuscriptExport(
                     owner_id=data["owner_id"],
-                    manuscript_id=_uuid(data["manuscript_id"]),
-                    manuscript_version_id=_uuid(data["manuscript_version_id"]),
+                    manuscript_id=mid,
+                    manuscript_version_id=vid,
                     export_format=data["export_format"],
-                    target_venue=data.get("target_venue") or "",
+                    target_venue=venue,
                     storage_reference=data.get("storage_reference") or "",
                     filename=data.get("filename") or "",
                     size_bytes=int(data.get("size_bytes") or 0),
                     checksum=data.get("checksum") or "",
-                    export_status=data.get("export_status") or "completed",
+                    export_status=exp_status,
                     error_message=data.get("error_message") or "",
                 )
                 session.add(row)

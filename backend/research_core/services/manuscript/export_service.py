@@ -255,7 +255,19 @@ class ManuscriptExportService:
             )
 
         fmt: ExportFormat = params.export_format
-        venue = params.target_venue or ms.get("target_venue") or ""
+        venue = (params.target_venue or ms.get("target_venue") or "").strip()
+
+        # Idempotent export: return an existing completed export for the same version + format + target venue.
+        existing_exports = self._repo.list_manuscript_exports(owner_id, manuscript_id)
+        for existing in existing_exports:
+            if (
+                existing.get("manuscript_version_id") == version["id"]
+                and existing.get("export_format") == fmt
+                and (existing.get("target_venue") or "").strip() == venue
+                and existing.get("export_status") == "completed"
+            ):
+                return existing
+
         ext_map = EXTENSIONS
         mime_map = MIME_TYPES
 
@@ -294,7 +306,6 @@ class ManuscriptExportService:
         else:
             payload = render_export_bytes(ms, version, fmt, venue)
 
-        existing_exports = self._repo.list_manuscript_exports(owner_id, manuscript_id)
         export_seq = len(existing_exports) + 1
         filename = f"manuscript_v{version['version_number']}_{export_seq}.{ext_map[fmt]}"
         ref = self._store().store_artifact(

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from adapters.persistence.postgres_manuscript import PostgresManuscriptRepository
 from api.client_identity import required_client_id
 from api.schemas.manuscript import (
+    CitationPatchInput,
     CitationValidateInput,
     FigureGenerateInput,
     GapPaperCreateInput,
@@ -128,8 +129,11 @@ def list_project_manuscripts(
 ):
     try:
         reg = _registry()
-        # Enforce project existence & ownership cleanly via EvidenceAggregator check when project empty or missing
-        return {"project_id": project_id, "manuscripts": reg.repo.list_manuscripts(owner_id, project_id)}
+        resolved = reg.repo.resolve_project(owner_id, project_id)
+        if resolved is None:
+            raise AnalysisNotFoundError(f"Project '{project_id}' not found for owner.")
+        canonical_id = resolved["id"]
+        return {"project_id": canonical_id, "manuscripts": reg.repo.list_manuscripts(owner_id, canonical_id)}
     except Exception as exc:
         raise _handle_err(exc) from exc
 
@@ -315,6 +319,19 @@ def list_manuscript_citations(
         if ms is None:
             raise AnalysisNotFoundError(f"Manuscript '{manuscript_id}' not found.")
         return {"manuscript_id": manuscript_id, "citations": reg.repo.list_citations(owner_id, manuscript_id)}
+    except Exception as exc:
+        raise _handle_err(exc) from exc
+
+
+@router.patch("/manuscripts/{manuscript_id}/citations/{citation_id}")
+def patch_manuscript_citation(
+    manuscript_id: str,
+    citation_id: str,
+    body: CitationPatchInput,
+    owner_id: str = Depends(required_client_id),
+):
+    try:
+        return _registry().update_citation_metadata(owner_id, manuscript_id, citation_id, body)
     except Exception as exc:
         raise _handle_err(exc) from exc
 

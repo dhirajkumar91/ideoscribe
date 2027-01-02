@@ -209,6 +209,15 @@ class CitationValidateInput(BaseModel):
     inspected_paper_ids: list[str] = Field(default_factory=list)
 
 
+class CitationPatchInput(BaseModel):
+    title: str | None = Field(default=None, max_length=500)
+    authors: list[str] | None = None
+    year: str | None = Field(default=None, max_length=20)
+    venue: str | None = Field(default=None, max_length=300)
+    doi: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=500)
+
+
 class FigureGenerateInput(BaseModel):
     figure_type: Literal[
         "research_workflow",

@@ -90,6 +90,13 @@ export const validateCitations = (manuscriptId, payload = {}) =>
     body: JSON.stringify(payload),
   })
 
+export const patchCitation = (manuscriptId, citationId, payload) =>
+  apiJson(`/manuscripts/${encodeURIComponent(manuscriptId)}/citations/${encodeURIComponent(citationId)}`, {
+    method: 'PATCH',
+    headers: jsonHeaders,
+    body: JSON.stringify(payload),
+  })
+
 export const generateFigure = (manuscriptId, payload) =>
   apiJson(`/manuscripts/${encodeURIComponent(manuscriptId)}/figures/generate`, {
     method: 'POST',

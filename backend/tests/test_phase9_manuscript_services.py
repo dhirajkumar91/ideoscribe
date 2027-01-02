@@ -566,10 +566,15 @@ def test_versioning_diff_restore_figures_tables_review_and_exports(
     exp_docx = reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="docx"))
     assert exp_docx["export_status"] == "completed" and exp_docx["filename"].endswith(".docx")
 
-    # Without python-docx the capability is reported honestly instead of failing obscurely.
+    # Asking again for the same version, format and venue returns the export already made.
+    again = reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="docx"))
+    assert again["id"] == exp_docx["id"]
+
+    # Without python-docx the capability is reported honestly instead of failing obscurely
+    # (for a new export: another venue, so the existing DOCX is not simply returned).
     import importlib.util as _ilu
 
     real_find_spec = _ilu.find_spec
     monkeypatch.setattr(_ilu, "find_spec", lambda name, *a: None if name == "docx" else real_find_spec(name, *a))
     with pytest.raises(UnsupportedExportCapabilityError, match="python-docx"):
-        reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="docx"))
+        reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="docx", target_venue="Another venue"))
