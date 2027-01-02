@@ -98,10 +98,27 @@ def test_phase9_api_end_to_end_ownership_and_export(tmp_path: Path, monkeypatch:
         val_res = client.post(f"/api/manuscripts/{ms_id}/validate")
         assert val_res.status_code == 200
 
+        # A draft of the current text can be downloaded before approval; nothing is recorded.
+        import pymupdf
+
+        draft = client.get(f"/api/manuscripts/{ms_id}/draft/download", params={"format": "pdf"})
+        assert draft.status_code == 200, draft.text
+        assert draft.content.startswith(b"%PDF") and "_DRAFT.pdf" in draft.headers["content-disposition"]
+        draft_text = "".join(p.get_text() for p in pymupdf.open(stream=draft.content, filetype="pdf"))
+        assert "DRAFT" in draft_text and "Measured validation split" in draft_text
+        assert "Tables and Figures" in draft_text  # manually generated figure/table artifacts are kept
+        draft_docx = client.get(f"/api/manuscripts/{ms_id}/draft/download", params={"format": "docx"})
+        assert draft_docx.status_code == 200 and draft_docx.content[:2] == b"PK"
+        assert client.get(f"/api/manuscripts/{ms_id}/draft/download", params={"format": "latex"}).status_code == 422
+        assert client.get(f"/api/manuscripts/{ms_id}/exports").json()["exports"] == []
+        current_user["id"] = "user-b"
+        assert client.get(f"/api/manuscripts/{ms_id}/draft/download").status_code == 404
+        current_user["id"] = "user-a"
+
         # Unapproved export blocked
         assert client.post(f"/api/manuscripts/{ms_id}/export", json={"export_format": "markdown"}).status_code == 422
 
-        # Approve and export Markdown + LaTeX + PDF + honest DOCX unsupported
+        # Approve and export Markdown + LaTeX + PDF + DOCX
         app_res = client.post(f"/api/manuscripts/{ms_id}/review/approve", json={"change_summary": "Ready for export"})
         assert app_res.status_code == 200, app_res.text
         assert client.post(f"/api/manuscripts/{ms_id}/export", json={"export_format": "markdown"}).status_code == 200
@@ -109,12 +126,20 @@ def test_phase9_api_end_to_end_ownership_and_export(tmp_path: Path, monkeypatch:
         assert client.post(f"/api/manuscripts/{ms_id}/export", json={"export_format": "pdf"}).status_code == 200
 
         docx_res = client.post(f"/api/manuscripts/{ms_id}/export", json={"export_format": "docx"})
-        assert docx_res.status_code == 422
-        assert docx_res.json()["detail"]["export_status"] == "unsupported"
-        assert docx_res.json()["detail"]["supported"] is False
+        assert docx_res.status_code == 200, docx_res.text
 
         exports = client.get(f"/api/manuscripts/{ms_id}/exports").json()["exports"]
         assert len(exports) == 4
+
+        # Download rebuilds the file from its immutable version; other owners cannot download it.
+        docx_export = next(e for e in exports if e["export_format"] == "docx")
+        dl = client.get(f"/api/manuscripts/{ms_id}/exports/{docx_export['id']}/download")
+        assert dl.status_code == 200
+        assert dl.content[:2] == b"PK"  # DOCX is a zip container
+        assert "attachment" in dl.headers["content-disposition"]
+        current_user["id"] = "user-b"
+        assert client.get(f"/api/manuscripts/{ms_id}/exports/{docx_export['id']}/download").status_code == 404
+        current_user["id"] = "user-a"
     finally:
         app.dependency_overrides.clear()
 

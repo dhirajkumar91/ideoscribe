@@ -388,7 +388,7 @@ def _default_ask_model(prompt: str) -> dict[str, Any] | None:
         return _ask_providers(prompt)
 
 
-def _ask_providers(prompt: str) -> dict[str, Any] | None:
+def _ask_providers(prompt: str, step: str = "turn_understanding") -> dict[str, Any] | None:
     from summarization import summarizer  # noqa: PLC0415 - loads provider clients lazily
     import chat_backup  # noqa: PLC0415
 
@@ -402,7 +402,7 @@ def _ask_providers(prompt: str) -> dict[str, Any] | None:
     if chat_backup.OPENAI.is_available():
         try:
             answer = chat_backup.OPENAI.generate(
-                prompt, step="turn_understanding", json_output=True, max_tokens=800, reasoning_effort="none",
+                prompt, step=step, json_output=True, max_tokens=800, reasoning_effort="none",
             )
             parsed = summarizer.parse_json_response(answer.text)
             if isinstance(parsed, dict):

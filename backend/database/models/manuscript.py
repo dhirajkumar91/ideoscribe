@@ -51,6 +51,11 @@ class ResearchManuscript(Base):
     current_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     evidence_snapshot_digest: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
     evidence_snapshot: Mapped[dict] = mapped_column(_JSON_VARIANT, nullable=False, default=dict)
+    # Set when the manuscript was written from a verified research gap (Gap-to-Paper).
+    source_gap_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    source_snapshot_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Step-by-step generation job: steps, progress, library papers, fact cards, errors.
+    generation_state: Mapped[dict] = mapped_column(_JSON_VARIANT, nullable=False, default=dict)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

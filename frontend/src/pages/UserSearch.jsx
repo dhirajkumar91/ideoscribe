@@ -15,15 +15,16 @@ import {
   FileText,
 } from 'lucide-react'
 import { getQueryTerms } from '../utils/highlight'
-import { cardNumber, describeFilters, describePaperRefs, searchedFor } from '../utils/chatInterpretation'
+import { cardNumber, describeFilters, describePaperRefs, projectNameSuggestion, searchedFor } from '../utils/chatInterpretation'
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import { useAuth } from '../auth/authContext'
 import { getDocumentSummary, searchKnowledgeBase, streamAnswer } from '../services/searchService'
 import { getActivity } from '../services/activityService'
 import { getSharedChat } from '../services/sharedService'
 import DocumentResultCard from '../components/DocumentResultCard'
-import ChatAnswer from '../components/ChatAnswer'
+import ChatAnswer, { FollowUpQuestions } from '../components/ChatAnswer'
 import PaperHandoff from '../components/PaperHandoff'
+import PaperSelectionBar from '../components/PaperSelectionBar'
 import ErrorBoundary from '../components/ErrorBoundary'
 import { MicButton, VoiceOrb, VoiceRecordingStrip } from '../components/VoiceInput'
 import useVoiceInput from '../hooks/useVoiceInput'
@@ -395,9 +396,15 @@ function ThinkingDots({ label }) {
 // changing them on an earlier answer leaves the others alone.
 // handoffProjects: the signed-in user's projects, for the "Find gaps" / "Add to project"
 // buttons on each card (null hides them, e.g. for guests and shared chats).
-function SearchTurn({ turn, onSearchExact, onFollowUp, onWriteAnswer, busy = false, handoffProjects = null }) {
+// selectedIds / onToggleSelect: the papers picked for a project, across the
+// whole chat (no onToggleSelect hides the checkboxes).
+function SearchTurn({
+  turn, onSearchExact, onFollowUp, onWriteAnswer, busy = false, handoffProjects = null,
+  selectedIds = null, onToggleSelect = null, onSelectAll = null,
+}) {
   const { query, results, relevantTables, summaryPending, summaryNotice, status, error, reply, answer } = turn
   const [flashRank, setFlashRank] = useState(null)
+  const { isAdmin } = useAuth()
 
   // A citation [n] jumps to paper card #n (shown even if a source filter hid it).
   const showCitedPaper = (rank) => {
@@ -465,9 +472,7 @@ function SearchTurn({ turn, onSearchExact, onFollowUp, onWriteAnswer, busy = fal
           answer={answer}
           papers={results}
           onCite={showCitedPaper}
-          onFollowUp={onFollowUp}
           onWrite={onWriteAnswer}
-          followUpsDisabled={busy}
         />
       )}
 
@@ -505,6 +510,20 @@ function SearchTurn({ turn, onSearchExact, onFollowUp, onWriteAnswer, busy = fal
                     {filterText && <span> · {filterText}</span>}
                   </p>
                 </div>
+                <div className="flex items-center gap-3">
+                {onSelectAll && (() => {
+                  const shown = visibleResults.map(({ paper }) => paper)
+                  const allPicked = shown.length > 0 && shown.every((paper) => selectedIds?.has(paper.document_id))
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onSelectAll(shown, !allPicked)}
+                      className="text-xs font-medium text-indigo-700 underline-offset-2 hover:underline"
+                    >
+                      {allPicked ? 'Unselect all' : `Select all ${shown.length}`}
+                    </button>
+                  )
+                })()}
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-500">
                   <ArrowDownUp size={13} />
                   <select
@@ -517,6 +536,7 @@ function SearchTurn({ turn, onSearchExact, onFollowUp, onWriteAnswer, busy = fal
                     <option value="oldest">Oldest first</option>
                   </select>
                 </label>
+                </div>
               </div>
 
               {sourceCounts.length > 1 && (
@@ -568,12 +588,18 @@ function SearchTurn({ turn, onSearchExact, onFollowUp, onWriteAnswer, busy = fal
                     relevance={relevance}
                     terms={queryTerms}
                     actions={handoffProjects ? <PaperHandoff paper={paper} projects={handoffProjects} /> : null}
+                    selected={Boolean(selectedIds?.has(paper.document_id))}
+                    onToggleSelect={onToggleSelect && paper.document_id ? () => onToggleSelect(paper) : null}
                   />
                 </div>
               ))}
             </div>
           </section>
         </ErrorBoundary>
+      )}
+
+      {status === 'done' && hasResults && (
+        <FollowUpQuestions answer={answer} onFollowUp={onFollowUp} disabled={busy} />
       )}
 
       {status === 'done' && reply && (
@@ -585,12 +611,23 @@ function SearchTurn({ turn, onSearchExact, onFollowUp, onWriteAnswer, busy = fal
           <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
             <Search size={20} />
           </div>
-          <p className="text-sm font-medium text-slate-700">No matching documents found</p>
+          <p className="text-sm font-medium text-slate-700">
+            {filterText ? 'No matching documents found' : 'No paper in your library covers this topic'}
+          </p>
           <p className="mt-1 text-xs text-slate-500">
             {filterText
               ? `Nothing in your library matches this for ${filterText}. Try a wider range, e.g. "any year".`
-              : 'Try broader terms or a synonym in a follow-up question below.'}
+              : 'None of its papers is about this. Try other words for the topic in a follow-up question below.'}
           </p>
+          {isAdmin && !filterText && searchQuery && (
+            <Link
+              to={`/admin/discovery?q=${encodeURIComponent(searchQuery)}`}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <Search size={14} />
+              Find papers on this topic in Discovery
+            </Link>
+          )}
         </div>
       )}
     </article>
@@ -652,11 +689,28 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
   // Saved sessions (Recents). A session id in the URL means "open it";
   // activeSessionRef is the chat that follow-up questions are added to.
   const navigate = useNavigate()
-  const { refreshRecents, setOpenChatTitle, projects } = useOutletContext() || {}
+  const { refreshRecents, setOpenChatTitle, projects, createProject } = useOutletContext() || {}
   const { user } = useAuth()
   const [openingSession, setOpeningSession] = useState(Boolean(sessionId || sharedToken))
   const [openError, setOpenError] = useState('')
   const activeSessionRef = useRef(null)
+
+  // Papers picked (checkboxes) to take to a research project, in the order
+  // picked; they may come from any question of this chat.
+  const [selectedPapers, setSelectedPapers] = useState([])
+  const selectedIds = useMemo(() => new Set(selectedPapers.map((paper) => paper.document_id)), [selectedPapers])
+  const canSelect = Boolean(user && !sharedToken && createProject)
+  const togglePaper = (paper) => setSelectedPapers((picked) => (
+    picked.some((item) => item.document_id === paper.document_id)
+      ? picked.filter((item) => item.document_id !== paper.document_id)
+      : [...picked, paper]
+  ))
+  const selectPapers = (papers, select) => setSelectedPapers((picked) => {
+    const ids = new Set(papers.map((paper) => paper.document_id))
+    if (!select) return picked.filter((item) => !ids.has(item.document_id))
+    const have = new Set(picked.map((item) => item.document_id))
+    return [...picked, ...papers.filter((paper) => paper.document_id && !have.has(paper.document_id))]
+  })
 
   // Answers being written, by turn key, so Stop and leaving the page can end them.
   const answerControllersRef = useRef(new Map())
@@ -1268,6 +1322,9 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
                 onWriteAnswer={sharedToken ? null : () => startAnswer(turn)}
                 busy={loading}
                 handoffProjects={user && !sharedToken ? projects || [] : null}
+                selectedIds={canSelect ? selectedIds : null}
+                onToggleSelect={canSelect ? togglePaper : null}
+                onSelectAll={canSelect ? selectPapers : null}
               />
             </div>
           ))}
@@ -1338,7 +1395,19 @@ export default function UserSearch({ sessionId = null, instanceKey = null, share
       {/* Docked composer: sits below the scroll area, so results never show beneath it */}
       {isCompact && !sharedToken && (
         <div className="shrink-0 bg-slate-50 px-4 pt-2 pb-3 sm:px-6 sm:pb-4 lg:px-8">
-          <div className="mx-auto max-w-5xl">{composer}</div>
+          <div className="mx-auto max-w-5xl">
+            {canSelect && (
+              <PaperSelectionBar
+                papers={selectedPapers}
+                projects={projects || []}
+                createProject={createProject}
+                suggestedName={projectNameSuggestion(turns)}
+                onRemove={togglePaper}
+                onClear={() => setSelectedPapers([])}
+              />
+            )}
+            {composer}
+          </div>
         </div>
       )}
     </div>

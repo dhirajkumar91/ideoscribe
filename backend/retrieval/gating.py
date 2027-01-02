@@ -352,3 +352,98 @@ def is_relevant_figure(
     if sim >= 0.64 - slack * 0.02 and reranker_score >= -9.0 - slack:
         return True
     return False
+
+
+# A paper that lacks a query word which every top paper has in its title
+# or abstract ("dysarthria", for "dysarthria detection using machine
+# learning") is about something else ("COVID-19 and Tuberculosis Detection
+# Using ... Machine Learning") when it also scores far below them. Both
+# signals are needed: a paper that only words the topic differently still
+# scores high, or is close in meaning, and stays.
+SHARED_TERM_TOP_DOCUMENTS = 3
+SHARED_TERM_SCORE_SHARE = 0.5
+SHARED_TERM_PARAPHRASE_SIMILARITY = 0.72
+
+
+def _document_score(document: dict[str, Any]) -> float | None:
+    for field in ("document_relevance_score", "reranker_score"):
+        if _is_finite_number(document.get(field)):
+            return float(document[field])
+    return None
+
+
+def _tokens_of(*texts: Any) -> tuple[list[str], set[str]]:
+    joined = " ".join(str(text or "") for text in texts)
+    tokens = re.findall(r"[A-Za-z0-9]+", normalize_lexical_query(joined).lower()) if joined.strip() else []
+    return tokens, set(tokens)
+
+
+def _passage_texts(document: dict[str, Any]) -> list[str]:
+    texts = []
+    for passage in document.get("relevant_passages") or []:
+        if not isinstance(passage, dict):
+            continue
+        texts.append(passage.get("text") or passage.get("content") or "")
+        texts.extend(block.get("text") or "" for block in passage.get("blocks") or [] if isinstance(block, dict))
+    return texts
+
+
+def shared_query_terms(query: str, documents: list[dict[str, Any]]) -> list[str]:
+    """Specific query words found in the title or abstract of every one of the
+    top documents (documents sorted best first)."""
+    try:
+        _, terms = extract_lexical_terms(query)
+        specific_terms, _ = partition_lexical_terms(terms)
+    except ValueError:
+        return []
+    top = documents[:SHARED_TERM_TOP_DOCUMENTS]
+    if len(specific_terms) < 2 or len(top) < 2:
+        return []
+    headers = [_tokens_of(document.get("title"), document.get("abstract")) for document in top]
+    return [
+        term for term in specific_terms
+        if all(_term_matches_tokens(term, tokens, token_set) for tokens, token_set in headers)
+    ]
+
+
+def drop_documents_missing_shared_terms(query: str, documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop far-weaker documents that lack a query word all top documents share.
+
+    ``documents`` must be sorted best first; the order is kept.
+    """
+    shared = shared_query_terms(query, documents)
+    top_score = _document_score(documents[0]) if documents else None
+    if not shared or top_score is None or top_score <= 0:
+        return documents
+    kept = list(documents[:SHARED_TERM_TOP_DOCUMENTS])
+    for document in documents[SHARED_TERM_TOP_DOCUMENTS:]:
+        score = _document_score(document)
+        similarity = document.get("similarity_score")
+        close_in_meaning = (
+            _is_finite_number(similarity)
+            and document.get("semantic_rank") is not None
+            and float(similarity) >= SHARED_TERM_PARAPHRASE_SIMILARITY
+        )
+        tokens, token_set = _tokens_of(document.get("title"), document.get("abstract"), *_passage_texts(document))
+        missing = [term for term in shared if not _term_matches_tokens(term, tokens, token_set)]
+        weak = score is None or score < SHARED_TERM_SCORE_SHARE * top_score
+        if missing and weak and not close_in_meaning:
+            continue
+        kept.append(document)
+    return kept
+
+
+# Below this document score a paper does not cover the query: when the
+# library has no paper on a topic, the closest ones score under it and
+# the search says so instead of showing them. Measured on
+# evaluation/eval_dataset.json plus spot checks: relevant papers scored
+# 6.4-15.1, papers for topics the library lacks at most 1.5.
+MIN_DOCUMENT_SCORE = 3.0
+
+
+def drop_weak_documents(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop documents scoring under MIN_DOCUMENT_SCORE (unscored ones stay)."""
+    return [
+        document for document in documents
+        if (score := _document_score(document)) is None or score >= MIN_DOCUMENT_SCORE
+    ]

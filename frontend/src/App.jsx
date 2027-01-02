@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom'
 
 import AuthProvider from './auth/AuthProvider'
-import { AdminHomeRedirect, GuestOnly, RequireAdmin, RequireAuth, WaitForAuth } from './auth/RouteGuards'
+import { GuestOnly, RequireAdmin, RequireAuth, SearchRouteGuard, WaitForAuth } from './auth/RouteGuards'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import EmailSignIn from './pages/EmailSignIn'
@@ -43,12 +43,14 @@ function App() {
               saved chats and account-scoped routes require signing in. */}
           <Route element={<WaitForAuth />}>
             <Route element={<UserLayout />}>
-              <Route element={<AdminHomeRedirect />}>
+              {/* The search home and saved chats share one guard, so a new chat
+                  keeps its page (and the answer being written) when it moves
+                  to /research/:sessionId. */}
+              <Route element={<SearchRouteGuard />}>
                 <Route path="/" element={<SearchWorkspace />} />
+                <Route path="/research/:sessionId" element={<SearchWorkspace />} />
               </Route>
               <Route element={<RequireAuth />}>
-                {/* A saved search opened from Recents */}
-                <Route path="/research/:sessionId" element={<SearchWorkspace />} />
                 <Route path="/paper-analysis" element={<PaperAnalysis />} />
                 <Route path="/paper-gap-analyzer" element={<PaperGapAnalyzer />} />
                 <Route path="/cross-paper-analysis" element={<CrossPaperAnalysis />} />

@@ -13,6 +13,7 @@ import GapActions from '../components/journey/GapActions'
 import NextSteps from '../components/journey/NextSteps'
 import { gapStatusLabel, gettingStartedChecklist, suggestNextSteps } from '../utils/researchJourney'
 import WorkspaceMessageContent from '../components/WorkspaceMessageContent'
+import WritePaperDialog from '../components/manuscript/WritePaperDialog'
 import { clearHandedOffPapers, handedOffPapers } from '../utils/handoff'
 import ProjectViews, { ProjectViewTabs } from '../components/project/ProjectViews'
 import {
@@ -753,6 +754,21 @@ export default function ProjectWorkspace() {
       return
     }
     if (!gap?.id) return
+    if (action === 'write_paper') {
+      // A paper is written from the gap's locked (approved) version, like development.
+      if (!gap.development_eligible || !gap.approved_snapshot_id) {
+        const detail = await getGapDetail(gap.id).catch(() => gap)
+        setInspectedGapDetail(detail)
+        setGapBannerNotice(
+          gap.development_eligibility_reason ||
+            'Confirm this gap first: a paper is written from its locked version.',
+        )
+        setGapModal({ type: 'finalize', gap: detail || gap })
+        return
+      }
+      setGapModal({ type: 'write_paper', gap })
+      return
+    }
     if (['verify', 'edit', 'split', 'discard', 'finalize'].includes(action)) {
       if (action === 'finalize') {
         const detail = await getGapDetail(gap.id).catch(() => gap)
@@ -1671,5 +1687,15 @@ export default function ProjectWorkspace() {
         }}
       />
     )}
+    <WritePaperDialog
+      open={gapModal.type === 'write_paper'}
+      gap={gapModal.gap}
+      paperCount={papers.filter((paper) => paper.serverPaperId).length}
+      onClose={() => setGapModal({ type: null, gap: null })}
+      onCreated={(manuscript) => {
+        setGapModal({ type: null, gap: null })
+        navigate(`/projects/${encodeURIComponent(projectId)}/manuscripts?m=${encodeURIComponent(manuscript.id)}`)
+      }}
+    />
   </div>
 }

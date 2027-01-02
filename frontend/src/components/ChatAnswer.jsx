@@ -4,10 +4,11 @@ import { parseAnswer } from '../utils/answerFormat'
 import { cardNumber } from '../utils/chatInterpretation'
 
 // The written answer above a question's papers: streamed text with citation
-// chips that jump to the cited card, then suggested follow-up questions.
+// chips that jump to the cited card. Its suggested follow-up questions are
+// shown below the papers (FollowUpQuestions).
 //
 // answer.status: idle (not written yet) | streaming | done | error | unavailable
-export default function ChatAnswer({ answer, papers = [], onCite, onFollowUp, onWrite, followUpsDisabled = false }) {
+export default function ChatAnswer({ answer, papers = [], onCite, onWrite }) {
   const blocks = useMemo(() => parseAnswer(answer?.text || ''), [answer?.text])
   // Citations use the numbers on the cards, which keep their original numbers
   // when a follow-up is about some of the papers shown earlier.
@@ -109,22 +110,50 @@ export default function ChatAnswer({ answer, papers = [], onCite, onFollowUp, on
         </div>
       )}
 
-      {status === 'done' && answer.followUps?.length > 0 && (
-        <div className="flex flex-col items-start gap-1.5 pt-1">
+    </section>
+  )
+}
+
+// The answer's suggested questions, below the papers they are about: each
+// one is asked as the next question when clicked. Without onFollowUp (a
+// shared chat, where the viewer cannot ask) they are listed as plain text.
+export function FollowUpQuestions({ answer, onFollowUp, disabled = false }) {
+  if (answer?.status !== 'done' || !answer.followUps?.length) return null
+  if (!onFollowUp) {
+    return (
+      <section aria-label="Suggested follow-up questions" className="space-y-2">
+        <p className="text-xs font-medium text-slate-500">Suggested follow-up questions</p>
+        <ul className="flex flex-col items-start gap-1.5">
           {answer.followUps.map((question) => (
-            <button
+            <li
               key={question}
-              type="button"
-              disabled={followUpsDisabled}
-              onClick={() => onFollowUp?.(question)}
-              className="inline-flex max-w-full items-start gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-left text-sm text-slate-700 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex max-w-full items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-600"
             >
               <CornerDownRight size={14} className="mt-0.5 shrink-0 text-slate-400" aria-hidden="true" />
               {question}
-            </button>
+            </li>
           ))}
-        </div>
-      )}
+        </ul>
+      </section>
+    )
+  }
+  return (
+    <section aria-label="Suggested follow-up questions" className="space-y-2">
+      <p className="text-xs font-medium text-slate-500">Ask next about these papers</p>
+      <div className="flex flex-col items-start gap-1.5">
+        {answer.followUps.map((question) => (
+          <button
+            key={question}
+            type="button"
+            disabled={disabled}
+            onClick={() => onFollowUp?.(question)}
+            className="inline-flex max-w-full items-start gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-left text-sm text-slate-700 transition hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <CornerDownRight size={14} className="mt-0.5 shrink-0 text-slate-400" aria-hidden="true" />
+            {question}
+          </button>
+        ))}
+      </div>
     </section>
   )
 }

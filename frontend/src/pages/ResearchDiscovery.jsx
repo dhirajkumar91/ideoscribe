@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -88,6 +89,8 @@ export default function ResearchDiscovery() {
   const [manualUploadLoading, setManualUploadLoading] = useState({});
   const [manualUploadResults, setManualUploadResults] = useState({});
   const [sourceErrors, setSourceErrors] = useState({});
+  // How the server read the topic: { correctedFrom, missingTerms } (see DiscoveryResponse).
+  const [topicNotice, setTopicNotice] = useState(null);
   const [filter, setFilter] = useState("all");
   const [showSourceDetails, setShowSourceDetails] = useState(false);
   // Live download progress: { total, done, saved, duplicate, failed, current, phase }.
@@ -157,7 +160,7 @@ export default function ResearchDiscovery() {
     }
   };
 
-  const runSearch = async (rawQuery) => {
+  const runSearch = async (rawQuery, { exact = false } = {}) => {
     const topic = rawQuery.trim();
     // A running download refers to the current results by index: finish or stop it first.
     if (topic.length < MIN_QUERY_LENGTH || loading || downloadLoading) return;
@@ -177,19 +180,37 @@ export default function ResearchDiscovery() {
     setDownloadError("");
     setDownloadSummary(null);
     setSourceErrors({});
+    setTopicNotice(null);
     setFilter("all");
     setShowSourceDetails(false);
 
     try {
-      const data = await discoverResearch(topic, maxResults);
+      const data = await discoverResearch(topic, maxResults, { exact });
       setPapers(data.results || []);
       setSourceErrors(data.source_errors || {});
+      if (data.query) setLastQuery(data.query);
+      const missingTerms = Array.isArray(data.missing_terms) ? data.missing_terms : [];
+      if (data.corrected_from || missingTerms.length) {
+        setTopicNotice({ correctedFrom: data.corrected_from || null, missingTerms });
+      }
     } catch (err) {
       setError(err.message || "Research discovery failed.");
     } finally {
       setLoading(false);
     }
   };
+
+  // /admin/discovery?q=topic (from a library search that found nothing)
+  // fills in the topic and searches it once.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedTopic = searchParams.get("q") || "";
+  useEffect(() => {
+    if (!linkedTopic.trim()) return;
+    setQuery(linkedTopic);
+    setSearchParams({}, { replace: true });
+    runSearch(linkedTopic);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per linked topic
+  }, [linkedTopic]);
 
   const handleSearch = (event) => {
     event.preventDefault();
@@ -546,6 +567,18 @@ export default function ResearchDiscovery() {
             ))}
           </div>
         </div>
+      )}
+
+      {/* How the topic was read: spelling corrected, or words no paper mentions */}
+      {!loading && topicNotice && (
+        <TopicNotice
+          notice={topicNotice}
+          searched={lastQuery}
+          onSearchExact={() => {
+            setQuery(topicNotice.correctedFrom);
+            runSearch(topicNotice.correctedFrom, { exact: true });
+          }}
+        />
       )}
 
       {/* Results */}
@@ -1221,6 +1254,42 @@ function Alert({ tone, title, children, onDismiss }) {
           <X size={15} />
         </button>
       )}
+    </div>
+  );
+}
+
+// Says how the topic was read: misspelled words corrected before searching
+// (with a way back to the words as typed), or topic words that no paper
+// mentions, so results that only match the rest of the topic are not taken
+// for relevant ones.
+function TopicNotice({ notice, searched, onSearchExact }) {
+  const { correctedFrom, missingTerms } = notice;
+  if (correctedFrom) {
+    return (
+      <div role="status" className="mb-6 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+        <Sparkles size={16} className="shrink-0 text-indigo-600" aria-hidden="true" />
+        <span>
+          Showing results for <span className="font-semibold">“{searched}”</span>. You typed “{correctedFrom}”.
+        </span>
+        <button
+          type="button"
+          onClick={onSearchExact}
+          className="font-medium text-indigo-700 underline underline-offset-2 hover:text-indigo-900"
+        >
+          Search “{correctedFrom}” instead
+        </button>
+      </div>
+    );
+  }
+  if (!missingTerms.length) return null;
+  const words = missingTerms.map((term) => `“${term}”`).join(", ");
+  return (
+    <div role="status" className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+      <TriangleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <p>
+        <span className="font-semibold">No paper found mentions {words}.</span>{" "}
+        The results below only match the rest of your topic. Check the spelling, or try another term.
+      </p>
     </div>
   );
 }

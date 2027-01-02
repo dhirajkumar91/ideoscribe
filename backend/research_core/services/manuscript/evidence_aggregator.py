@@ -74,11 +74,12 @@ class EvidenceAggregatorService:
         project_id: str,
         ownership_context: OwnershipContext | None = None,
     ) -> dict[str, Any]:
-        ctx = ownership_context or OwnershipContext(owner_id=owner_id, project_id=project_id, scope="project")
         raw = self._repo.collect_project_artifacts_for_evidence(owner_id, project_id)
         project = raw.get("project")
         if project is None:
             raise AnalysisNotFoundError(f"Project '{project_id}' not found for owner.")
+        # project_id may be the external (workspace) id; scope the check to the resolved project.
+        ctx = ownership_context or OwnershipContext(owner_id=owner_id, project_id=project["id"], scope="project")
 
         authorize_resource_access(
             ctx,

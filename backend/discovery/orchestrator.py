@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from discovery.deduplication import deduplicate_papers
 from discovery.relevance import rank_and_filter_papers
 from discovery.sources.registry import create_default_registry
@@ -43,22 +45,29 @@ class SearchOrchestrator:
         papers = []
         errors = {}
 
-        for adapter in self.registry.get_all():
-            source_name = adapter.source_name
+        adapters = list(self.registry.get_all())
 
+        def run(adapter):
             try:
-                source_results = adapter.search(
-                    topic=topic,
-                    max_results=fetch_limit
-                )
-
-                for paper in source_results:
-                    paper = dict(paper)
-                    paper["source_name"] = source_name
-                    papers.append(paper)
-
+                return adapter.search(topic=topic, max_results=fetch_limit), None
             except Exception as e:
-                errors[source_name] = str(e)
+                return None, str(e)
+
+        # The sources are searched at the same time (the slowest one sets the
+        # time, not their sum: requests are cut off after about 40 seconds on
+        # AppSail). Results keep the registry's source order.
+        with ThreadPoolExecutor(max_workers=max(1, len(adapters))) as pool:
+            outcomes = list(pool.map(run, adapters))
+
+        for adapter, (source_results, error) in zip(adapters, outcomes):
+            source_name = adapter.source_name
+            if error is not None:
+                errors[source_name] = error
+                continue
+            for paper in source_results or []:
+                paper = dict(paper)
+                paper["source_name"] = source_name
+                papers.append(paper)
 
         unique_papers = deduplicate_papers(papers)
 

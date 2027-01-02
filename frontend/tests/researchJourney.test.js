@@ -40,7 +40,7 @@ test('each gap gets one recommended action and keeps every other action under Mo
 
   const ready = gapActionPlan(readyGap)
   assert.equal(ready.primary.label, 'Start building on this gap')
-  assert.deepEqual(ready.more.map((item) => item.action), ['create_related', 'reopen'])
+  assert.deepEqual(ready.more.map((item) => item.action), ['write_paper', 'create_related', 'reopen'])
 
   const missing = gapActionPlan(lockedButMissing)
   assert.equal(missing.primary.action, 'finalize')

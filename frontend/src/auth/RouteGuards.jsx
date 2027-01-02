@@ -38,15 +38,25 @@ export function RequireAdmin() {
   return <Outlet context={outletContext} />
 }
 
-/** The search home. An admin who opens the site fresh (typed URL, bookmark,
- * new tab) lands in the admin workspace instead. In-app links such as "User
- * Search" carry a history key, as does a reload after one, so admins can still
- * use the search page on purpose. */
-export function AdminHomeRedirect() {
+/** The search page, "/" and "/research/:sessionId".
+ *
+ * A saved chat needs a signed-in user. An admin who opens the home fresh
+ * (typed URL, bookmark, new tab) lands in the admin workspace; in-app links
+ * carry a history key, so admins can still search on purpose.
+ *
+ * One guard for both routes, so when a new chat moves to its own URL React
+ * keeps the same page mounted: separate guards would unmount it and cancel
+ * the answer being written. */
+export function SearchRouteGuard() {
   const outletContext = useOutletContext()
-  const { user } = useAuth()
+  const { user, status } = useAuth()
   const location = useLocation()
-  if (user?.role === 'admin' && location.key === 'default') return <Navigate to="/admin" replace />
+  if (location.pathname.startsWith('/research/')) {
+    if (status === 'loading') return <FullPageLoader />
+    if (!user) return <Navigate to="/login" replace state={{ from: location }} />
+  } else if (user?.role === 'admin' && location.key === 'default') {
+    return <Navigate to="/admin" replace />
+  }
   return <Outlet context={outletContext} />
 }
 

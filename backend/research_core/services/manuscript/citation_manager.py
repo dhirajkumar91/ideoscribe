@@ -41,6 +41,21 @@ def _format_authors_ieee(authors: list[str]) -> str:
     return ", ".join(authors)
 
 
+# Discovery sources are where a paper was found, not where it was published: never print them as a venue.
+_DISCOVERY_SOURCES = {"openalex", "core", "crossref", "semantic_scholar", "semanticscholar", "semantic scholar",
+                      "pubmed", "europepmc", "europe_pmc", "upload", "uploaded", "library", "manual", "unknown", "web"}
+
+
+def clean_venue(meta: dict[str, Any]) -> str:
+    venue = str(meta.get("venue") or meta.get("source_name") or "").strip()
+    if venue.lower() in _DISCOVERY_SOURCES:
+        return ""
+    if venue.lower() == "arxiv":
+        arxiv_id = str(meta.get("arxiv_id") or "").strip()
+        return f"arXiv preprint arXiv:{arxiv_id}" if arxiv_id else "arXiv preprint"
+    return venue
+
+
 def format_citation_entry(
     *,
     meta: dict[str, Any],
@@ -52,7 +67,7 @@ def format_citation_entry(
     authors = [str(a).strip() for a in (meta.get("authors") or []) if str(a).strip()]
     title = str(meta.get("title") or meta.get("filename") or "[Missing title]").strip()
     year = str(meta.get("year") or (str(meta.get("published_date"))[:4] if meta.get("published_date") else "") or "[n.d.]")
-    venue = str(meta.get("venue") or meta.get("source_name") or "").strip()
+    venue = clean_venue(meta)
     doi_part = f" doi:{doi}." if doi else ""
     url_part = f" {source_url}" if (not doi and source_url) else ""
 

@@ -2,7 +2,7 @@ export default function ManuscriptList({ manuscripts = [], selectedId, onSelect 
   if (!manuscripts.length) {
     return (
       <div className="rounded-xl border border-dashed ws-border p-4 text-xs ws-muted" style={{ backgroundColor: 'var(--ws-panel)' }}>
-        No manuscripts created for this project yet. Use &ldquo;New Manuscript&rdquo; to begin drafting from verified evidence.
+        No papers in this project yet. Pick a confirmed gap under &ldquo;Write a paper from a research gap&rdquo; to start one.
       </div>
     )
   }

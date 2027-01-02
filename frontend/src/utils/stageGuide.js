@@ -126,7 +126,7 @@ export function dashboardGuide(kind, data = {}) {
   }
   if (kind === 'manuscripts') {
     if (!data.manuscripts) {
-      return { title: 'Write your paper', why: 'The app drafts your paper section by section from your confirmed gap, evidence and measured results. It never invents results.', todo: 'Click “New manuscript” to start a draft. You edit and approve every section.' }
+      return { title: 'Write your paper', why: 'The app writes a research paper from one of your confirmed gaps, reading the papers in this project first and citing every fact. It never invents results.', todo: 'Pick a confirmed gap below and click “Write paper”. You then edit and approve every section.' }
     }
     return { title: 'Write your paper', why: 'Each section can be written by the AI, edited by you and approved. Approved versions can be exported.', todo: 'Pick a manuscript, work through its sections, then use “Review & Export” to download it.' }
   }

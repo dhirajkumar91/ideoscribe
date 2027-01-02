@@ -136,3 +136,86 @@ export const exportManuscript = (manuscriptId, payload) =>
     headers: jsonHeaders,
     body: JSON.stringify(payload),
   })
+
+// ---- Gap-to-Paper: research proposal papers written from a verified research gap ----
+
+export const createPaperFromGap = (gapId, payload) =>
+  apiJson(`/gaps/${encodeURIComponent(gapId)}/papers`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify(payload),
+  })
+
+export const listGapPapers = (gapId) =>
+  apiJson(`/gaps/${encodeURIComponent(gapId)}/papers`)
+
+// Queues figure/table planning for a finished paper written before figures existed.
+export const addPaperFigures = (manuscriptId) =>
+  apiJson(`/manuscripts/${encodeURIComponent(manuscriptId)}/paper/add-figures`, { method: 'POST' })
+
+// Runs one generation step (a search, a batch of notes or one section) and returns the job state.
+export const advancePaper = (manuscriptId) =>
+  apiJson(`/manuscripts/${encodeURIComponent(manuscriptId)}/paper/advance`, { method: 'POST' })
+
+export const retryPaper = (manuscriptId) =>
+  apiJson(`/manuscripts/${encodeURIComponent(manuscriptId)}/paper/retry`, { method: 'POST' })
+
+export const pausePaper = (manuscriptId) =>
+  apiJson(`/manuscripts/${encodeURIComponent(manuscriptId)}/paper/pause`, { method: 'POST' })
+
+export const regeneratePaperSection = (manuscriptId, sectionId, instruction = '') =>
+  apiJson(`/manuscripts/${encodeURIComponent(manuscriptId)}/paper/sections/${encodeURIComponent(sectionId)}/regenerate`, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ instruction }),
+  })
+
+// Downloads a completed export through the authenticated API and saves it in the browser.
+export async function downloadExport(manuscriptId, exportRecord) {
+  const response = await authFetch(
+    `${API_BASE_URL}/api/manuscripts/${encodeURIComponent(manuscriptId)}/exports/${encodeURIComponent(exportRecord.id)}/download`,
+  )
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(typeof data?.detail === 'string' ? data.detail : `Download failed (${response.status}).`)
+  }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = exportRecord.filename || `manuscript.${exportRecord.export_format}`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+// One planned figure of a Gap-to-Paper manuscript as an object URL (revoke it when done).
+export async function fetchPaperFigureUrl(manuscriptId, figureKey) {
+  const response = await authFetch(
+    `${API_BASE_URL}/api/manuscripts/${encodeURIComponent(manuscriptId)}/paper/figures/${encodeURIComponent(figureKey)}.png`,
+  )
+  if (!response.ok) throw new Error(`Could not load the figure (${response.status}).`)
+  return URL.createObjectURL(await response.blob())
+}
+
+// Download the current, unapproved text as a draft (PDF, DOCX or Markdown). Nothing is recorded.
+export async function downloadDraft(manuscriptId, format = 'pdf') {
+  const response = await authFetch(
+    `${API_BASE_URL}/api/manuscripts/${encodeURIComponent(manuscriptId)}/draft/download?format=${encodeURIComponent(format)}`,
+  )
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(typeof data?.detail === 'string' ? data.detail : `Draft download failed (${response.status}).`)
+  }
+  const disposition = response.headers.get('content-disposition') || ''
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] || `manuscript_DRAFT.${format === 'markdown' ? 'md' : format}`
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}

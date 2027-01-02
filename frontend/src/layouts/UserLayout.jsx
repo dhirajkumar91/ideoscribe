@@ -310,6 +310,14 @@ export default function UserLayout() {
     setProjectDialog(project)
   }
 
+  // Adds a project to the sidebar and returns it; the caller opens it.
+  function createProject(name, description = '') {
+    const project = { id: createProjectId(), name, description, createdAt: new Date().toISOString() }
+    setProjects((items) => [project, ...items])
+    setProjectsOpen(true)
+    return project
+  }
+
   function saveProject(event) {
     event.preventDefault()
     const name = projectName.trim()
@@ -319,9 +327,7 @@ export default function UserLayout() {
         ? { ...item, name, description: projectDescription.trim() }
         : item))
     } else {
-      const project = { id: createProjectId(), name, description: projectDescription.trim(), createdAt: new Date().toISOString() }
-      setProjects((items) => [project, ...items])
-      setProjectsOpen(true)
+      const project = createProject(name, projectDescription.trim())
       navigate(`/projects/${project.id}`)
     }
     setProjectDialog(undefined)
@@ -673,7 +679,7 @@ export default function UserLayout() {
 
         {/* The search and project workspaces manage their own scroll area and docked composer. */}
         <main className={`relative min-h-0 min-w-0 flex-1 ${isSearchPage || isWorkspacePage ? 'overflow-clip' : 'overflow-y-auto overscroll-contain'} ${isSearchPage || isWorkspacePage ? 'p-0' : 'p-4 sm:p-6 lg:p-8'}`}>
-          <Outlet context={{ projects, setProjects, refreshRecents: loadRecents, setOpenChatTitle, openMobileMenu: () => setIsMobileOpen(true) }} />
+          <Outlet context={{ projects, setProjects, createProject, refreshRecents: loadRecents, setOpenChatTitle, openMobileMenu: () => setIsMobileOpen(true) }} />
         </main>
       </div>
       {searchOpen && (

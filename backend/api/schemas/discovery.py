@@ -20,6 +20,14 @@ class DiscoveryRequest(BaseModel):
         ),
     )
 
+    exact: bool = Field(
+        default=False,
+        description=(
+            "Search the topic exactly as typed. By default misspelled words "
+            "are corrected first (see corrected_from in the response)."
+        ),
+    )
+
 
 class DiscoveryPaper(BaseModel):
     title: str | None = None
@@ -34,7 +42,18 @@ class DiscoveryPaper(BaseModel):
 
 
 class DiscoveryResponse(BaseModel):
-    query: str
+    query: str = Field(description="The topic that was searched (spelling corrected unless exact).")
+    corrected_from: str | None = Field(
+        default=None,
+        description="The topic as typed, when its spelling was corrected before searching.",
+    )
+    missing_terms: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Topic words that none of the papers found mention: the results "
+            "then only match the rest of the topic."
+        ),
+    )
     total_results: int
     results: list[DiscoveryPaper]
     source_errors: dict[str, str] = Field(default_factory=dict)

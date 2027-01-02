@@ -28,6 +28,7 @@ export const GAP_ACTION_LABELS = {
   finalize: 'Confirm this gap',
   recover: 'Finish confirming',
   develop: 'Start building on this gap',
+  write_paper: 'Write a paper on this gap',
   reopen: 'Reopen to keep exploring',
   edit: 'Edit wording',
   split: 'Split into smaller gaps',
@@ -42,6 +43,7 @@ export const GAP_ACTION_HINTS = {
   finalize: 'Lock this version of the gap so you can build on it.',
   recover: 'This gap is confirmed but its locked version is missing. Finish confirming it to continue.',
   develop: 'Move on to planning your hypothesis, method and model.',
+  write_paper: 'Draft a research paper (a proposal) from this gap and your project’s papers.',
   reopen: 'Unlock the gap to keep refining it.',
   edit: 'Change the title, description or research question.',
   split: 'Break a broad gap into narrower ones.',
@@ -99,8 +101,10 @@ export function gapActionPlan(gap, { inChat = false } = {}) {
   else if (!verified && allowed.has('verify')) primary = make('verify')
 
   const order = ['work_on_gap', 'verify', 'finalize', 'edit', 'split', 'create_related', 'reopen', 'discard']
-  const more = order
-    .filter((name) => allowed.has(name))
+  const more = [
+    ...(isDevelopmentEligible(gap) ? ['write_paper'] : []), // any confirmed gap can become a paper
+    ...order.filter((name) => allowed.has(name)),
+  ]
     .filter((name) => !(name === 'work_on_gap' && inChat))
     .filter((name) => !(name === 'finalize' && verified))
     .filter((name) => name !== primary?.action)

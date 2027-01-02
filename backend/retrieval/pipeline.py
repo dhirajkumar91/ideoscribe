@@ -47,6 +47,8 @@ from retrieval.gating import (
     best_semantic_similarity,
     compute_document_alignment,
     compute_document_relevance_score as _document_reranker_score,
+    drop_documents_missing_shared_terms,
+    drop_weak_documents,
     filter_relevant_passages,
     has_visual_intent,
     is_relevant_document as _is_relevant_document,
@@ -508,6 +510,8 @@ def finalize(state: SearchState) -> dict:
         ),
         reverse=True,
     )
+
+    document_results = drop_documents_missing_shared_terms(state["query"], drop_weak_documents(document_results))
 
     final_results = document_results[:state["limit"]]
     final_doc_ids = {doc["document_id"] for doc in final_results}

@@ -60,7 +60,7 @@ test('last step points to writing the paper; dashboards have guidance', () => {
 
   assert.match(dashboardGuide('experiments', { experiments: 0 }).todo, /step 7 of Plan & build/)
   assert.match(dashboardGuide('evaluations', { evaluations: 0 }).todo, /step 7 of Plan & build/)
-  assert.match(dashboardGuide('manuscripts', { manuscripts: 0 }).todo, /New manuscript/)
+  assert.match(dashboardGuide('manuscripts', { manuscripts: 0 }).todo, /Write paper/)
   assert.equal(dashboardGuide('other'), null)
 })
 

@@ -38,3 +38,27 @@ export function pdfFileName(disposition, paper) {
   const title = String(paper?.title || 'paper').replace(/[^\w\- ]+/g, '').trim().slice(0, 80) || 'paper'
   return `${title}.pdf`
 }
+
+// Loads the PDFs of the papers picked in the chat, a few at a time, in the
+// order they were picked. Returns the files that loaded and, for the rest,
+// the paper and why it failed, so the user can go on without them.
+export async function loadPaperPdfs(papers, fetchPdf, { signal, concurrency = 4 } = {}) {
+  const outcomes = new Array(papers.length)
+  let next = 0
+  async function worker() {
+    while (next < papers.length) {
+      const index = next++
+      try {
+        outcomes[index] = { file: await fetchPdf(papers[index], { signal }) }
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error
+        outcomes[index] = { error: error?.message || "This paper's PDF could not be loaded." }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, papers.length) }, worker))
+  return {
+    files: outcomes.filter((outcome) => outcome.file).map((outcome) => outcome.file),
+    failed: outcomes.flatMap((outcome, index) => (outcome.error ? [{ paper: papers[index], error: outcome.error }] : [])),
+  }
+}

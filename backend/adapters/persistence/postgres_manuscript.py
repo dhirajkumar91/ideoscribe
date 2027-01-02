@@ -77,6 +77,9 @@ def _manuscript_payload(row: ResearchManuscript) -> dict[str, Any]:
         "current_version_id": str(row.current_version_id) if row.current_version_id else None,
         "evidence_snapshot_digest": row.evidence_snapshot_digest,
         "evidence_snapshot": dict(row.evidence_snapshot or {}),
+        "source_gap_id": row.source_gap_id,
+        "source_snapshot_id": row.source_snapshot_id,
+        "generation_state": dict(row.generation_state or {}),
         "created_by": row.created_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
@@ -208,7 +211,9 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
     # ---- Cross-phase project artifact aggregation reads (all owner+project isolated) ----
 
     def collect_project_artifacts_for_evidence(self, owner_id: str, project_id: str) -> dict[str, Any]:
-        pid = _maybe_uuid(project_id)
+        # The workspace UI addresses projects by their external (client) id; accept either form.
+        resolved = self.resolve_project(owner_id, str(project_id))
+        pid = _maybe_uuid(resolved["id"]) if resolved else None
         if pid is None:
             return {"project": None}
         with self._session_factory() as session:
@@ -260,14 +265,21 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                     .order_by(asc(ResearchProjectPaper.created_at))
                 ).all()
                 docs_by_ext: dict[str, Document] = {}
+                docs_by_hash: dict[str, Document] = {}
                 if papers and insp.has_table("documents"):
                     ext_ids = [p.external_id for p in papers if p.external_id]
                     if ext_ids:
                         for doc in session.scalars(select(Document).where(Document.external_id.in_(ext_ids))).all():
                             if doc.external_id:
                                 docs_by_ext[doc.external_id] = doc
+                    # A PDF taken from the library (e.g. picked in the research chat) is the same
+                    # file: its SHA-256 finds the library record with the paper's real metadata.
+                    hashes = [p.file_hash for p in papers if p.file_hash]
+                    if hashes:
+                        for doc in session.scalars(select(Document).where(Document.file_hash.in_(hashes))).all():
+                            docs_by_hash[doc.file_hash] = doc
                 for p in papers:
-                    doc = docs_by_ext.get(p.external_id)
+                    doc = docs_by_ext.get(p.external_id) or docs_by_hash.get(p.file_hash)
                     out["papers"].append(
                         {
                             "id": str(p.id),
@@ -828,6 +840,9 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                     status=data.get("status") or "draft",
                     evidence_snapshot_digest=data.get("evidence_snapshot_digest") or "",
                     evidence_snapshot=dict(data.get("evidence_snapshot") or {}),
+                    source_gap_id=data.get("source_gap_id"),
+                    source_snapshot_id=data.get("source_snapshot_id"),
+                    generation_state=dict(data.get("generation_state") or {}),
                     created_by=data.get("created_by") or data["owner_id"],
                 )
                 session.add(row)
@@ -845,7 +860,8 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
             return _manuscript_payload(row) if row else None
 
     def list_manuscripts(self, owner_id: str, project_id: str) -> list[dict[str, Any]]:
-        pid = _maybe_uuid(project_id)
+        resolved = self.resolve_project(owner_id, str(project_id))
+        pid = _maybe_uuid(resolved["id"]) if resolved else None
         if pid is None:
             return []
         with self._session_factory() as session:
@@ -855,6 +871,111 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                 .order_by(desc(ResearchManuscript.updated_at))
             ).all()
             return [_manuscript_payload(r) for r in rows]
+
+    def list_manuscripts_for_gap(self, owner_id: str, gap_id: str) -> list[dict[str, Any]]:
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(ResearchManuscript)
+                .where(ResearchManuscript.owner_id == owner_id, ResearchManuscript.source_gap_id == str(gap_id))
+                .order_by(desc(ResearchManuscript.updated_at))
+            ).all()
+            return [_manuscript_payload(r) for r in rows]
+
+    def claim_generation_lease(
+        self, owner_id: str, manuscript_id: str, *, lease_seconds: int
+    ) -> dict[str, Any] | None:
+        """Atomically take the step lease of a generation job.
+
+        Returns the manuscript when the lease was taken, or None when another request holds
+        an unexpired lease (so two tabs never run the same step twice).
+        """
+        mid = _maybe_uuid(manuscript_id)
+        if mid is None:
+            return None
+        now = datetime.now(timezone.utc)
+        with self._session_factory() as session:
+            with session.begin():
+                row = session.scalar(
+                    select(ResearchManuscript)
+                    .where(ResearchManuscript.owner_id == owner_id, ResearchManuscript.id == mid)
+                    .with_for_update()
+                )
+                if row is None:
+                    return None
+                state = dict(row.generation_state or {})
+                lease_until = state.get("lease_until")
+                if lease_until:
+                    try:
+                        if datetime.fromisoformat(lease_until) > now:
+                            return None
+                    except ValueError:
+                        pass
+                state["lease_until"] = datetime.fromtimestamp(
+                    now.timestamp() + lease_seconds, tz=timezone.utc
+                ).isoformat()
+                row.generation_state = state
+                session.flush()
+                return _manuscript_payload(row)
+
+    def project_library_papers(self, owner_id: str, project_id: str) -> dict[str, Any]:
+        """The project's papers that are also indexed library documents, oldest first.
+
+        A project paper and a library document are the same paper when their PDFs have the same
+        SHA-256 (papers picked in the research chat are handed over as the library's own file).
+        Returns {"document_ids": [...], "unindexed": [filename, ...]}; unindexed papers were
+        uploaded from elsewhere and have no searchable text in the library.
+        """
+        resolved = self.resolve_project(owner_id, str(project_id))
+        pid = _maybe_uuid(resolved["id"]) if resolved else None
+        if pid is None:
+            return {"document_ids": [], "unindexed": []}
+        with self._session_factory() as session:
+            insp = sa_inspect(session.bind)
+            if not (insp.has_table("research_project_papers") and insp.has_table("documents")):
+                return {"document_ids": [], "unindexed": []}
+            papers = session.scalars(
+                select(ResearchProjectPaper)
+                .where(ResearchProjectPaper.project_id == pid)
+                .order_by(asc(ResearchProjectPaper.created_at))
+            ).all()
+            hashes = [p.file_hash for p in papers if p.file_hash]
+            by_hash: dict[str, str] = {}
+            if hashes:
+                for doc_id, file_hash in session.execute(
+                    select(Document.id, Document.file_hash).where(Document.file_hash.in_(hashes))
+                ).all():
+                    by_hash[file_hash] = str(doc_id)
+            document_ids: list[str] = []
+            unindexed: list[str] = []
+            for paper in papers:
+                doc_id = by_hash.get(paper.file_hash)
+                if doc_id is None:
+                    unindexed.append(paper.filename)
+                elif doc_id not in document_ids:
+                    document_ids.append(doc_id)
+            return {"document_ids": document_ids, "unindexed": unindexed}
+
+    def get_library_documents(self, document_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Bibliographic metadata of indexed library papers (public library, not owner-scoped)."""
+        ids = [u for u in (_maybe_uuid(d) for d in document_ids) if u is not None]
+        if not ids:
+            return {}
+        with self._session_factory() as session:
+            rows = session.scalars(select(Document).where(Document.id.in_(ids))).all()
+            return {
+                str(r.id): {
+                    "id": str(r.id),
+                    "title": r.title,
+                    "authors": list(r.authors or []),
+                    "published_date": r.published_date.isoformat() if r.published_date else None,
+                    "source_name": r.source_name,
+                    "doi": r.doi,
+                    "source_url": r.source_url,
+                    "external_id": r.external_id,
+                    "abstract": r.abstract,
+                }
+                for r in rows
+            }
 
     def update_manuscript(self, owner_id: str, manuscript_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         mid = _maybe_uuid(manuscript_id)
@@ -878,6 +999,7 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                     "status",
                     "evidence_snapshot_digest",
                     "evidence_snapshot",
+                    "generation_state",
                 ):
                     if key in updates and updates[key] is not None:
                         setattr(row, key, updates[key])

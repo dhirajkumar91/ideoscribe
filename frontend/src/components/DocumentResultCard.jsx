@@ -38,6 +38,9 @@ export default function DocumentResultCard({
   relevance,
   terms = [],
   actions = null,
+  // With onToggleSelect, a checkbox picks this paper for a project.
+  selected = false,
+  onToggleSelect = null,
 }) {
   const [expanded, setExpanded] = useState(false)
   const authors = Array.isArray(paper.authors) ? paper.authors.filter(a => a && String(a).trim() && String(a).trim() !== ',') : []
@@ -64,7 +67,7 @@ export default function DocumentResultCard({
     : null
 
   return (
-    <article className={`group overflow-hidden rounded-2xl border bg-white transition duration-200 hover:shadow-[0_12px_32px_-16px_rgba(15,23,42,0.25)] ${expanded ? 'border-slate-300 shadow-md' : 'border-slate-200 shadow-sm hover:-translate-y-0.5 hover:border-slate-300'}`}>
+    <article className={`group overflow-hidden rounded-2xl border bg-white transition duration-200 hover:shadow-[0_12px_32px_-16px_rgba(15,23,42,0.25)] ${selected ? 'border-indigo-300 ring-1 ring-indigo-200' : expanded ? 'border-slate-300 shadow-md' : 'border-slate-200 shadow-sm hover:-translate-y-0.5 hover:border-slate-300'}`}>
       <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:p-6">
         <div className="hidden shrink-0 flex-col items-center gap-2 sm:flex">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-500 transition group-hover:bg-slate-200">
@@ -74,6 +77,18 @@ export default function DocumentResultCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {onToggleSelect && (
+              <label className="mr-1 inline-flex cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  onChange={onToggleSelect}
+                  aria-label={`Select “${paper.title || 'Untitled Document'}” for a project`}
+                  className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-indigo-600"
+                />
+                <span aria-hidden="true" className={selected ? 'text-indigo-700' : undefined}>{selected ? 'Selected' : 'Select'}</span>
+              </label>
+            )}
             {rank === 1 && (
               <span className="rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-slate-50">
                 Top match

@@ -68,6 +68,17 @@ def test_the_prompt_holds_the_sources_the_conversation_and_the_grounding_rules()
     assert prompt.rstrip().endswith("User's latest message: which uses CNNs?\n\nAnswer:")
 
 
+def test_follow_ups_are_asked_to_be_specific_and_answerable_from_the_papers():
+    prompt = build_answer_prompt(message="q", searched_for="q", filters=None, sources=build_sources(PAPERS[:2]))
+    assert f"write the line {FOLLOW_UP_MARKER}" in prompt
+    # Specific: name the papers by number and something concrete from them.
+    assert '"paper 2"' in prompt and "Never a vague question" in prompt
+    # Useful: a comparison, a detail needed to reuse the work, and limitations.
+    assert "compares two or more papers" in prompt and "limitations" in prompt
+    # Answerable: only these papers.
+    assert "papers or topics not listed" in prompt
+
+
 # ------------------------------------------------------------------ parsing
 
 def test_follow_ups_are_split_off_and_cleaned():

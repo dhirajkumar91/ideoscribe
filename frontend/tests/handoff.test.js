@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clearHandedOffPapers, handedOffPapers, handOffPapers, pdfFileName } from '../src/utils/handoff.js'
+import { clearHandedOffPapers, handedOffPapers, handOffPapers, loadPaperPdfs, pdfFileName } from '../src/utils/handoff.js'
 
 test('a handoff reaches only the page it was meant for, until cleared', () => {
   const file = { name: 'a.pdf' }
@@ -26,4 +26,21 @@ test('the handed-over file is named from the server, else the title', () => {
   assert.equal(pdfFileName('attachment; filename="plain.pdf"', {}), 'plain.pdf')
   assert.equal(pdfFileName(null, { title: 'Deep: learning / for audio?' }), 'Deep learning  for audio.pdf')
   assert.equal(pdfFileName(null, {}), 'paper.pdf')
+})
+
+test('picked papers load in the order picked, and failures are reported per paper', async () => {
+  const papers = [{ document_id: 'a' }, { document_id: 'b' }, { document_id: 'c' }]
+  const fetchPdf = async (paper) => {
+    if (paper.document_id === 'b') throw new Error('No PDF for b')
+    await new Promise((resolve) => setTimeout(resolve, paper.document_id === 'a' ? 10 : 0))
+    return { name: `${paper.document_id}.pdf` }
+  }
+  const { files, failed } = await loadPaperPdfs(papers, fetchPdf, { concurrency: 2 })
+  assert.deepEqual(files.map((file) => file.name), ['a.pdf', 'c.pdf'])
+  assert.deepEqual(failed, [{ paper: papers[1], error: 'No PDF for b' }])
+})
+
+test('stopping the load stops it instead of reporting every paper as failed', async () => {
+  const abort = () => { const error = new Error('stopped'); error.name = 'AbortError'; throw error }
+  await assert.rejects(loadPaperPdfs([{ document_id: 'a' }], abort), { name: 'AbortError' })
 })

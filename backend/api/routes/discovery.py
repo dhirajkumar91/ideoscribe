@@ -7,7 +7,8 @@ from api.schemas.discovery import (
     DiscoveryRequest,
     DiscoveryResponse,
 )
-from discovery.relevance import rank_and_filter_papers
+from discovery.relevance import missing_query_terms, rank_and_filter_papers
+from discovery.spelling import correct_spelling
 from discovery.orchestrator import SearchOrchestrator
 
 
@@ -49,9 +50,13 @@ def serialize_paper(paper):
 @router.post("/", response_model=DiscoveryResponse)
 def discovery_endpoint(request: DiscoveryRequest):
 
+    typed = request.query.strip()
+    corrected = None if request.exact else correct_spelling(typed)
+    topic = corrected or typed
+
     try:
         response = orchestrator.search(
-            topic=request.query.strip(),
+            topic=topic,
             max_results=request.max_results_per_source,
         )
 
@@ -60,7 +65,7 @@ def discovery_endpoint(request: DiscoveryRequest):
         # regardless of the orchestrator implementation behind it.
         ranked_papers = rank_and_filter_papers(
             response["papers"],
-            request.query.strip(),
+            topic,
         )
 
         papers = [
@@ -69,7 +74,9 @@ def discovery_endpoint(request: DiscoveryRequest):
         ]
 
         return {
-            "query": request.query.strip(),
+            "query": topic,
+            "corrected_from": typed if corrected else None,
+            "missing_terms": missing_query_terms(response["papers"], topic),
             "total_results": len(papers),
             "results": papers,
             "source_errors": response["errors"],

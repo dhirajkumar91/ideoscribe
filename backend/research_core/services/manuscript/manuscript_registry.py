@@ -60,7 +60,8 @@ class ManuscriptRegistry:
         ms = self.repo.create_manuscript(
             {
                 "owner_id": owner_id,
-                "project_id": project_id,
+                # Store the internal project id even when the caller used the external one.
+                "project_id": (agg.get("raw") or {}).get("project", {}).get("id") or project_id,
                 "title": payload.title,
                 "research_area": payload.research_area,
                 "manuscript_type": payload.manuscript_type,
@@ -82,12 +83,33 @@ class ManuscriptRegistry:
         )
         return ms
 
+    def _current_evidence_digest(self, owner_id: str, ms: dict[str, Any]) -> str:
+        """Digest the manuscript's evidence is compared against to detect staleness.
+
+        Papers written from a research gap are grounded in the gap's approved snapshot, so they are
+        outdated only when that gap gets a different approved snapshot; project experiment records
+        do not affect them.
+        """
+        if ms.get("source_gap_id"):
+            try:
+                from research_core.services.gap_development.eligibility import VerifiedGapEligibilityService
+
+                bundle = VerifiedGapEligibilityService(
+                    session_factory=self.repo._session_factory
+                ).verify_gap_eligible_for_development(owner_id, ms["source_gap_id"])
+                return bundle.snapshot_digest
+            except Exception:  # noqa: BLE001 - a reopened gap must not block reading the paper
+                return ms.get("evidence_snapshot_digest") or ""
+        agg = self.evidence.aggregate_project_evidence(owner_id=owner_id, project_id=ms["project_id"])
+        return agg["snapshot_digest"]
+
     def get_manuscript_bundle(self, owner_id: str, manuscript_id: str) -> dict[str, Any]:
         ms = self.repo.get_manuscript(owner_id, manuscript_id)
         if ms is None:
             raise AnalysisNotFoundError(f"Manuscript '{manuscript_id}' not found.")
-        agg = self.evidence.aggregate_project_evidence(owner_id=owner_id, project_id=ms["project_id"])
-        staleness = self.versioning.check_evidence_staleness(manuscript=ms, current_digest=agg["snapshot_digest"])
+        staleness = self.versioning.check_evidence_staleness(
+            manuscript=ms, current_digest=self._current_evidence_digest(owner_id, ms)
+        )
         return {
             "manuscript": ms,
             "sections": self.repo.list_sections(owner_id, manuscript_id),
@@ -112,6 +134,11 @@ class ManuscriptRegistry:
         ms = self.repo.get_manuscript(owner_id, manuscript_id)
         if ms is None:
             raise AnalysisNotFoundError(f"Manuscript '{manuscript_id}' not found.")
+        if ms.get("source_gap_id"):
+            raise ResearchInputValidationError(
+                "This paper is grounded in its research gap's approved snapshot, not project evidence; "
+                "write a new paper from the gap to use newer evidence."
+            )
         agg = self.evidence.aggregate_project_evidence(owner_id=owner_id, project_id=ms["project_id"])
         updated = self.repo.update_manuscript(
             owner_id,
@@ -170,6 +197,11 @@ class ManuscriptRegistry:
         sec = self.repo.get_section(owner_id, manuscript_id, section_id)
         if ms is None or sec is None:
             raise AnalysisNotFoundError("Manuscript or section not found.")
+        if ms.get("source_gap_id"):
+            raise ResearchInputValidationError(
+                "Sections of a paper written from a research gap are regenerated with the paper writer "
+                "(POST /manuscripts/{id}/paper/sections/{section_id}/regenerate)."
+            )
         agg = self.evidence.aggregate_project_evidence(owner_id=owner_id, project_id=ms["project_id"])
         citations = self.repo.list_citations(owner_id, manuscript_id)
         all_secs = self.repo.list_sections(owner_id, manuscript_id)
@@ -318,12 +350,13 @@ class ManuscriptRegistry:
         ms = self.repo.get_manuscript(owner_id, manuscript_id)
         if ms is None:
             raise AnalysisNotFoundError(f"Manuscript '{manuscript_id}' not found.")
-        agg = self.evidence.aggregate_project_evidence(owner_id=owner_id, project_id=ms["project_id"])
+        if (ms.get("generation_state") or {}).get("status") in {"running", "paused"}:
+            raise ResearchInputValidationError("Finish generating the paper before approving it.")
         return self.review.approve_manuscript(
             owner_id=owner_id,
             manuscript_id=manuscript_id,
             action=payload,
-            current_evidence_digest=agg["snapshot_digest"],
+            current_evidence_digest=self._current_evidence_digest(owner_id, ms),
             approver=owner_id,
         )
 

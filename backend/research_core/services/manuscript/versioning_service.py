@@ -8,6 +8,55 @@ from typing import Any
 from research_core.exceptions import AnalysisNotFoundError, ResearchInputValidationError
 
 
+def build_structured_content(
+    manuscript: dict[str, Any],
+    sections: list[dict[str, Any]],
+    citations: list[dict[str, Any]],
+    artifacts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The renderable content of a manuscript: stored in versions, also used for draft downloads."""
+    return {
+        "abstract": manuscript.get("abstract") or "",
+        "keywords": list((manuscript.get("generation_state") or {}).get("keywords") or []),
+        # Gap-to-Paper extras: figure/table specs and the author block are part of the immutable version.
+        "visuals": list((manuscript.get("generation_state") or {}).get("visuals") or []),
+        "authors": ((manuscript.get("generation_state") or {}).get("settings") or {}).get("authors") or "",
+        "affiliation": ((manuscript.get("generation_state") or {}).get("settings") or {}).get("affiliation") or "",
+        "manuscript_type": manuscript.get("manuscript_type") or "",
+        "citation_style": manuscript.get("citation_style") or "IEEE",
+        "sections": [
+            {
+                "section_id": s["section_id"],
+                "section_type": s["section_type"],
+                "heading": s["heading"],
+                "sort_order": s["sort_order"],
+                "content": s["content"],
+                "status": s["status"],
+                "version": s["version"],
+                "ai_generated": s["ai_generated"],
+                "evidence_references": s["evidence_references"],
+                "citation_references": s["citation_references"],
+            }
+            for s in sections
+        ],
+        "citations": citations,
+        "artifacts": [
+            {
+                "id": a["id"],
+                "artifact_kind": a["artifact_kind"],
+                "title": a["title"],
+                "caption": a["caption"],
+                "rendered_markdown": a["rendered_markdown"],
+                "rendered_latex": a["rendered_latex"],
+                "source_artifact_ids": a["source_artifact_ids"],
+                "checksum": a["checksum"],
+                "storage_uri": a["storage_uri"],
+            }
+            for a in artifacts
+        ],
+    }
+
+
 class ManuscriptVersioningService:
     """Handles immutable manuscript snapshots, diffs, restores, and evidence staleness checks."""
 
@@ -25,40 +74,7 @@ class ManuscriptVersioningService:
         change_summary: str,
         created_by: str,
     ) -> dict[str, Any]:
-        structured = {
-            "abstract": manuscript.get("abstract") or "",
-            "citation_style": manuscript.get("citation_style") or "IEEE",
-            "sections": [
-                {
-                    "section_id": s["section_id"],
-                    "section_type": s["section_type"],
-                    "heading": s["heading"],
-                    "sort_order": s["sort_order"],
-                    "content": s["content"],
-                    "status": s["status"],
-                    "version": s["version"],
-                    "ai_generated": s["ai_generated"],
-                    "evidence_references": s["evidence_references"],
-                    "citation_references": s["citation_references"],
-                }
-                for s in sections
-            ],
-            "citations": citations,
-            "artifacts": [
-                {
-                    "id": a["id"],
-                    "artifact_kind": a["artifact_kind"],
-                    "title": a["title"],
-                    "caption": a["caption"],
-                    "rendered_markdown": a["rendered_markdown"],
-                    "rendered_latex": a["rendered_latex"],
-                    "source_artifact_ids": a["source_artifact_ids"],
-                    "checksum": a["checksum"],
-                    "storage_uri": a["storage_uri"],
-                }
-                for a in artifacts
-            ],
-        }
+        structured = build_structured_content(manuscript, sections, citations, artifacts)
         source_snapshot = {
             "evidence_snapshot_digest": manuscript.get("evidence_snapshot_digest") or "",
             "evidence_snapshot": manuscript.get("evidence_snapshot") or {},

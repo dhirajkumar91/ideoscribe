@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cardNumber, describeFilters, describePaperRefs, searchedFor } from '../src/utils/chatInterpretation.js'
+import { cardNumber, describeFilters, describePaperRefs, projectNameSuggestion, searchedFor } from '../src/utils/chatInterpretation.js'
 
 test('a follow-up is highlighted and summarised by what was searched', () => {
   const turn = { query: 'only after 2020', interpretation: { kind: 'search', query: 'machine learning' } }
@@ -39,4 +39,14 @@ test('paper references read as plain text', () => {
   assert.equal(describePaperRefs([2]), 'paper #2')
   assert.equal(describePaperRefs([1, 3]), 'papers #1 and #3')
   assert.equal(describePaperRefs([2, 4, 5]), 'papers #2, #4 and #5')
+})
+
+test('a project started from picked papers is named after the latest search that found papers', () => {
+  const turns = [
+    { query: 'dysarthria detection', results: [{}], interpretation: { kind: 'search', query: 'dysarthria detection using machine learning' } },
+    { query: 'compare papers 1 and 3', results: [{}], interpretation: { kind: 'papers', query: 'compare' } },
+    { query: 'quantum cryptography', results: [] },
+  ]
+  assert.equal(projectNameSuggestion(turns), 'Dysarthria detection using machine learning')
+  assert.equal(projectNameSuggestion([]), '')
 })

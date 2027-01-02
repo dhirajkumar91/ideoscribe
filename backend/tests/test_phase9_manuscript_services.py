@@ -457,7 +457,9 @@ def test_citation_styles_duplicates_validation_and_claim_integrity(tmp_path: Pat
         reg.approve_manuscript("user-a", ms["id"], ManuscriptReviewActionInput())
 
 
-def test_versioning_diff_restore_figures_tables_review_and_exports(tmp_path: Path) -> None:
+def test_versioning_diff_restore_figures_tables_review_and_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     factory = _sqlite_factory()
     seeded = _seed_project(factory, tmp_path, owner_id="user-a", with_eval=True)
     repo = PostgresManuscriptRepository(session_factory=factory)
@@ -553,7 +555,7 @@ def test_versioning_diff_restore_figures_tables_review_and_exports(tmp_path: Pat
     approved = reg.approve_manuscript("user-a", ms["id"], ManuscriptReviewActionInput(change_summary="Final approval"))
     assert approved["manuscript"]["status"] == "approved"
 
-    # Markdown, LaTeX, PDF succeed with real checksums; DOCX reports honest unsupported capability
+    # Markdown, LaTeX, PDF and DOCX (python-docx is a dependency) succeed with real checksums
     exp_md = reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="markdown"))
     exp_tex = reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="latex"))
     exp_pdf = reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="pdf"))
@@ -561,5 +563,13 @@ def test_versioning_diff_restore_figures_tables_review_and_exports(tmp_path: Pat
     assert exp_tex["export_status"] == "completed" and exp_tex["filename"].endswith(".tex")
     assert exp_pdf["export_status"] == "completed" and exp_pdf["size_bytes"] > 200
 
+    exp_docx = reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="docx"))
+    assert exp_docx["export_status"] == "completed" and exp_docx["filename"].endswith(".docx")
+
+    # Without python-docx the capability is reported honestly instead of failing obscurely.
+    import importlib.util as _ilu
+
+    real_find_spec = _ilu.find_spec
+    monkeypatch.setattr(_ilu, "find_spec", lambda name, *a: None if name == "docx" else real_find_spec(name, *a))
     with pytest.raises(UnsupportedExportCapabilityError, match="python-docx"):
         reg.export_manuscript("user-a", ms["id"], ManuscriptExportInput(export_format="docx"))

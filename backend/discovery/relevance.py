@@ -23,6 +23,7 @@ Scoring is deliberately simple and transparent:
 from __future__ import annotations
 
 import html
+import math
 import re
 
 TITLE_WEIGHT = 3.0
@@ -37,6 +38,14 @@ PHRASE_BONUS_CAP = 1.0
 # survive (niche query), the best remaining matched candidates backfill
 # up to this count rather than leaving the admin with a near-empty set.
 BACKFILL_MINIMUM_COUNT = 10
+
+# Rarity anchors, for any topic (the domain weights below only know a few
+# words). A query term that only some of the candidates mention is what
+# makes the query specific; a term most of them mention ("detection",
+# "learning") is not. When a query has both kinds, a paper must mention at
+# least one of the specific terms to pass the strict tier, so "detection"
+# alone no longer qualifies a paper for "<disease> detection".
+RARE_TERM_SHARE = 0.5
 
 # Core domain terms carry extra weight. The highest-weighted term(s)
 # present in a query become anchors a paper must match to survive
@@ -470,7 +479,42 @@ def compute_relevance_score(paper: dict, query) -> float:
     return compute_paper_relevance(paper, terms)["score"]
 
 
-def _is_clear_outlier(relevance: dict) -> bool:
+def _term_document_counts(scored, terms) -> dict[str, int]:
+    """How many candidate papers mention each query term (title or abstract)."""
+    return {
+        term: sum(1 for _, _, relevance in scored if term in relevance["matched_terms"])
+        for term in terms
+    }
+
+
+def rarity_anchor_terms(document_counts: dict[str, int], total_papers: int) -> set[str]:
+    """Query terms specific enough to require (see RARE_TERM_SHARE).
+
+    Empty when every matched term is equally common or equally rare: then
+    there is nothing to tell the specific terms from the generic ones.
+    """
+    if total_papers <= 0:
+        return set()
+    limit = RARE_TERM_SHARE * total_papers
+    specific = {term for term, count in document_counts.items() if 0 < count <= limit}
+    general = {term for term, count in document_counts.items() if count > limit}
+    return specific if specific and general else set()
+
+
+def missing_query_terms(papers: list[dict], query) -> list[str]:
+    """Query terms that no candidate paper mentions: a misspelling, or a
+    topic none of the sources has (the results then match the rest of the
+    query only)."""
+    terms = extract_query_terms(query) if isinstance(query, str) else list(query or [])
+    if not papers or not terms:
+        return []
+    scored = [(index, paper, compute_paper_relevance(clean_paper_metadata(paper), terms))
+              for index, paper in enumerate(papers)]
+    counts = _term_document_counts(scored, terms)
+    return [term for term in terms if counts[term] == 0]
+
+
+def _is_clear_outlier(relevance: dict, rarity_anchors: set[str] | None = None) -> bool:
     """Whether *relevance* shows only trivial query-term overlap.
 
     For domain-flavoured queries a paper must also match at least one
@@ -488,6 +532,9 @@ def _is_clear_outlier(relevance: dict) -> bool:
         return True
 
     if relevance.get("anchor_terms") and not relevance.get("anchor_hits"):
+        return True
+
+    if rarity_anchors and not (matched_terms & rarity_anchors):
         return True
 
     if total_terms == 1:
@@ -545,14 +592,38 @@ def rank_and_filter_papers(papers: list[dict], query: str) -> list[dict]:
 
     scored.sort(key=lambda item: (-item[2]["score"], item[0]))
 
+    # Domain anchors (the weights above) take precedence; other topics get
+    # anchors from how rare each query term is among these candidates.
+    has_domain_anchors = any(relevance["anchor_terms"] for _, _, relevance in scored)
+    rarity_anchors = (
+        set() if has_domain_anchors
+        else rarity_anchor_terms(_term_document_counts(scored, terms), len(scored))
+    )
+
     strict_papers = []
     backfill_papers = []
 
     for _, paper, relevance in scored:
-        if not _is_clear_outlier(relevance):
-            strict_papers.append(paper)
+        if not _is_clear_outlier(relevance, rarity_anchors):
+            strict_papers.append((paper, relevance))
         elif relevance["matched_terms"]:
             backfill_papers.append(paper)
+
+    # A paper that matches only a small part of a longer topic ("dysarthria"
+    # alone in a paper on speech therapy exercises, for "dysarthria
+    # detection using machine learning"; "neural networks" alone, for
+    # "graph neural networks for drug discovery") is only kept while too
+    # few papers match more of it.
+    if len(terms) >= 2:
+        needed_terms = max(2, math.ceil(len(terms) / 2))
+        fuller = [paper for paper, relevance in strict_papers if len(relevance["matched_terms"]) >= needed_terms]
+        thin = [paper for paper, relevance in strict_papers if len(relevance["matched_terms"]) < needed_terms]
+        if len(fuller) >= BACKFILL_MINIMUM_COUNT:
+            strict_papers, backfill_papers = fuller, thin + backfill_papers
+        else:
+            strict_papers = fuller + thin
+    else:
+        strict_papers = [paper for paper, _ in strict_papers]
 
     results = list(strict_papers)
 

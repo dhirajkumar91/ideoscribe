@@ -13,6 +13,7 @@ ManuscriptType = Literal[
     "short_paper",
     "technical_report",
     "thesis_chapter",
+    "research_proposal",
 ]
 
 ManuscriptStatus = Literal[
@@ -44,6 +45,8 @@ SectionType = Literal[
     "conclusion",
     "references",
     "appendices",
+    "expected_outcomes",
+    "ethics_statement",
 ]
 
 EvidenceCategory = Literal[
@@ -253,3 +256,22 @@ class ManuscriptExportInput(BaseModel):
     export_format: ExportFormat
     target_venue: str = ""
     version_id: str | None = None
+
+
+PaperLength = Literal["short", "full", "long"]
+
+
+class GapPaperCreateInput(BaseModel):
+    """Start writing a research proposal paper from a verified research gap."""
+
+    citation_style: CitationStyle = "IEEE"
+    target_venue: str = Field(default="", max_length=200)
+    length: PaperLength = "full"
+    research_area: str = Field(default="general", min_length=2, max_length=120)
+    author_note: str = Field(
+        default="",
+        max_length=1500,
+        description="Optional guidance from the researcher (angle, audience, emphasis).",
+    )
+    authors: str = Field(default="", max_length=600, description="Author names as they should appear, comma separated.")
+    affiliation: str = Field(default="", max_length=400)

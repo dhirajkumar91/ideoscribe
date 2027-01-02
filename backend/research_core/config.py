@@ -483,6 +483,13 @@ class MultiAgentOrchestrationSettings:
                 os.getenv("AGENT_CROSS_PAPER_FALLBACK_PROVIDER", "sambanova").strip().lower() or "sambanova",
                 os.getenv("AGENT_CROSS_PAPER_FALLBACK_MODEL", "gpt-oss-120b").strip() or "gpt-oss-120b",
             ),
+            # Writes research-proposal papers (Write paper): long, cited prose from reading notes.
+            "paper_writer": (
+                os.getenv("AGENT_PAPER_WRITER_PROVIDER", "groq").strip().lower() or "groq",
+                os.getenv("AGENT_PAPER_WRITER_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b",
+                os.getenv("AGENT_PAPER_WRITER_FALLBACK_PROVIDER", "sambanova").strip().lower() or "sambanova",
+                os.getenv("AGENT_PAPER_WRITER_FALLBACK_MODEL", "gpt-oss-120b").strip() or "gpt-oss-120b",
+            ),
             "development_supervisor": (
                 os.getenv("AGENT_DEVELOPMENT_SUPERVISOR_PROVIDER", "groq").strip().lower() or "groq",
                 os.getenv("AGENT_DEVELOPMENT_SUPERVISOR_MODEL", "qwen/qwen3.8-27b").strip() or "qwen/qwen3.8-27b",

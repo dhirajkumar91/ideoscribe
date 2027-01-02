@@ -9,6 +9,14 @@ export function searchedFor(turn) {
   return usesQuery && interpretation.query ? interpretation.query : turn?.query || ''
 }
 
+// The name offered for a project started from the papers picked in a chat:
+// the topic of its latest search that found papers.
+export function projectNameSuggestion(turns = []) {
+  const turn = [...turns].reverse().find((item) => item?.results?.length && item.interpretation?.kind !== 'papers')
+  const topic = turn ? String(searchedFor(turn) || '').trim().slice(0, 120) : ''
+  return topic ? topic.charAt(0).toUpperCase() + topic.slice(1) : ''
+}
+
 // The number a paper card shows: its number from the answer it was first
 // shown in (a follow-up such as "compare #1 and #3" keeps #1 and #3), else
 // its position.

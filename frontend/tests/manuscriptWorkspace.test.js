@@ -42,7 +42,7 @@ test.after(async () => {
 
 test('ManuscriptList and OutlinePanel render navigation and section badges cleanly', () => {
   const emptyList = renderToStaticMarkup(React.createElement(ManuscriptList, { manuscripts: [] }))
-  assert.match(emptyList, /No manuscripts created/)
+  assert.match(emptyList, /No papers in this project yet/)
 
   const outlineHtml = renderToStaticMarkup(
     React.createElement(ManuscriptOutlinePanel, {

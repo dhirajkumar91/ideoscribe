@@ -5,11 +5,24 @@ export default function ManuscriptExportDialog({
   exportsList = [],
   supportedFormats = { markdown: true, latex: true, pdf: true, docx: false },
   onExport,
+  onDownload,
+  onDownloadDraft,
   busy = false,
 }) {
-  const [format, setFormat] = useState('markdown')
+  const [draftBusy, setDraftBusy] = useState('')
+  const [format, setFormat] = useState(supportedFormats.docx ? 'docx' : 'markdown')
   const [venue, setVenue] = useState('')
   const canExport = manuscript?.status === 'approved' || manuscript?.status === 'exported'
+  const stillWriting = manuscript?.generation_state?.status === 'running'
+
+  async function draft(fmt) {
+    setDraftBusy(fmt)
+    try {
+      await onDownloadDraft?.(fmt)
+    } finally {
+      setDraftBusy('')
+    }
+  }
 
   return (
     <div className="ws-card p-4 space-y-3 text-xs">
@@ -44,9 +57,32 @@ export default function ManuscriptExportDialog({
         </div>
       </div>
 
+      {onDownloadDraft && (
+        <div className="ws-card-inset flex flex-wrap items-center justify-between gap-2 p-2.5">
+          <span className="ws-muted">
+            <span className="font-medium ws-title">Download draft</span> · the current text, marked “DRAFT · not
+            approved”. No approval needed; nothing is recorded.
+          </span>
+          <span className="flex items-center gap-1.5">
+            {[['pdf', 'PDF'], ['docx', 'DOCX'], ['markdown', 'Markdown']].map(([fmt, label]) => (
+              <button
+                key={fmt}
+                type="button"
+                disabled={Boolean(draftBusy) || stillWriting || (fmt === 'docx' && !supportedFormats.docx) || (fmt === 'pdf' && !supportedFormats.pdf)}
+                onClick={() => draft(fmt)}
+                className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[11px]"
+                title={stillWriting ? 'Available once the paper has finished writing (or is paused)' : undefined}
+              >
+                {draftBusy === fmt ? 'Preparing…' : label}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
+
       {!canExport && (
         <div className="ws-alert-warning">
-          Manuscript must be approved before exporting an immutable publication artifact.
+          Approve the manuscript to export a final, versioned copy. You can download a draft above at any time.
         </div>
       )}
 
@@ -55,8 +91,13 @@ export default function ManuscriptExportDialog({
           {exportsList.map((ex) => (
             <div key={ex.id} className="ws-card-inset flex flex-wrap items-center justify-between gap-2 p-2.5">
               <span className="font-mono ws-title">{ex.filename || ex.export_format} ({ex.export_status})</span>
-              <span className="text-[11px] ws-muted">
+              <span className="flex items-center gap-2 text-[11px] ws-muted">
                 {ex.size_bytes} bytes | SHA256: {ex.checksum?.slice(0, 12) || 'n/a'}
+                {onDownload && ex.export_status === 'completed' && (
+                  <button type="button" onClick={() => onDownload(ex)} className="ws-btn-secondary !min-h-6 px-2 py-0.5 text-[11px]">
+                    Download
+                  </button>
+                )}
               </span>
             </div>
           ))}

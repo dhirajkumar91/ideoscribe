@@ -2,7 +2,9 @@
 import API_BASE_URL from "./api"
 import { authFetch } from './http'
 
-export async function discoverResearch(query, maxResultsPerSource = 10) {
+// exact: search the topic as typed (by default misspelled words are corrected
+// first; the response's corrected_from then holds the topic as typed).
+export async function discoverResearch(query, maxResultsPerSource = 10, { exact = false } = {}) {
   const response = await authFetch(`${API_BASE_URL}/api/discovery/`, {
     method: 'POST',
     headers: {
@@ -11,6 +13,7 @@ export async function discoverResearch(query, maxResultsPerSource = 10) {
     body: JSON.stringify({
       query,
       max_results_per_source: maxResultsPerSource,
+      exact: exact || undefined,
     }),
   })
 

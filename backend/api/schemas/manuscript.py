@@ -3,6 +3,7 @@
 from research_core.services.manuscript.schemas import (
     CitationValidateInput,
     FigureGenerateInput,
+    GapPaperCreateInput,
     ManuscriptCreateInput,
     ManuscriptExportInput,
     ManuscriptReviewActionInput,
@@ -19,6 +20,7 @@ from research_core.services.manuscript.schemas import (
 __all__ = [
     "CitationValidateInput",
     "FigureGenerateInput",
+    "GapPaperCreateInput",
     "ManuscriptCreateInput",
     "ManuscriptExportInput",
     "ManuscriptReviewActionInput",
