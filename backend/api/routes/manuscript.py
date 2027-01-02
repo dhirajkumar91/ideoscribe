@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 
 from adapters.persistence.postgres_manuscript import PostgresManuscriptRepository
 from api.client_identity import required_client_id
@@ -448,5 +449,29 @@ def list_manuscript_exports(
         if ms is None:
             raise AnalysisNotFoundError(f"Manuscript '{manuscript_id}' not found.")
         return {"manuscript_id": manuscript_id, "exports": reg.repo.list_manuscript_exports(owner_id, manuscript_id)}
+    except Exception as exc:
+        raise _handle_err(exc) from exc
+
+
+@router.get("/manuscripts/{manuscript_id}/exports/{export_id}/download")
+def download_manuscript_export(
+    manuscript_id: str,
+    export_id: str,
+    owner_id: str = Depends(required_client_id),
+):
+    try:
+        downloaded = _registry().download_export(owner_id, manuscript_id, export_id)
+        safe_name = str(downloaded["filename"]).replace('"', "").replace("\r", "").replace("\n", "")
+        return Response(
+            content=downloaded["content"],
+            media_type=downloaded["media_type"],
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}"',
+                "X-Export-SHA256": downloaded["sha256"],
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Exported file is missing from storage.") from exc
     except Exception as exc:
         raise _handle_err(exc) from exc

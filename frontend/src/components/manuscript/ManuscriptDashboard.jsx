@@ -23,6 +23,7 @@ import {
   approveManuscript,
   compareVersions,
   createManuscript,
+  downloadManuscriptExport,
   exportManuscript,
   generateFigure,
   generateOutline,
@@ -321,7 +322,15 @@ export default function ManuscriptDashboard() {
                     manuscript={bundle.manuscript}
                     exportsList={bundle.exports || []}
                     supportedFormats={bundle.supported_export_formats}
-                    onExport={(payload) => runAction(() => exportManuscript(selectedId, payload))}
+                    onExport={(payload) =>
+                      runAction(async () => {
+                        const created = await exportManuscript(selectedId, payload)
+                        if (created?.id && created.export_status === 'completed') {
+                          await downloadManuscriptExport(selectedId, created.id, created.filename)
+                        }
+                      })
+                    }
+                    onDownloadExport={(ex) => downloadManuscriptExport(selectedId, ex.id, ex.filename)}
                     busy={busy}
                   />
                 </div>

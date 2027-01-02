@@ -1411,6 +1411,21 @@ class PostgresManuscriptRepository(PostgresEvaluationRepository):
                 session.flush()
                 return _export_payload(row)
 
+    def get_manuscript_export(self, owner_id: str, manuscript_id: str, export_id: str) -> dict[str, Any] | None:
+        mid = _maybe_uuid(manuscript_id)
+        eid = _maybe_uuid(export_id)
+        if mid is None or eid is None:
+            return None
+        with self._session_factory() as session:
+            row = session.scalar(
+                select(ManuscriptExport).where(
+                    ManuscriptExport.owner_id == owner_id,
+                    ManuscriptExport.manuscript_id == mid,
+                    ManuscriptExport.id == eid,
+                )
+            )
+            return _export_payload(row) if row else None
+
     def list_manuscript_exports(self, owner_id: str, manuscript_id: str) -> list[dict[str, Any]]:
         mid = _maybe_uuid(manuscript_id)
         if mid is None:

@@ -418,3 +418,6 @@ class ManuscriptRegistry:
         self, owner_id: str, manuscript_id: str, payload: ManuscriptExportInput
     ) -> dict[str, Any]:
         return self.exports.export_manuscript(owner_id=owner_id, manuscript_id=manuscript_id, params=payload)
+
+    def download_export(self, owner_id: str, manuscript_id: str, export_id: str) -> dict[str, Any]:
+        return self.exports.download_export(owner_id=owner_id, manuscript_id=manuscript_id, export_id=export_id)

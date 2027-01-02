@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
+from pathlib import PurePosixPath
 from typing import Any
 
 from adapters.storage.local_stores import LocalExperimentArtifactStore
 from research_core.config import PlatformSettings
 from research_core.exceptions import AnalysisNotFoundError, ResearchInputValidationError
 from research_core.services.manuscript.schemas import ExportFormat, ManuscriptExportInput
-from research_core.storage.base import ExperimentArtifactStore
+from research_core.storage.base import ExperimentArtifactStore, StorageSecurityError, StoredObjectRef
 
 
 class UnsupportedExportCapabilityError(ResearchInputValidationError):
@@ -278,3 +279,64 @@ class ManuscriptExportService:
         if ms["status"] == "approved":
             self._repo.update_manuscript(owner_id, manuscript_id, {"status": "exported"})
         return export_rec
+
+    def download_export(
+        self,
+        *,
+        owner_id: str,
+        manuscript_id: str,
+        export_id: str,
+    ) -> dict[str, Any]:
+        """Read and integrity-verify an owner-scoped completed manuscript export for browser download."""
+        ms = self._repo.get_manuscript(owner_id, manuscript_id)
+        if ms is None:
+            raise AnalysisNotFoundError(f"Manuscript '{manuscript_id}' not found.")
+        export_rec = self._repo.get_manuscript_export(owner_id, manuscript_id, export_id)
+        if export_rec is None:
+            raise AnalysisNotFoundError(f"Manuscript export '{export_id}' not found.")
+        if export_rec.get("export_status") != "completed":
+            raise ResearchInputValidationError(
+                f"Export '{export_id}' is not downloadable (status={export_rec.get('export_status')})."
+            )
+        storage_uri = str(export_rec.get("storage_reference") or "").strip()
+        prefix = "local://experiment_artifact/"
+        if not storage_uri.startswith(prefix):
+            raise StorageSecurityError("Unsupported or invalid export storage reference.")
+        rel_path = storage_uri[len(prefix):]
+        parts = PurePosixPath(rel_path).parts
+        if len(parts) < 4 or ".." in parts:
+            raise StorageSecurityError("Malformed export storage path rejected.")
+        ref_owner, ref_project, ref_obj = parts[0], parts[1], parts[2]
+        if ref_owner != owner_id or ref_project != ms["project_id"] or ref_obj != f"manuscript_{ms['id']}":
+            raise StorageSecurityError("Export storage path does not match manuscript owner/project scope.")
+        filename = PurePosixPath(rel_path).name
+        if not filename:
+            raise StorageSecurityError("Export filename is missing.")
+
+        mime_map = {
+            "markdown": "text/markdown; charset=utf-8",
+            "latex": "application/x-tex; charset=utf-8",
+            "pdf": "application/pdf",
+            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }
+        content_type = mime_map.get(str(export_rec.get("export_format") or ""), "application/octet-stream")
+        ref = StoredObjectRef(
+            object_id=ref_obj,
+            kind="experiment_artifact",
+            owner_id=ref_owner,
+            project_id=ref_project,
+            relative_path=rel_path,
+            filename=filename,
+            sha256=str(export_rec.get("checksum") or ""),
+            size_bytes=int(export_rec.get("size_bytes") or 0),
+            storage_uri=storage_uri,
+            content_type=content_type,
+        )
+        content = self._store().get_artifact(ref)
+        return {
+            "content": content,
+            "filename": export_rec.get("filename") or filename,
+            "media_type": content_type,
+            "sha256": str(export_rec.get("checksum") or ""),
+            "size_bytes": len(content),
+        }

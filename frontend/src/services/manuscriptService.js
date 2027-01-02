@@ -143,3 +143,33 @@ export const exportManuscript = (manuscriptId, payload) =>
     headers: jsonHeaders,
     body: JSON.stringify(payload),
   })
+
+export async function downloadManuscriptExport(manuscriptId, exportId, fallbackFilename = 'manuscript.md') {
+  const response = await authFetch(
+    `${API_BASE_URL}/api/manuscripts/${encodeURIComponent(manuscriptId)}/exports/${encodeURIComponent(exportId)}/download`,
+    { method: 'GET' },
+  )
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    const msg = typeof data.detail === 'string' ? data.detail : `Download failed (${response.status}).`
+    const err = new Error(msg)
+    err.status = response.status
+    throw err
+  }
+  const blob = await response.blob()
+  const disposition = response.headers.get('Content-Disposition') || ''
+  const match = disposition.match(/filename="?([^";]+)"?/i)
+  const filename = match?.[1] || fallbackFilename
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  }
+  return { filename, size_bytes: blob.size, content_type: blob.type }
+}
